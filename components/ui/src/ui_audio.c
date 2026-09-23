@@ -27,16 +27,25 @@ void ui_create_audio(void)
 {
     ui_page_header("Audio");
     ui_audio_volume = media_audio_volume();
-    /* Tell the media task how much width this screen can actually show, so the
-       title is not clipped on the narrower portrait layout. */
-    media_title_area(ui_screen_w - 20);
-    ui_audio_title_image = lv_image_create(ui_root);
-    lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_MID, 0, 54);
-    ui_audio_time_label = ui_label(ui_root, "00:00 / 00:00", 14, UI_TEXT);
-    lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_MID, 0, 78);
-    ui_gallery_status = ui_label(ui_root, "Opening SD...", 14, UI_TEXT);
-    lv_obj_align(ui_gallery_status, LV_ALIGN_TOP_MID, 0, 100);
     const bool portrait = ui_screen_h > ui_screen_w;
+    /* Tell the media task how much room this layout has, so the title is wrapped
+       and shrunk to fit instead of being clipped on the narrower portrait screen.
+       The title sits at y=50 (just below the 42 px header button at y=6) and the
+       transport row at y=150 (portrait) or 124 (landscape); below the title come
+       two 16 px rows with 2 px gaps, so the block must stay within 64 px in
+       portrait and 38 px in landscape. */
+    const int title_max_h = portrait ? 48 : 36;
+    media_title_area(ui_screen_w - 20, title_max_h);
+    ui_audio_title_image = lv_image_create(ui_root);
+    lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_MID, 0, 50);
+    ui_audio_time_label = ui_label(ui_root, "00:00 / 00:00", 14, UI_TEXT);
+    /* The title grows to as many lines as the name needs, so the rows below it
+       are placed relative to it rather than at fixed offsets. Each label is 16 px
+       tall, so the whole stack is title + 2 + 16 + 2 + 16 = title + 36 and stays
+       clear of the transport row at y=124 (landscape) / y=150 (portrait). */
+    lv_obj_align_to(ui_audio_time_label, ui_audio_title_image, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
+    ui_gallery_status = ui_label(ui_root, "Opening SD...", 14, UI_TEXT);
+    lv_obj_align_to(ui_gallery_status, ui_audio_time_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
     const int y = portrait ? 150 : 124;
     ui_audio_prev_button = ui_button(ui_root, "Prev", 64, 42);
     ui_audio_play_button = ui_button(ui_root, "Play", 64, 42);
@@ -103,6 +112,14 @@ void ui_refresh_media(lv_timer_t *timer)
         if (info.title_id != ui_audio_shown_title) {
             show_title(ui_audio_title_image, &ui_audio_title_dsc, info.title_pixels, info.title_w, info.title_h);
             ui_audio_shown_title = info.title_id;
+            /* The title's height changes with the name, so re-stack the rows under
+               it now that its size is known. */
+            if (ui_audio_time_label) {
+                lv_obj_align_to(ui_audio_time_label, ui_audio_title_image, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+                if (ui_gallery_status) {
+                    lv_obj_align_to(ui_gallery_status, ui_audio_time_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+                }
+            }
         }
     }
     if (ui_page == PAGE_GALLERY && ui_gallery_status) {

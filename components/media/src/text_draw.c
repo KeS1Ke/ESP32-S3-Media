@@ -293,11 +293,18 @@ static bool draw_jp(uint16_t *dst, int width, int height, int x, int y, uint32_t
     return true;
 }
 
-static bool draw_gbk(uint16_t *dst, int width, int height, int x, int y, uint8_t high, uint8_t low, uint16_t color)
+static bool gbk_read(uint8_t high, uint8_t low, uint8_t *glyph)
 {
     int offset = gbk_offset(high, low);
+    if (offset < 0 || !gbk_font) return false;
+    if (fseek(gbk_font, offset, SEEK_SET) != 0) return false;
+    return fread(glyph, 1, 32, gbk_font) == 32;
+}
+
+static bool draw_gbk(uint16_t *dst, int width, int height, int x, int y, uint8_t high, uint8_t low, uint16_t color)
+{
     uint8_t glyph[32];
-    if (offset < 0 || !gbk_font || fseek(gbk_font, offset, SEEK_SET) != 0 || fread(glyph, 1, 32, gbk_font) != 32) return false;
+    if (!gbk_read(high, low, glyph)) return false;
     draw_bits16(dst, width, height, x, y, glyph, color);
     return true;
 }
@@ -497,63 +504,119 @@ void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
     }
 }
 
-int text_render_title_strip(uint16_t *dst, int capacity, int height, const char *utf8)
+/* Glyph cells the title may be drawn at, largest first. CJK only exists at 16x16
+   on this card, so anything smaller is a nearest-neighbour reduction of the same
+   bitmap; 16 and 12 stay legible, 8 is the last resort for a very long name. */
+static const int title_sizes[] = {16, 12, 8};
+#define TITLE_SIZE_COUNT ((int)(sizeof(title_sizes) / sizeof(title_sizes[0])))
+
+static void draw_ascii_scaled(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color,
+                              int size)
 {
-    if (!dst || capacity <= 0 || height <= 0) return 0;
-    for (int i = 0; i < capacity * height; ++i) dst[i] = TITLE_BG;
-    if (!utf8 || !utf8[0]) return 0;
+    if (code > 127) code = '?';
+    const unsigned char *glyph = font8x8_basic[code];
+    for (int row = 0; row < size; ++row) {
+        unsigned char bits = glyph[row * 8 / size];
+        for (int col = 0; col < size; ++col) {
+            if (bits & (1U << (col * 8 / size))) put_pixel(dst, width, height, x + col, y + row, color);
+        }
+    }
+}
+
+static void draw_bits16_scaled(uint16_t *dst, int width, int height, int x, int y, const uint8_t *glyph,
+                               uint16_t color, int size)
+{
+    for (int row = 0; row < size; ++row) {
+        int sy = row * 16 / size;
+        uint16_t bits = (uint16_t)((glyph[sy * 2] << 8) | glyph[sy * 2 + 1]);
+        for (int col = 0; col < size; ++col) {
+            if (bits & (0x8000U >> (col * 16 / size))) put_pixel(dst, width, height, x + col, y + row, color);
+        }
+    }
+}
+
+static void draw_code_scaled(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color,
+                             int size)
+{
+    if (code < 128) {
+        draw_ascii_scaled(dst, width, height, x, y, code, color, size);
+        return;
+    }
+    ensure_fonts();
+    uint8_t high = 0, low = 0;
+    uint8_t glyph[32];
+    if (unicode_to_gbk(code, &high, &low) && gbk_read(high, low, glyph)) {
+        draw_bits16_scaled(dst, width, height, x, y, glyph, color, size);
+        return;
+    }
+    const uint8_t *jp = jp_glyph(jp_alias(code));
+    if (jp) {
+        draw_bits16_scaled(dst, width, height, x, y, jp, color, size);
+        return;
+    }
+    draw_ascii_scaled(dst, width, height, x, y, '?', color, size);
+}
+
+/* Lines the title occupies at `size`, or 0 when a single glyph cannot fit. */
+static int title_line_count(const char *utf8, int width, int size)
+{
+    if (width < size) return 0;
+    int lines = 1;
+    int x = 0;
     const uint8_t *cursor = (const uint8_t *)utf8;
     const uint8_t *end = cursor + strlen(utf8);
-    int x = 0;
     while (cursor < end) {
         uint32_t code = 0;
         if (!decode_utf8(&cursor, end, &code)) break;
         if (code == 0xFEFF) continue;
-        /* A glyph is only ever drawn whole; one that does not fit is dropped
-           instead of being clipped at the strip edge. */
-        if (x + 16 > capacity) {
-            x += 16;
-            continue;
+        if (x + size > width) {
+            ++lines;
+            x = 0;
         }
-        if (code < 128) draw_ascii(dst, capacity, height, x, 0, code, TITLE_FG, 2);
-        else {
-            ensure_fonts();
-            uint8_t high = 0, low = 0;
-            bool drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, capacity, height, x, 0, high, low, TITLE_FG);
-            if (!drawn && !draw_jp(dst, capacity, height, x, 0, jp_alias(code), TITLE_FG)) {
-                draw_ascii(dst, capacity, height, x, 0, '?', TITLE_FG, 2);
-            }
-        }
-        x += 16;
+        x += size;
     }
-    return x < capacity ? x : capacity;
+    return lines;
 }
 
-void text_blit_title_window(uint16_t *dst, int width, int height, const uint16_t *strip, int strip_w, int period,
-                            int offset)
+int text_render_title_block(uint16_t *dst, int width, int max_height, const char *utf8)
 {
-    if (!dst || width <= 0 || height <= 0) return;
-    /* No fonts, no decoding: the scroll step runs every 200 ms and must not
-       touch the SD card while audio is streaming. */
-    const bool wrap = strip && strip_w > 0 && period > 0;
-    int start = 0;
-    if (wrap) {
-        start = offset % period;
-        if (start < 0) start += period;
-    }
-    for (int y = 0; y < height; ++y) {
-        uint16_t *row = dst + (size_t)y * (size_t)width;
-        if (!wrap) {
-            for (int x = 0; x < width; ++x) row[x] = TITLE_BG;
-            continue;
-        }
-        const uint16_t *src = strip + (size_t)y * (size_t)strip_w;
-        int sx = start;
-        for (int x = 0; x < width; ++x) {
-            row[x] = (sx < strip_w) ? src[sx] : TITLE_BG;
-            if (++sx >= period) sx = 0;
+    if (!dst || width < 8 || max_height < 8) return 0;
+    for (int i = 0; i < width * max_height; ++i) dst[i] = TITLE_BG;
+    if (!utf8 || !utf8[0]) return 0;
+
+    /* Largest cell whose wrapped line count still fits the height, so short names
+       stay at full size and only long ones shrink. */
+    int size = 0;
+    for (int i = 0; i < TITLE_SIZE_COUNT; ++i) {
+        int lines = title_line_count(utf8, width, title_sizes[i]);
+        if (lines > 0 && lines * title_sizes[i] <= max_height) {
+            size = title_sizes[i];
+            break;
         }
     }
+    if (!size) {
+        /* Even the smallest cell overflows: draw what fits and drop the rest. */
+        size = title_sizes[TITLE_SIZE_COUNT - 1];
+        if (max_height < size) return 0;
+    }
+
+    int x = 0;
+    int y = 0;
+    const uint8_t *cursor = (const uint8_t *)utf8;
+    const uint8_t *end = cursor + strlen(utf8);
+    while (cursor < end) {
+        uint32_t code = 0;
+        if (!decode_utf8(&cursor, end, &code)) break;
+        if (code == 0xFEFF) continue;
+        if (x + size > width) {
+            x = 0;
+            y += size;
+        }
+        if (y + size > max_height) break;
+        draw_code_scaled(dst, width, max_height, x, y, code, TITLE_FG, size);
+        x += size;
+    }
+    return y + size <= max_height ? y + size : max_height;
 }
 
 static bool valid_sjis(const uint8_t *data, size_t length, int *kana_pairs)
