@@ -27,6 +27,9 @@ void ui_create_audio(void)
 {
     ui_page_header("Audio");
     ui_audio_volume = media_audio_volume();
+    /* Tell the media task how much width this screen can actually show, so the
+       title is not clipped on the narrower portrait layout. */
+    media_title_area(ui_screen_w - 20);
     ui_audio_title_image = lv_image_create(ui_root);
     lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_MID, 0, 54);
     ui_audio_time_label = ui_label(ui_root, "00:00 / 00:00", 14, UI_TEXT);

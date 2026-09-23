@@ -31,6 +31,9 @@ void media_audio_next(void);
 void media_audio_prev(void);
 void media_audio_set_volume(int percent);
 int media_audio_volume(void);
+/* Width in pixels the UI can show for the track title. The media task renders a
+   window of this width and scrolls the text when it does not fit. */
+void media_title_area(int width);
 
 typedef enum { MEDIA_VIEW_PICTURE = 0, MEDIA_VIEW_VIDEO = 1, MEDIA_VIEW_TEXT = 2 } media_view_t;
 

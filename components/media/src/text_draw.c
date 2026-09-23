@@ -497,6 +497,65 @@ void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
     }
 }
 
+int text_render_title_strip(uint16_t *dst, int capacity, int height, const char *utf8)
+{
+    if (!dst || capacity <= 0 || height <= 0) return 0;
+    for (int i = 0; i < capacity * height; ++i) dst[i] = TITLE_BG;
+    if (!utf8 || !utf8[0]) return 0;
+    const uint8_t *cursor = (const uint8_t *)utf8;
+    const uint8_t *end = cursor + strlen(utf8);
+    int x = 0;
+    while (cursor < end) {
+        uint32_t code = 0;
+        if (!decode_utf8(&cursor, end, &code)) break;
+        if (code == 0xFEFF) continue;
+        /* A glyph is only ever drawn whole; one that does not fit is dropped
+           instead of being clipped at the strip edge. */
+        if (x + 16 > capacity) {
+            x += 16;
+            continue;
+        }
+        if (code < 128) draw_ascii(dst, capacity, height, x, 0, code, TITLE_FG, 2);
+        else {
+            ensure_fonts();
+            uint8_t high = 0, low = 0;
+            bool drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, capacity, height, x, 0, high, low, TITLE_FG);
+            if (!drawn && !draw_jp(dst, capacity, height, x, 0, jp_alias(code), TITLE_FG)) {
+                draw_ascii(dst, capacity, height, x, 0, '?', TITLE_FG, 2);
+            }
+        }
+        x += 16;
+    }
+    return x < capacity ? x : capacity;
+}
+
+void text_blit_title_window(uint16_t *dst, int width, int height, const uint16_t *strip, int strip_w, int period,
+                            int offset)
+{
+    if (!dst || width <= 0 || height <= 0) return;
+    /* No fonts, no decoding: the scroll step runs every 200 ms and must not
+       touch the SD card while audio is streaming. */
+    const bool wrap = strip && strip_w > 0 && period > 0;
+    int start = 0;
+    if (wrap) {
+        start = offset % period;
+        if (start < 0) start += period;
+    }
+    for (int y = 0; y < height; ++y) {
+        uint16_t *row = dst + (size_t)y * (size_t)width;
+        if (!wrap) {
+            for (int x = 0; x < width; ++x) row[x] = TITLE_BG;
+            continue;
+        }
+        const uint16_t *src = strip + (size_t)y * (size_t)strip_w;
+        int sx = start;
+        for (int x = 0; x < width; ++x) {
+            row[x] = (sx < strip_w) ? src[sx] : TITLE_BG;
+            if (++sx >= period) sx = 0;
+        }
+    }
+}
+
 static bool valid_sjis(const uint8_t *data, size_t length, int *kana_pairs)
 {
     *kana_pairs = 0;

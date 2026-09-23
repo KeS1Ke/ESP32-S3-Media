@@ -44,6 +44,15 @@ bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_
 bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages,
                       char *info, size_t info_len);
 void text_draw_title(uint16_t *dst, int width, int height, const char *utf8);
+/* Render the whole title once, left aligned, into a strip of `capacity` x `height`
+   pixels, filling the remainder with the title background. Returns the width used,
+   clamped to capacity. Reading the fonts once here keeps the scroll step free of
+   SD access. */
+int text_render_title_strip(uint16_t *dst, int capacity, int height, const char *utf8);
+/* Copy a `width`-wide window out of a strip, wrapping with background. `period` is
+   the strip width plus the gap left between repeats. Touches no fonts. */
+void text_blit_title_window(uint16_t *dst, int width, int height, const uint16_t *strip, int strip_w, int period,
+                            int offset);
 void text_files_close(void);
 
 typedef struct {

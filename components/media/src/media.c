@@ -20,6 +20,14 @@
 
 static const char *TAG = "box3_media";
 #define MEDIA_MAX_ITEMS 40
+/* The track title is rendered once into a strip this wide and then scrolled by
+   copying windows out of it, so no scroll step ever touches the SD fonts. */
+#define TITLE_STRIP_MAX 1024
+#define TITLE_MIN_W 64
+#define TITLE_MAX_W MEDIA_MAX_W
+#define TITLE_SCROLL_GAP 32
+#define TITLE_SCROLL_STEP 8
+#define TITLE_SCROLL_PERIOD_US 200000
 #define KIND_AUDIO 0
 #define KIND_PICTURE 1
 #define KIND_VIDEO 2
@@ -35,19 +43,25 @@ static int indexes[4];
 static sdmmc_card_t *card;
 static bool sd_ready;
 static bool codec_ready;
-static int volume_percent = 50;
+static volatile int volume_percent = 25;
 static int audio_state;
 static int audio_index;
 static audio_file_t *audio;
 static char audio_detail[64] = "No SD card";
 static char view_detail[72] = "No SD card";
 static uint16_t *frames[2];
-static uint16_t *audio_title;
+/* Two window buffers hold the visible slice of the title: the media task always
+   blits into the back one and LVGL reads the front one, which is what keeps a
+   scroll step from tearing the image the panel is still fetching. */
+static uint16_t *audio_title[2];
+static uint16_t *audio_title_strip;
 static uint16_t *view_title;
 static volatile int frame_front;
 static volatile int frame_w;
 static volatile int frame_h;
 static volatile int frame_id;
+/* Published as a pair with audio_title_front: the UI only accepts title_pixels
+   when the title id it read alongside it is still current. */
 static volatile int audio_title_id;
 static volatile int view_title_id;
 static volatile int cmd_audio;
@@ -64,8 +78,22 @@ static volatile int text_pages = 1;
 static int decoded_serial = -1;
 static volatile int view_armed;
 static volatile int want_video;
-static int title_w = 300;
+/* Width the Audio page can show; media_title_area() retunes it from the UI
+   task, so title_w and audio_title_front are only ever touched atomically. */
+static volatile int title_w = 300;
 static int title_h = 16;
+static int audio_title_strip_w;
+static int audio_title_period;
+static int audio_title_offset;
+static volatile int audio_title_front;
+/* Set by media_title_area() when the UI retunes the width and cleared by the
+   media task, so every touch of the window buffers and of audio_title_next_us
+   stays on the media task. */
+static volatile int audio_title_dirty;
+static int64_t audio_title_next_us;
+/* Which title the strip currently holds, so repeating the same one on every
+   playlist move does not read the fonts (and the SD card) again. */
+static char audio_title_source[240] = "\x01";
 
 typedef struct {
     i2c_master_bus_handle_t bus;
@@ -75,6 +103,8 @@ typedef struct {
 static media_start_t start_args;
 
 static item_t *list_of(int kind) { return catalog + kind * MEDIA_MAX_ITEMS; }
+
+static void paint_audio_title(const char *title);
 
 static const char *base_name(const char *path)
 {
@@ -151,8 +181,7 @@ static void publish_audio_title(void)
     const char *title = "No music";
     if (!sd_ready) title = "No SD card";
     else if (counts[KIND_AUDIO] > 0) title = base_name(list_of(KIND_AUDIO)[audio_index].path);
-    text_draw_title(audio_title, title_w, title_h, title);
-    __atomic_fetch_add(&audio_title_id, 1, __ATOMIC_RELEASE);
+    paint_audio_title(title);
 }
 
 static void publish_view_title(void)
@@ -165,6 +194,72 @@ static void publish_view_title(void)
     else if (mode == MEDIA_VIEW_TEXT) title = "No text";
     text_draw_title(view_title, title_w, title_h, title);
     __atomic_fetch_add(&view_title_id, 1, __ATOMIC_RELEASE);
+}
+
+/* Copy the current window out of the strip into the back buffer and publish it.
+   Pure memory work: it never reaches for the fonts, so it is safe to run on every
+   scroll step. The offset is only normalised into [0, period) here: the blitter
+   already wraps with `offset % period` and guards the read with `sx < strip_w`,
+   so clamping against the strip capacity on top of that would cut the cycle short
+   for titles longer than the capacity. */
+static void blit_audio_title_window(void)
+{
+    if (!audio_title_strip || !audio_title[0] || !audio_title[1]) return;
+    int width = __atomic_load_n(&title_w, __ATOMIC_ACQUIRE);
+    if (width < TITLE_MIN_W || width > TITLE_MAX_W) return;
+    int offset = audio_title_offset;
+    if (audio_title_period > 0) offset %= audio_title_period;
+    else offset = 0;
+    int back = 1 - __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
+    text_blit_title_window(audio_title[back], width, title_h, audio_title_strip, audio_title_strip_w,
+                           audio_title_period, offset);
+    __atomic_store_n(&audio_title_front, back, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&audio_title_id, 1, __ATOMIC_RELEASE);
+}
+
+/* Rerender the strip only when the title really changed. Callers reach this on
+   every track change, and re-reading the fonts for an unchanged title would put
+   an SD access on the path to every scroll start. */
+static void paint_audio_title(const char *title)
+{
+    if (!audio_title_strip || !audio_title[0] || !audio_title[1]) return;
+    if (strcmp(title, audio_title_source) != 0) {
+        snprintf(audio_title_source, sizeof(audio_title_source), "%s", title);
+        audio_title_strip_w = text_render_title_strip(audio_title_strip, TITLE_STRIP_MAX, title_h, title);
+        if (audio_title_strip_w < 0) audio_title_strip_w = 0;
+        if (audio_title_strip_w > TITLE_STRIP_MAX) audio_title_strip_w = TITLE_STRIP_MAX;
+        audio_title_period = audio_title_strip_w + TITLE_SCROLL_GAP;
+        audio_title_offset = 0;
+        ESP_LOGI(TAG, "title \"%s\": %dpx in %dpx window%s", title, audio_title_strip_w,
+                 __atomic_load_n(&title_w, __ATOMIC_ACQUIRE),
+                 audio_title_strip_w > __atomic_load_n(&title_w, __ATOMIC_ACQUIRE) ? ", scrolling" : "");
+    }
+    blit_audio_title_window();
+    audio_title_next_us = esp_timer_get_time() + TITLE_SCROLL_PERIOD_US;
+}
+
+/* Advance the marquee once the 200 ms step is due, and service a width retune
+   requested by the UI task. Only the media task calls this, so the scroll state,
+   the window buffers and audio_title_next_us are written from one task only. */
+static void tick_audio_title(void)
+{
+    int64_t now = esp_timer_get_time();
+    /* An exchange rather than a load keeps a retune landing right here from being
+       lost. Nothing else clears the flag or touches the buffers. */
+    if (__atomic_exchange_n(&audio_title_dirty, 0, __ATOMIC_ACQ_REL)) {
+        blit_audio_title_window();
+        ESP_LOGI(TAG, "title window resized to %dpx (strip %dpx%s)", __atomic_load_n(&title_w, __ATOMIC_ACQUIRE),
+                 audio_title_strip_w,
+                 audio_title_strip_w > __atomic_load_n(&title_w, __ATOMIC_ACQUIRE) ? ", scrolling" : "");
+        audio_title_next_us = now + TITLE_SCROLL_PERIOD_US;
+        return;
+    }
+    if (audio_title_strip_w <= __atomic_load_n(&title_w, __ATOMIC_ACQUIRE)) return;
+    if (now < audio_title_next_us) return;
+    audio_title_next_us = now + TITLE_SCROLL_PERIOD_US;
+    if (audio_title_period <= 0) return;
+    audio_title_offset = (audio_title_offset + TITLE_SCROLL_STEP) % audio_title_period;
+    blit_audio_title_window();
 }
 
 static void close_audio(void)
@@ -401,6 +496,9 @@ static void media_task(void *arg)
     if (codec_ready) audio_hw_set_volume(volume_percent);
     else snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
     while (true) {
+        /* Kept above the SD branch: a width retune must still take effect while
+           the card is missing, which is when the title is on screen most. */
+        tick_audio_title();
         if (!sd_ready) {
             mount_card();
             if (!sd_ready) {
@@ -446,13 +544,21 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[0] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[1] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    audio_title = heap_caps_malloc((size_t)title_w * title_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    view_title = heap_caps_malloc((size_t)title_w * title_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!catalog || !frames[0] || !frames[1] || !audio_title || !view_title) {
+    audio_title[0] = heap_caps_malloc((size_t)TITLE_MAX_W * title_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    audio_title[1] = heap_caps_malloc((size_t)TITLE_MAX_W * title_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    audio_title_strip = heap_caps_malloc((size_t)TITLE_STRIP_MAX * title_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    /* Also sized for the widest title: publish_view_title() writes at whatever
+       width media_title_area() last published, which may exceed the default. */
+    view_title = heap_caps_malloc((size_t)TITLE_MAX_W * title_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!catalog || !frames[0] || !frames[1] || !audio_title[0] || !audio_title[1] || !audio_title_strip ||
+        !view_title) {
         ESP_LOGE(TAG, "Media buffers were not allocated");
         return;
     }
-    text_draw_title(audio_title, title_w, title_h, "No SD card");
+    /* The windows are pairwise disjoint, so the panel never fetches a buffer
+       that the marquee is writing. Publish one of them before the task starts. */
+    text_draw_title(audio_title[0], title_w, title_h, "No SD card");
+    paint_audio_title("No SD card");
     text_draw_title(view_title, title_w, title_h, "Gallery");
     start_args.bus = bus;
     start_args.aw = aw;
@@ -479,8 +585,9 @@ void media_audio_info(media_audio_info_t *out)
     out->position_ms = audio ? audio_file_position_ms(audio) : 0;
     out->duration_ms = audio ? audio_file_duration_ms(audio) : 0;
     out->title_id = __atomic_load_n(&audio_title_id, __ATOMIC_ACQUIRE);
-    out->title_pixels = audio_title;
-    out->title_w = title_w;
+    int front = __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
+    out->title_pixels = (front == 0 || front == 1) ? audio_title[front] : NULL;
+    out->title_w = __atomic_load_n(&title_w, __ATOMIC_ACQUIRE);
     out->title_h = title_h;
     snprintf(out->detail, sizeof(out->detail), "%s", audio_detail);
 }
@@ -519,7 +626,7 @@ void media_view_info(media_view_info_t *out)
     out->pixels = (front == 0 || front == 1) ? frames[front] : NULL;
     out->title_id = __atomic_load_n(&view_title_id, __ATOMIC_ACQUIRE);
     out->title_pixels = view_title;
-    out->title_w = title_w;
+    out->title_w = __atomic_load_n(&title_w, __ATOMIC_ACQUIRE);
     out->title_h = title_h;
     snprintf(out->detail, sizeof(out->detail), "%s", view_detail);
 }
@@ -568,4 +675,18 @@ void media_view_halt(void)
     __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
     want_video = 0;
+}
+
+/* Called from the UI task, concurrently with the media task. It only publishes
+   the width and raises a flag: blitting from here would race the media task into
+   the same back buffer, and audio_title_next_us is a 64-bit value the UI task
+   must not split. The media task picks the change up in tick_audio_title(). */
+void media_title_area(int width)
+{
+    if (width < TITLE_MIN_W) width = TITLE_MIN_W;
+    if (width > TITLE_MAX_W) width = TITLE_MAX_W;
+    if (width == __atomic_load_n(&title_w, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&title_w, width, __ATOMIC_RELEASE);
+    /* The strip already holds the whole title, so a new window is all it takes. */
+    __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
 }
