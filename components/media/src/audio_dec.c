@@ -160,7 +160,10 @@ static long mp3_skip_id3(FILE *fp)
 {
     uint8_t header[10];
     if (fseek(fp, 0, SEEK_SET) != 0) return 0;
-    if (fread(header, 1, sizeof(header), fp) != sizeof(header)) return 0;
+    if (fread(header, 1, sizeof(header), fp) != sizeof(header)) {
+        fseek(fp, 0, SEEK_SET);
+        return 0;
+    }
     if (memcmp(header, "ID3", 3) != 0) {
         fseek(fp, 0, SEEK_SET);
         return 0;
