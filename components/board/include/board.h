@@ -1,0 +1,47 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "driver/i2c_master.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "lvgl.h"
+
+#define BOARD_LCD_WIDTH 320
+#define BOARD_LCD_HEIGHT 240
+#define BOARD_LCD_NATIVE_WIDTH 240
+#define BOARD_LCD_NATIVE_HEIGHT 320
+#define BOARD_LCD_DRAW_LINES 32
+
+typedef enum {
+    BOARD_ORIENT_LANDSCAPE = 0,
+    BOARD_ORIENT_PORTRAIT,
+    BOARD_ORIENT_LANDSCAPE_INV,
+    BOARD_ORIENT_PORTRAIT_INV,
+} board_orient_t;
+
+/* I2C bus, AW9523 rails, ST7789, touch and accelerometer. */
+void board_init(void);
+
+i2c_master_bus_handle_t board_i2c_bus(void);
+i2c_master_dev_handle_t board_aw9523(void);
+esp_lcd_panel_handle_t board_lcd_panel(void);
+esp_lcd_panel_io_handle_t board_lcd_io(void);
+
+void board_lcd_bind(lv_display_t *display);
+void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels);
+bool board_lcd_wait_idle(void);
+void *board_lcd_alloc(size_t size);
+
+void board_touch_set_orientation(board_orient_t orientation);
+void board_touch_read(lv_indev_t *indev, lv_indev_data_t *data);
+bool board_touch_pressed(void);
+
+bool board_accel_ready(void);
+/* Stable gravity pose. False means keep the current screen orientation. */
+bool board_accel_poll(board_orient_t *candidate);
+bool board_accel_recover(void);
+typedef void (*board_accel_changed_cb)(void);
+void board_accel_on_changed(board_accel_changed_cb callback);

@@ -1,0 +1,8 @@
+# Binary assets must stay byte-exact; never let line-ending conversion touch them.
+*.rgb565 binary
+*.bin    binary
+*.png    binary
+*.fon    binary
+
+# Text sources and docs are normalised to LF in the repository.
+* text=auto

@@ -1,0 +1,59 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include "driver/i2c_master.h"
+
+#define MEDIA_MAX_W 320
+#define MEDIA_MAX_H 240
+#define MEDIA_OUT_HZ 44100
+
+bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
+bool audio_hw_ok(void);
+void audio_hw_set_volume(int percent);
+void audio_hw_reset_stream(void);
+bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz);
+
+typedef struct audio_file audio_file_t;
+audio_file_t *audio_file_open(const char *path);
+void audio_file_close(audio_file_t *file);
+int audio_file_duration_ms(audio_file_t *file);
+int audio_file_position_ms(audio_file_t *file);
+int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *channels, int *sample_hz);
+
+typedef struct mp3_stream mp3_stream_t;
+mp3_stream_t *mp3_stream_shared(void);
+void mp3_stream_reset(mp3_stream_t *stream);
+int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16_t *pcm, int max_frames,
+                    int *channels, int *sample_hz);
+
+bool image_decode_file(const char *path, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h,
+                       char *info, size_t info_len);
+bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h);
+
+bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages,
+                      char *info, size_t info_len);
+void text_draw_title(uint16_t *dst, int width, int height, const char *utf8);
+void text_files_close(void);
+
+typedef struct {
+    uint16_t *bufs[2];
+    volatile int *front;
+    volatile int *width;
+    volatile int *height;
+    volatile int *frame_id;
+    volatile int *box_w;
+    volatile int *box_h;
+    volatile int *stop;
+    volatile int *pause;
+    char *info;
+    size_t info_len;
+} video_target_t;
+
+bool video_play_file(const char *path, video_target_t *target);
+
+bool media_should_yield(void);
+void media_idle_slice(void);

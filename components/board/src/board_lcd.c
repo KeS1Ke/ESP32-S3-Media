@@ -1,0 +1,105 @@
+#include "board.h"
+#include "board_internal.h"
+
+#include "driver/gpio.h"
+#include "driver/spi_master.h"
+#include "esp_lcd_panel_vendor.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "box3_lcd";
+
+static esp_lcd_panel_handle_t panel;
+static esp_lcd_panel_io_handle_t panel_io;
+static lv_display_t *bound_display;
+static int pending_flushes;
+
+static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event, void *ctx)
+{
+    (void)io;
+    (void)event;
+    (void)ctx;
+    __atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELAXED);
+    if (bound_display) lv_display_flush_ready(bound_display);
+    return false;
+}
+
+esp_lcd_panel_handle_t board_lcd_panel(void) { return panel; }
+esp_lcd_panel_io_handle_t board_lcd_io(void) { return panel_io; }
+
+void board_lcd_init(void)
+{
+    const spi_bus_config_t bus_config = {
+        .sclk_io_num = BOARD_LCD_SCLK,
+        .mosi_io_num = BOARD_LCD_MOSI,
+        .miso_io_num = BOARD_LCD_MISO,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = 64 * 1024,
+    };
+    ESP_ERROR_CHECK(spi_bus_initialize(BOARD_LCD_HOST, &bus_config, SPI_DMA_CH_AUTO));
+    gpio_set_pull_mode(BOARD_LCD_MISO, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(GPIO_NUM_18, GPIO_PULLUP_ONLY);
+
+    const esp_lcd_panel_io_spi_config_t io_config = {
+        .dc_gpio_num = BOARD_LCD_DC,
+        .cs_gpio_num = BOARD_LCD_CS,
+        .pclk_hz = 40 * 1000 * 1000,
+        .lcd_cmd_bits = 8,
+        .lcd_param_bits = 8,
+        .spi_mode = 0,
+        .trans_queue_depth = 6,
+    };
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_HOST, &io_config, &panel_io));
+    const esp_lcd_panel_dev_config_t panel_config = {
+        .reset_gpio_num = -1,
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
+        .bits_per_pixel = 16,
+    };
+    ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, true, false));
+    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
+    const esp_lcd_panel_io_callbacks_t callbacks = {.on_color_trans_done = color_done};
+    ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(panel_io, &callbacks, NULL));
+}
+
+void board_lcd_bind(lv_display_t *display) { bound_display = display; }
+
+void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    (void)display;
+    const int width = area->x2 - area->x1 + 1;
+    const int height = area->y2 - area->y1 + 1;
+    lv_draw_sw_rgb565_swap(pixels, (uint32_t)(width * height));
+    __atomic_add_fetch(&pending_flushes, 1, __ATOMIC_RELAXED);
+    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels));
+}
+
+bool board_lcd_wait_idle(void)
+{
+    const int64_t deadline = esp_timer_get_time() + 50000;
+    while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
+        if (esp_timer_get_time() >= deadline) {
+            static int64_t last_warn;
+            const int64_t now = esp_timer_get_time();
+            if (now - last_warn >= 1000000) {
+                last_warn = now;
+                ESP_LOGW(TAG, "LCD flush still pending; defer orientation change");
+            }
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    return true;
+}
+
+void *board_lcd_alloc(size_t size)
+{
+    return spi_bus_dma_memory_alloc(BOARD_LCD_HOST, size, 0);
+}

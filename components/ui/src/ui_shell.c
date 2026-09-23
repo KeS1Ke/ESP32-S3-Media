@@ -1,0 +1,177 @@
+#include "ui_priv.h"
+
+#include <string.h>
+
+#include "esp_err.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "box3_menu";
+
+static const char *orientation_name(board_orient_t orientation)
+{
+    switch (orientation) {
+    case BOARD_ORIENT_LANDSCAPE: return "landscape";
+    case BOARD_ORIENT_PORTRAIT: return "portrait";
+    case BOARD_ORIENT_LANDSCAPE_INV: return "landscape-inverted";
+    case BOARD_ORIENT_PORTRAIT_INV: return "portrait-inverted";
+    }
+    return "unknown";
+}
+
+void ui_show_page(void)
+{
+    lv_indev_reset(NULL, NULL);
+    if (ui_home_timer) {
+        lv_timer_delete(ui_home_timer);
+        ui_home_timer = NULL;
+    }
+    memset(ui_home_labels, 0, sizeof(ui_home_labels));
+    if (ui_page != PAGE_GALLERY) media_view_halt();
+    ui_gallery_image = ui_gallery_info_label = ui_gallery_zoom_button = NULL;
+    ui_gallery_status = ui_gallery_mode_button = ui_gallery_prev_button = ui_gallery_next_button = ui_gallery_title_image = NULL;
+    ui_audio_volume_label = ui_audio_time_label = ui_audio_play_button = NULL;
+    ui_audio_prev_button = ui_audio_next_button = ui_audio_title_image = NULL;
+    ui_settings_auto_switch = NULL;
+    lv_obj_clean(lv_screen_active());
+    ui_root = lv_screen_active();
+    lv_obj_clear_flag(ui_root, LV_OBJ_FLAG_SCROLLABLE);
+    if (ui_page == PAGE_MENU) {
+        ui_create_menu();
+        return;
+    }
+    lv_obj_set_style_bg_color(ui_root, lv_color_hex(0x0c1729), 0);
+    lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
+    switch (ui_page) {
+    case PAGE_HOME: ui_create_home(); break;
+    case PAGE_GALLERY: ui_create_gallery(); break;
+    case PAGE_AUDIO: ui_create_audio(); break;
+    case PAGE_SETTINGS: ui_create_settings(); break;
+    default: ui_page = PAGE_MENU; ui_create_menu(); break;
+    }
+}
+
+static bool orientation_apply(board_orient_t next)
+{
+    if (!board_lcd_wait_idle()) return false;
+    const bool portrait = next == BOARD_ORIENT_PORTRAIT || next == BOARD_ORIENT_PORTRAIT_INV;
+    const bool inverted = next == BOARD_ORIENT_LANDSCAPE_INV || next == BOARD_ORIENT_PORTRAIT_INV;
+    esp_lcd_panel_handle_t panel = board_lcd_panel();
+    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, !portrait));
+    if (portrait) ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, inverted, inverted));
+    else ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, !inverted, inverted));
+    ui_screen_w = portrait ? BOARD_LCD_NATIVE_WIDTH : BOARD_LCD_WIDTH;
+    ui_screen_h = portrait ? BOARD_LCD_NATIVE_HEIGHT : BOARD_LCD_HEIGHT;
+    lv_display_set_resolution(ui_display, ui_screen_w, ui_screen_h);
+    ui_orientation = next;
+    board_touch_set_orientation(next);
+    ui_show_page();
+    ESP_LOGI(TAG, "Orientation changed to %s (%dx%d)", orientation_name(next), ui_screen_w, ui_screen_h);
+    return true;
+}
+
+static void apply_pending(void)
+{
+    if (!ui_rebuild_requested) return;
+    ui_rebuild_requested = false;
+    ui_show_page();
+}
+
+static void accel_changed(void)
+{
+    if (ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+}
+
+static void lvgl_task(void *arg)
+{
+    (void)arg;
+    int64_t last_sample = 0;
+    int64_t last_recover = 0;
+    int64_t candidate_since_us = 0;
+    board_orient_t tracked_candidate = BOARD_ORIENT_LANDSCAPE;
+    bool tracked_valid = false;
+    while (true) {
+        // Read touch before deciding to rotate, so a press during the previous delay is visible.
+        uint32_t wait_ms = lv_timer_handler();
+        apply_pending();
+
+        const int64_t now = esp_timer_get_time();
+        if (!board_accel_ready() && now - last_recover >= 1000000) {
+            last_recover = now;
+            board_accel_recover();
+            apply_pending();
+        }
+        if (board_accel_ready() && ui_auto_rotate && now - last_sample >= 100000) {
+            last_sample = now;
+            board_orient_t candidate = ui_orientation;
+            if (board_accel_poll(&candidate)) {
+                if (!tracked_valid || tracked_candidate != candidate) {
+                    tracked_candidate = candidate;
+                    tracked_valid = true;
+                    candidate_since_us = now;
+                } else if (now - candidate_since_us >= 400000 && candidate != ui_orientation) {
+                    lv_indev_data_t fresh;
+                    board_touch_read(NULL, &fresh);
+                    if (!board_touch_pressed() && orientation_apply(candidate)) candidate_since_us = 0;
+                }
+            } else {
+                candidate_since_us = 0;
+                tracked_valid = false;
+            }
+            apply_pending();
+        } else if (!ui_auto_rotate || !board_accel_ready()) {
+            candidate_since_us = 0;
+            tracked_valid = false;
+        }
+        if (wait_ms < 10) wait_ms = 10;
+        if (wait_ms > 100) wait_ms = 100;
+        vTaskDelay(pdMS_TO_TICKS(wait_ms));
+    }
+}
+
+static void lvgl_tick(void *arg)
+{
+    (void)arg;
+    lv_tick_inc(2);
+}
+
+void ui_start(void)
+{
+    ESP_ERROR_CHECK((size_t)(_binary_school_320x240_rgb565_end - _binary_school_320x240_rgb565_start) ==
+                            BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
+                        ? ESP_OK
+                        : ESP_ERR_INVALID_SIZE);
+    ESP_ERROR_CHECK((size_t)(_binary_school_240x320_rgb565_end - _binary_school_240x320_rgb565_start) ==
+                            BOARD_LCD_NATIVE_WIDTH * BOARD_LCD_NATIVE_HEIGHT * sizeof(uint16_t)
+                        ? ESP_OK
+                        : ESP_ERR_INVALID_SIZE);
+    board_accel_on_changed(accel_changed);
+    lv_init();
+    ui_display = lv_display_create(BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
+    size_t buffer_size = BOARD_LCD_WIDTH * BOARD_LCD_DRAW_LINES * sizeof(lv_color16_t);
+    void *buffer1 = board_lcd_alloc(buffer_size);
+    void *buffer2 = board_lcd_alloc(buffer_size);
+    ESP_ERROR_CHECK(buffer1 && buffer2 ? ESP_OK : ESP_ERR_NO_MEM);
+    lv_display_set_buffers(ui_display, buffer1, buffer2, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_color_format(ui_display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_flush_cb(ui_display, board_lcd_flush);
+    board_lcd_bind(ui_display);
+
+    const esp_timer_create_args_t tick_args = {.callback = lvgl_tick, .name = "lvgl_tick"};
+    esp_timer_handle_t tick_timer;
+    ESP_ERROR_CHECK(esp_timer_create(&tick_args, &tick_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(tick_timer, 2000));
+
+    ui_show_page();
+    lv_timer_create(ui_refresh_media, 200, NULL);
+    lv_indev_t *touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, board_touch_read);
+    xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
+    ESP_LOGI(TAG, "Menu ready: four icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
+             board_accel_ready() ? "on" : "off");
+    ESP_LOGI(TAG, "Free PSRAM heap: %zu bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}

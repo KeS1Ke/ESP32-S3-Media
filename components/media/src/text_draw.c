@@ -1,0 +1,608 @@
+#include "media_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "font8x8_basic.h"
+#include "media.h"
+
+#define TITLE_BG (uint16_t)(((0x0C & 0xF8) << 8) | ((0x17 & 0xFC) << 3) | (0x29 >> 3))
+#define TITLE_FG (uint16_t)(((0xF4 & 0xF8) << 8) | ((0xF6 & 0xFC) << 3) | (0xFF >> 3))
+
+/* Public-domain Shinonome glyphs, read from the SD card. ASCII stays in firmware. */
+#define JP_FONT_PATH "/sdcard/SYSTEM/FONT/JP16.BIN"
+
+extern const uint8_t jp16_bin_start[] asm("_binary_jp16_bin_start");
+extern const uint8_t jp16_bin_end[] asm("_binary_jp16_bin_end");
+
+static uint8_t *jp_blob;
+static const uint16_t *jp_sjis;
+static const uint32_t *jp_codes;
+static const uint8_t *jp_bits;
+static uint32_t jp_count;
+static uint32_t jp_sjis_count;
+static uint16_t jp_trails;
+static bool jp_ok;
+static int64_t jp_fail_us;
+
+static uint16_t rd16(const uint8_t *p)
+{
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void jp_clear(void)
+{
+    if (jp_blob) heap_caps_free(jp_blob);
+    jp_blob = NULL;
+    jp_sjis = NULL;
+    jp_codes = NULL;
+    jp_bits = NULL;
+    jp_count = jp_sjis_count = 0;
+    jp_trails = 0;
+    jp_ok = false;
+}
+
+static void jp_install(void)
+{
+    const size_t expect = (size_t)(jp16_bin_end - jp16_bin_start);
+    if (expect < 18 || expect > 512 * 1024) return;
+    FILE *fp = fopen(JP_FONT_PATH, "rb");
+    if (fp) {
+        long have = -1;
+        if (fseek(fp, 0, SEEK_END) == 0) have = ftell(fp);
+        fclose(fp);
+        if (have == (long)expect) return;
+    }
+    fp = fopen(JP_FONT_PATH, "wb");
+    if (!fp) {
+        ESP_LOGW("box3_font", "JP16 not written");
+        return;
+    }
+    size_t wrote = 0;
+    while (wrote < expect) {
+        size_t chunk = expect - wrote;
+        if (chunk > 4096) chunk = 4096;
+        size_t n = fwrite(jp16_bin_start + wrote, 1, chunk, fp);
+        if (n != chunk) break;
+        wrote += n;
+    }
+    fclose(fp);
+    ESP_LOGI("box3_font", "JP16 wrote %u/%u", (unsigned)wrote, (unsigned)expect);
+}
+
+static void jp_init(void)
+{
+    if (jp_ok) return;
+    int64_t now = esp_timer_get_time();
+    if (jp_fail_us && now - jp_fail_us < 2000000) return;
+    if (!media_sd_ready()) return;
+    jp_install();
+    FILE *fp = fopen(JP_FONT_PATH, "rb");
+    if (!fp) {
+        jp_fail_us = now;
+        return;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        jp_fail_us = now;
+        return;
+    }
+    long size = ftell(fp);
+    if (size < 18 || size > 512 * 1024 || fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        jp_fail_us = now;
+        return;
+    }
+    uint8_t *buf = heap_caps_malloc((size_t)size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf || fread(buf, 1, (size_t)size, fp) != (size_t)size) {
+        if (buf) heap_caps_free(buf);
+        fclose(fp);
+        jp_fail_us = now;
+        return;
+    }
+    fclose(fp);
+    uint16_t trails = rd16(buf + 8);
+    uint32_t sjis_count = rd32(buf + 10);
+    uint32_t glyphs = rd32(buf + 14);
+    size_t cursor = 18u + (size_t)sjis_count * 2u;
+    cursor = (cursor + 3u) & ~3u;
+    size_t need = cursor + (size_t)glyphs * 4u + (size_t)glyphs * 32u;
+    if (memcmp(buf, "JP16", 4) != 0 || !trails || !glyphs || (size_t)size < need) {
+        heap_caps_free(buf);
+        jp_fail_us = now;
+        return;
+    }
+    jp_clear();
+    jp_blob = buf;
+    jp_sjis = (const uint16_t *)(buf + 18);
+    jp_trails = trails;
+    jp_sjis_count = sjis_count;
+    jp_codes = (const uint32_t *)(buf + cursor);
+    jp_bits = buf + cursor + (size_t)glyphs * 4u;
+    jp_count = glyphs;
+    jp_ok = true;
+    jp_fail_us = 0;
+    ESP_LOGI("box3_font", "JP16 %u glyphs", (unsigned)jp_count);
+}
+
+static const uint8_t *jp_glyph(uint32_t code)
+{
+    jp_init();
+    if (!jp_ok) return NULL;
+    uint32_t lo = 0, hi = jp_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        uint32_t got = jp_codes[mid];
+        if (got == code) return jp_bits + (size_t)mid * 32u;
+        if (got < code) lo = mid + 1;
+        else hi = mid;
+    }
+    return NULL;
+}
+
+static int sjis_lead(uint8_t lead)
+{
+    if (lead >= 0x81 && lead <= 0x9F) return lead - 0x81;
+    if (lead >= 0xE0 && lead <= 0xFC) return (lead - 0xE0) + 31;
+    return -1;
+}
+
+static int sjis_trail(uint8_t trail)
+{
+    if (trail >= 0x40 && trail <= 0x7E) return trail - 0x40;
+    if (trail >= 0x80 && trail <= 0xFC) return (trail - 0x80) + 63;
+    return -1;
+}
+
+static uint32_t sjis_pair(uint8_t lead, uint8_t trail)
+{
+    jp_init();
+    int li = sjis_lead(lead);
+    int ti = sjis_trail(trail);
+    if (!jp_ok || li < 0 || ti < 0) return 0;
+    uint32_t index = (uint32_t)li * jp_trails + (uint32_t)ti;
+    if (index >= jp_sjis_count) return 0;
+    return jp_sjis[index];
+}
+
+static FILE *gbk_font;
+static FILE *unicode_map;
+static char cached_path[256];
+static uint8_t *cached_text;
+static size_t cached_len;
+static bool cached_utf8;
+static int line_at[480];
+static int line_count;
+
+static void put_pixel(uint16_t *dst, int width, int height, int x, int y, uint16_t color)
+{
+    if ((unsigned)x >= (unsigned)width || (unsigned)y >= (unsigned)height) return;
+    dst[y * width + x] = color;
+}
+
+static void draw_ascii(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color, int scale)
+{
+    if (code > 127) code = '?';
+    const unsigned char *glyph = font8x8_basic[code];
+    for (int row = 0; row < 8; ++row) {
+        unsigned char bits = glyph[row];
+        for (int col = 0; col < 8; ++col) {
+            if ((bits & (1U << col)) == 0) continue;
+            for (int sy = 0; sy < scale; ++sy) {
+                for (int sx = 0; sx < scale; ++sx) put_pixel(dst, width, height, x + col * scale + sx, y + row * scale + sy, color);
+            }
+        }
+    }
+}
+
+static int gbk_offset(uint8_t high, uint8_t low)
+{
+    if (high < 0x81 || low < 0x40 || low == 0x7F || low == 0xFF) return -1;
+    unsigned column = low < 0x7F ? (unsigned)(low - 0x40) : (unsigned)(low - 0x41);
+    unsigned row = (unsigned)(high - 0x81);
+    return (int)((190U * row + column) * 32U);
+}
+
+static void ensure_fonts(void)
+{
+    if (!gbk_font) gbk_font = fopen("/sdcard/SYSTEM/FONT/GBK16.FON", "rb");
+    if (!unicode_map) unicode_map = fopen("/sdcard/SYSTEM/FONT/UNIGBK.BIN", "rb");
+}
+
+void text_files_close(void)
+{
+    if (gbk_font) fclose(gbk_font);
+    if (unicode_map) fclose(unicode_map);
+    gbk_font = unicode_map = NULL;
+    jp_clear();
+    jp_fail_us = 0;
+    cached_path[0] = 0;
+    if (cached_text) {
+        free(cached_text);
+        cached_text = NULL;
+        cached_len = 0;
+    }
+}
+
+static bool unicode_to_gbk(uint32_t code, uint8_t *high, uint8_t *low)
+{
+    if (!unicode_map || code < 128 || code > 0xFFFF) return false;
+    uint8_t bytes[2];
+    if (fseek(unicode_map, (long)code * 2, SEEK_SET) != 0 || fread(bytes, 1, 2, unicode_map) != 2) return false;
+    if (bytes[1] >= 0x81) {
+        *high = bytes[1];
+        *low = bytes[0];
+        return true;
+    }
+    if (bytes[0] >= 0x81) {
+        *high = bytes[0];
+        *low = bytes[1];
+        return true;
+    }
+    return false;
+}
+
+static void draw_bits16(uint16_t *dst, int width, int height, int x, int y, const uint8_t *glyph, uint16_t color)
+{
+    for (int row = 0; row < 16; ++row) {
+        uint16_t bits = (uint16_t)((glyph[row * 2] << 8) | glyph[row * 2 + 1]);
+        for (int col = 0; col < 16; ++col) {
+            if (bits & (0x8000U >> col)) put_pixel(dst, width, height, x + col, y + row, color);
+        }
+    }
+}
+
+static bool draw_jp(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color)
+{
+    const uint8_t *glyph = jp_glyph(code);
+    if (!glyph) return false;
+    draw_bits16(dst, width, height, x, y, glyph, color);
+    return true;
+}
+
+static bool draw_gbk(uint16_t *dst, int width, int height, int x, int y, uint8_t high, uint8_t low, uint16_t color)
+{
+    int offset = gbk_offset(high, low);
+    uint8_t glyph[32];
+    if (offset < 0 || !gbk_font || fseek(gbk_font, offset, SEEK_SET) != 0 || fread(glyph, 1, 32, gbk_font) != 32) return false;
+    draw_bits16(dst, width, height, x, y, glyph, color);
+    return true;
+}
+
+static int glyph_width(uint32_t code)
+{
+    return code < 128 ? 8 : 16;
+}
+
+static void draw_code(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color, bool utf8)
+{
+    if (code < 128) {
+        draw_ascii(dst, width, height, x, y, code, color, 1);
+        return;
+    }
+    if (code == 0xFEFF) return;
+    ensure_fonts();
+    uint8_t high = 0, low = 0;
+    if (utf8 && unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, y, high, low, color)) return;
+    if (!utf8 && code <= 0xFFFF && draw_gbk(dst, width, height, x, y, (uint8_t)(code >> 8), (uint8_t)code, color)) return;
+    if (draw_jp(dst, width, height, x, y, code, color)) return;
+    draw_ascii(dst, width, height, x, y, '?', color, 1);
+}
+
+static bool decode_utf8(const uint8_t **cursor, const uint8_t *end, uint32_t *code)
+{
+    if (*cursor >= end) return false;
+    const uint8_t *p = *cursor;
+    uint8_t lead = *p;
+    if (lead < 0x80) {
+        *code = lead;
+        *cursor = p + 1;
+        return true;
+    }
+    int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 0;
+    if (!need || p + need > end) return false;
+    uint32_t value = lead & (need == 2 ? 0x1F : need == 3 ? 0x0F : 0x07);
+    for (int i = 1; i < need; ++i) {
+        if ((p[i] & 0xC0) != 0x80) return false;
+        value = (value << 6) | (p[i] & 0x3F);
+    }
+    *code = value;
+    *cursor = p + need;
+    return true;
+}
+
+static bool text_is_utf8(const uint8_t *data, size_t length)
+{
+    const uint8_t *p = data;
+    const uint8_t *end = data + length;
+    bool high = false;
+    while (p < end) {
+        uint32_t code = 0;
+        const uint8_t *before = p;
+        if (!decode_utf8(&p, end, &code)) return false;
+        if (p == before) return false;
+        if (code >= 128) high = true;
+    }
+    (void)high;
+    return true;
+}
+
+static int wrap_lines(const uint8_t *data, size_t length, int pixel_width, bool utf8)
+{
+    line_count = 0;
+    line_at[line_count++] = 0;
+    int x = 0;
+    size_t index = 0;
+    while (index < length && line_count < (int)(sizeof(line_at) / sizeof(line_at[0]))) {
+        if (data[index] == '\n') {
+            x = 0;
+            index++;
+            line_at[line_count++] = (int)index;
+            continue;
+        }
+        if (data[index] == '\r') {
+            index++;
+            continue;
+        }
+        uint32_t code = data[index];
+        int advance = 1;
+        int width = 8;
+        if (utf8) {
+            const uint8_t *cursor = data + index;
+            const uint8_t *start = cursor;
+            if (!decode_utf8(&cursor, data + length, &code)) break;
+            advance = (int)(cursor - start);
+            if (code == 0xFEFF) {
+                index += (size_t)advance;
+                continue;
+            }
+            width = glyph_width(code);
+        } else if (data[index] >= 0x81 && index + 1 < length) {
+            code = ((uint32_t)data[index] << 8) | data[index + 1];
+            advance = 2;
+            width = 16;
+        }
+        if (x > 0 && x + width > pixel_width) {
+            x = 0;
+            line_at[line_count++] = (int)index;
+            continue;
+        }
+        x += width;
+        index += (size_t)advance;
+    }
+    return line_count;
+}
+
+static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data, size_t length, int start, int stop,
+                       bool utf8)
+{
+    int x = 0;
+    int y = 0;
+    size_t index = (size_t)start;
+    size_t end = (size_t)stop;
+    while (index < end && y + 16 <= height) {
+        if (data[index] == '\n') {
+            y += 16;
+            x = 0;
+            index++;
+            continue;
+        }
+        if (data[index] == '\r') {
+            index++;
+            continue;
+        }
+        uint32_t code = data[index];
+        int advance = 1;
+        int glyph = 8;
+        bool pair = false;
+        if (utf8) {
+            const uint8_t *cursor = data + index;
+            const uint8_t *from = cursor;
+            if (!decode_utf8(&cursor, data + end, &code)) break;
+            advance = (int)(cursor - from);
+            if (code == 0xFEFF) {
+                index += (size_t)advance;
+                continue;
+            }
+            glyph = glyph_width(code);
+        } else if (data[index] >= 0x81 && index + 1 < end) {
+            code = ((uint32_t)data[index] << 8) | data[index + 1];
+            advance = 2;
+            glyph = 16;
+            pair = true;
+        }
+        if (x > 0 && x + glyph > width) {
+            y += 16;
+            x = 0;
+        }
+        if (y + 16 > height) break;
+        if (pair) {
+            ensure_fonts();
+            if (!draw_gbk(dst, width, height, x, y, (uint8_t)(code >> 8), (uint8_t)code, TITLE_FG)) {
+                draw_ascii(dst, width, height, x, y, '?', TITLE_FG, 1);
+            }
+        }
+        else draw_code(dst, width, height, x, y, code, TITLE_FG, utf8);
+        x += glyph;
+        index += (size_t)advance;
+    }
+}
+
+void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
+{
+    if (!dst || width < 8 || height < 8) return;
+    for (int i = 0; i < width * height; ++i) dst[i] = TITLE_BG;
+    if (!utf8 || !utf8[0]) return;
+    const uint8_t *cursor = (const uint8_t *)utf8;
+    const uint8_t *end = cursor + strlen(utf8);
+    int x = 0;
+    while (cursor < end && x + 8 <= width) {
+        uint32_t code = 0;
+        if (!decode_utf8(&cursor, end, &code)) break;
+        if (code == 0xFEFF) continue;
+        int glyph = 16;
+        if (x + glyph > width) break;
+        if (code < 128) draw_ascii(dst, width, height, x, 0, code, TITLE_FG, 2);
+        else {
+            ensure_fonts();
+            uint8_t high = 0, low = 0;
+            bool drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, 0, high, low, TITLE_FG);
+            if (!drawn && !draw_jp(dst, width, height, x, 0, code, TITLE_FG)) {
+                draw_ascii(dst, width, height, x, 0, '?', TITLE_FG, 2);
+            }
+        }
+        x += glyph;
+    }
+}
+
+static bool valid_sjis(const uint8_t *data, size_t length, int *kana_pairs)
+{
+    *kana_pairs = 0;
+    size_t i = 0;
+    while (i < length) {
+        uint8_t lead = data[i];
+        if (lead < 0x80) {
+            i++;
+            continue;
+        }
+        if (lead >= 0xA1 && lead <= 0xDF) {
+            i++;
+            continue;
+        }
+        if (sjis_lead(lead) < 0 || i + 1 >= length) return false;
+        uint32_t code = sjis_pair(lead, data[i + 1]);
+        if (!code) return false;
+        if (code >= 0x3040 && code <= 0x30FF) (*kana_pairs)++;
+        i += 2;
+    }
+    return true;
+}
+
+/* GBK text uses lead bytes that Shift-JIS keeps for single-byte kana or does not use. */
+static bool has_gbk_only_lead(const uint8_t *data, size_t length)
+{
+    size_t i = 0;
+    while (i < length) {
+        uint8_t lead = data[i];
+        if (lead < 0x81) {
+            i++;
+            continue;
+        }
+        if (i + 1 >= length) return false;
+        uint8_t trail = data[i + 1];
+        if (trail < 0x40 || trail == 0x7F || trail > 0xFE) return false;
+        if (lead == 0xA0 || lead >= 0xFD || (lead >= 0xA1 && lead <= 0xDF)) return true;
+        i += 2;
+    }
+    return false;
+}
+
+static bool prefer_sjis(const uint8_t *data, size_t length)
+{
+    int kana = 0;
+    bool high = false;
+    for (size_t i = 0; i < length; ++i) {
+        if (data[i] >= 0x80) high = true;
+    }
+    if (!high || !valid_sjis(data, length, &kana)) return false;
+    if (kana > 0) return true;
+    return !has_gbk_only_lead(data, length);
+}
+
+static void utf8_put(uint8_t *out, size_t *used, size_t cap, uint32_t code)
+{
+    if (code < 0x80) {
+        if (*used < cap) out[(*used)++] = (uint8_t)code;
+    } else if (code < 0x800) {
+        if (*used + 1 < cap) {
+            out[(*used)++] = (uint8_t)(0xC0 | (code >> 6));
+            out[(*used)++] = (uint8_t)(0x80 | (code & 0x3F));
+        }
+    } else if (*used + 2 < cap) {
+        out[(*used)++] = (uint8_t)(0xE0 | (code >> 12));
+        out[(*used)++] = (uint8_t)(0x80 | ((code >> 6) & 0x3F));
+        out[(*used)++] = (uint8_t)(0x80 | (code & 0x3F));
+    }
+}
+
+static void promote_sjis(void)
+{
+    if (!cached_text || !cached_len || !prefer_sjis(cached_text, cached_len)) return;
+    size_t cap = cached_len * 3 + 1;
+    uint8_t *out = malloc(cap);
+    if (!out) return;
+    size_t used = 0;
+    size_t i = 0;
+    while (i < cached_len && used + 3 < cap) {
+        uint8_t lead = cached_text[i];
+        if (lead < 0x80) {
+            out[used++] = lead;
+            i++;
+            continue;
+        }
+        uint32_t code;
+        if (lead >= 0xA1 && lead <= 0xDF) {
+            code = 0xFF61u + (uint32_t)(lead - 0xA1);
+            i++;
+        } else if (i + 1 < cached_len) {
+            code = sjis_pair(lead, cached_text[i + 1]);
+            i += 2;
+        } else {
+            break;
+        }
+        if (!code) code = '?';
+        utf8_put(out, &used, cap, code);
+    }
+    free(cached_text);
+    cached_text = out;
+    cached_len = used;
+    cached_utf8 = true;
+}
+
+bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages, char *info, size_t info_len)
+{
+    if (!path || !dst || box_w < 16 || box_h < 16) return false;
+    if (strcmp(cached_path, path) != 0) {
+        FILE *fp = fopen(path, "rb");
+        if (!fp) {
+            snprintf(info, info_len, "Cannot open");
+            return false;
+        }
+        if (cached_text) free(cached_text);
+        cached_text = malloc(16 * 1024);
+        if (!cached_text) {
+            fclose(fp);
+            return false;
+        }
+        cached_len = fread(cached_text, 1, 16 * 1024, fp);
+        fclose(fp);
+        cached_utf8 = text_is_utf8(cached_text, cached_len);
+        if (!cached_utf8) promote_sjis();
+        snprintf(cached_path, sizeof(cached_path), "%s", path);
+        ensure_fonts();
+    }
+    int rows = box_h / 16;
+    if (rows < 1) rows = 1;
+    wrap_lines(cached_text, cached_len, box_w, cached_utf8);
+    int page_count = (line_count + rows - 1) / rows;
+    if (page_count < 1) page_count = 1;
+    if (page < 0) page = 0;
+    if (page >= page_count) page = page_count - 1;
+    for (int i = 0; i < box_w * box_h; ++i) dst[i] = TITLE_BG;
+    int first = page * rows;
+    int start = first < line_count ? line_at[first] : 0;
+    int stop = (first + rows) < line_count ? line_at[first + rows] : (int)cached_len;
+    draw_range(dst, box_w, box_h, cached_text, cached_len, start, stop, cached_utf8);
+    if (pages) *pages = page_count;
+    snprintf(info, info_len, "Text %d/%d", page + 1, page_count);
+    return true;
+}

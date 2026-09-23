@@ -1,0 +1,10 @@
+# ESP-IDF build output and generated configuration.
+build/
+sdkconfig
+sdkconfig.old
+
+# Component manager downloads; the pinned versions live in dependencies.lock.
+managed_components/
+
+# Local scratch space for agent/tool artifacts.
+.artifacts/

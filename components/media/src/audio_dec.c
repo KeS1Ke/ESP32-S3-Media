@@ -1,0 +1,267 @@
+#include "media_internal.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+
+#define MINIMP3_IMPLEMENTATION
+#define MINIMP3_NO_SIMD
+#define MINIMP3_ONLY_MP3
+#include "minimp3.h"
+
+#define DR_FLAC_NO_OGG
+#define DR_FLAC_NO_WCHAR
+#define DRFLAC_MALLOC(size) heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define DRFLAC_REALLOC(pointer, size) heap_caps_realloc((pointer), (size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define DRFLAC_FREE(pointer) heap_caps_free((pointer))
+#define DR_FLAC_IMPLEMENTATION
+#include "dr_flac.h"
+
+static const char *TAG = "box3_dec";
+
+struct mp3_stream {
+    mp3dec_t dec;
+    uint8_t buf[8192];
+    int length;
+    bool primed;
+};
+
+static mp3_stream_t shared_mp3;
+
+struct audio_file {
+    int kind;
+    FILE *fp;
+    int channels;
+    int hz;
+    int duration_ms;
+    int64_t position_frames;
+    int wav_left;
+    drflac *flac;
+    mp3_stream_t *mp3;
+    long mp3_size;
+    int mp3_bitrate;
+};
+
+static const char *extension_of(const char *path)
+{
+    const char *dot = strrchr(path, '.');
+    return dot ? dot + 1 : "";
+}
+
+static bool same_ext(const char *ext, const char *want)
+{
+    while (*ext && *want) {
+        char a = *ext >= 'A' && *ext <= 'Z' ? (char)(*ext + 32) : *ext;
+        char b = *want >= 'A' && *want <= 'Z' ? (char)(*want + 32) : *want;
+        if (a != b) return false;
+        ext++;
+        want++;
+    }
+    return *ext == 0 && *want == 0;
+}
+
+static uint32_t read_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+mp3_stream_t *mp3_stream_shared(void) { return &shared_mp3; }
+
+void mp3_stream_reset(mp3_stream_t *stream)
+{
+    if (!stream) return;
+    mp3dec_init(&stream->dec);
+    stream->length = 0;
+    stream->primed = true;
+}
+
+int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16_t *pcm, int max_frames,
+                    int *channels, int *sample_hz)
+{
+    if (!stream || !pcm || max_frames <= 0) return -1;
+    if (!stream->primed) mp3_stream_reset(stream);
+    if (data && length > 0) {
+        if (stream->length + length > (int)sizeof(stream->buf)) {
+            int keep = stream->length > 2048 ? 2048 : stream->length;
+            memmove(stream->buf, stream->buf + stream->length - keep, keep);
+            stream->length = keep;
+        }
+        int room = (int)sizeof(stream->buf) - stream->length;
+        if (length > room) length = room;
+        if (length > 0) {
+            memcpy(stream->buf + stream->length, data, length);
+            stream->length += length;
+        }
+    }
+    int produced = 0;
+    // minimp3 keeps a ~16 KB scratch frame on the caller stack. This buffer stays off that stack.
+    static int16_t decoded[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    for (int guard = 0; guard < 6 && produced < max_frames && stream->length > 0; ++guard) {
+        mp3dec_frame_info_t info = {0};
+        int samples = mp3dec_decode_frame(&stream->dec, stream->buf, stream->length, decoded, &info);
+        if (info.frame_bytes <= 0) break;
+        int used = info.frame_bytes;
+        if (used > stream->length) used = stream->length;
+        memmove(stream->buf, stream->buf + used, stream->length - used);
+        stream->length -= used;
+        if (samples <= 0 || info.channels < 1) continue;
+        int copy = samples;
+        if (produced + copy > max_frames) copy = max_frames - produced;
+        int ch = info.channels > 2 ? 2 : info.channels;
+        for (int i = 0; i < copy; ++i) {
+            pcm[(produced + i) * ch] = decoded[i * info.channels];
+            if (ch > 1) pcm[(produced + i) * ch + 1] = decoded[i * info.channels + 1];
+        }
+        produced += copy;
+        if (channels) *channels = ch;
+        if (sample_hz) *sample_hz = info.hz;
+    }
+    return produced;
+}
+
+static bool wav_open(audio_file_t *file)
+{
+    uint8_t header[12];
+    if (fread(header, 1, 12, file->fp) != 12 || memcmp(header, "RIFF", 4) != 0 || memcmp(header + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+    while (1) {
+        uint8_t chunk[8];
+        if (fread(chunk, 1, 8, file->fp) != 8) return false;
+        uint32_t size = read_le32(chunk + 4);
+        if (memcmp(chunk, "fmt ", 4) == 0) {
+            uint8_t fmt[16] = {0};
+            uint32_t take = size < 16 ? size : 16;
+            if (fread(fmt, 1, take, file->fp) != take) return false;
+            if (size > take && fseek(file->fp, (long)(size - take + (size & 1)), SEEK_CUR) != 0) return false;
+            uint16_t format = (uint16_t)(fmt[0] | (fmt[1] << 8));
+            file->channels = fmt[2] | (fmt[3] << 8);
+            file->hz = (int)read_le32(fmt + 4);
+            int bits = fmt[14] | (fmt[15] << 8);
+            if (format != 1 || bits != 16 || file->channels < 1 || file->channels > 2 || file->hz <= 0) return false;
+        } else if (memcmp(chunk, "data", 4) == 0) {
+            file->wav_left = (int)size;
+            int frame_bytes = file->channels * 2;
+            int frames = frame_bytes ? file->wav_left / frame_bytes : 0;
+            file->duration_ms = (int)((int64_t)frames * 1000 / file->hz);
+            return true;
+        } else if (fseek(file->fp, (long)(size + (size & 1)), SEEK_CUR) != 0) {
+            return false;
+        }
+    }
+}
+
+audio_file_t *audio_file_open(const char *path)
+{
+    const char *ext = extension_of(path);
+    audio_file_t *file = heap_caps_calloc(1, sizeof(*file), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!file) return NULL;
+    if (same_ext(ext, "flac")) {
+        file->kind = 3;
+        file->flac = drflac_open_file(path, NULL);
+        if (!file->flac || file->flac->channels < 1 || file->flac->channels > 2 || file->flac->sampleRate == 0) {
+            audio_file_close(file);
+            return NULL;
+        }
+        file->channels = (int)file->flac->channels;
+        file->hz = (int)file->flac->sampleRate;
+        if (file->flac->totalPCMFrameCount > 0) {
+            file->duration_ms = (int)(file->flac->totalPCMFrameCount * 1000 / file->flac->sampleRate);
+        }
+        return file;
+    }
+    file->fp = fopen(path, "rb");
+    if (!file->fp) {
+        heap_caps_free(file);
+        return NULL;
+    }
+    if (same_ext(ext, "wav")) {
+        file->kind = 1;
+        if (!wav_open(file)) {
+            audio_file_close(file);
+            return NULL;
+        }
+        return file;
+    }
+    if (same_ext(ext, "mp3")) {
+        file->kind = 2;
+        file->mp3 = &shared_mp3;
+        mp3_stream_reset(file->mp3);
+        if (fseek(file->fp, 0, SEEK_END) == 0) file->mp3_size = ftell(file->fp);
+        fseek(file->fp, 0, SEEK_SET);
+        return file;
+    }
+    ESP_LOGW(TAG, "Unsupported audio type: %s", ext);
+    audio_file_close(file);
+    return NULL;
+}
+
+void audio_file_close(audio_file_t *file)
+{
+    if (!file) return;
+    if (file->fp) fclose(file->fp);
+    if (file->flac) drflac_close(file->flac);
+    heap_caps_free(file);
+}
+
+int audio_file_duration_ms(audio_file_t *file)
+{
+    if (!file) return 0;
+    if (file->kind == 2 && file->duration_ms == 0 && file->mp3_bitrate > 0 && file->mp3_size > 0) {
+        file->duration_ms = (int)((int64_t)file->mp3_size * 8 / file->mp3_bitrate);
+    }
+    return file->duration_ms;
+}
+
+int audio_file_position_ms(audio_file_t *file)
+{
+    if (!file || file->hz <= 0) return 0;
+    return (int)(file->position_frames * 1000 / file->hz);
+}
+
+int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *channels, int *sample_hz)
+{
+    if (!file || !dst || max_frames <= 0) return -1;
+    if (file->kind == 1) {
+        int frame_bytes = file->channels * 2;
+        int frames = max_frames;
+        if (frames * frame_bytes > file->wav_left) frames = file->wav_left / frame_bytes;
+        if (frames <= 0) return 0;
+        size_t got = fread(dst, frame_bytes, frames, file->fp);
+        file->wav_left -= (int)got * frame_bytes;
+        file->position_frames += (int64_t)got;
+        if (channels) *channels = file->channels;
+        if (sample_hz) *sample_hz = file->hz;
+        return (int)got;
+    }
+    if (file->kind == 3) {
+        int ch = file->channels;
+        drflac_uint64 got = drflac_read_pcm_frames_s16(file->flac, (drflac_uint64)max_frames, dst);
+        file->position_frames += (int64_t)got;
+        if (channels) *channels = ch;
+        if (sample_hz) *sample_hz = file->hz;
+        return (int)got;
+    }
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        uint8_t incoming[2048];
+        int bytes = (int)fread(incoming, 1, sizeof(incoming), file->fp);
+        int ch = 0, hz = 0;
+        int frames = mp3_stream_feed(file->mp3, bytes > 0 ? incoming : NULL, bytes, dst, max_frames, &ch, &hz);
+        if (frames > 0) {
+            if (ch > 0) file->channels = ch;
+            if (hz > 0) file->hz = hz;
+            file->position_frames += frames;
+            if (file->mp3_bitrate == 0 && file->mp3_size > 0 && file->hz > 0 && file->position_frames > file->hz / 4) {
+                file->mp3_bitrate = (int)((int64_t)file->mp3_size * 8 / (file->position_frames * 1000 / file->hz));
+                if (file->mp3_bitrate < 32 || file->mp3_bitrate > 640) file->mp3_bitrate = 128;
+            }
+            if (channels) *channels = file->channels;
+            if (sample_hz) *sample_hz = file->hz;
+            return frames;
+        }
+        if (bytes <= 0) return 0;
+    }
+    return 0;
+}

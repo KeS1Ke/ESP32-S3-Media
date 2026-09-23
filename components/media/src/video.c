@@ -1,0 +1,213 @@
+#include "media_internal.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "box3_video";
+
+typedef struct {
+    int us_frame;
+    uint32_t compression;
+    int aud_format;
+    int aud_channels;
+    int aud_hz;
+    int aud_bits;
+    bool saw_video;
+} avi_info_t;
+
+static bool read_full(FILE *fp, void *buffer, size_t length)
+{
+    return fread(buffer, 1, length, fp) == length;
+}
+
+static uint32_t read_u32(FILE *fp)
+{
+    uint8_t bytes[4];
+    if (!read_full(fp, bytes, 4)) return 0;
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+}
+
+static bool wait_pause(video_target_t *target, int64_t *origin)
+{
+    while (__atomic_load_n(target->pause, __ATOMIC_ACQUIRE) && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
+        int64_t started = esp_timer_get_time();
+        vTaskDelay(pdMS_TO_TICKS(20));
+        *origin += esp_timer_get_time() - started;
+    }
+    return !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE);
+}
+
+static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *target)
+{
+    int shown = 0;
+    int rejected = 0;
+    int64_t origin = esp_timer_get_time();
+    mp3_stream_t *mp3 = NULL;
+    if (info->aud_format == 0x0055) {
+        mp3 = mp3_stream_shared();
+        mp3_stream_reset(mp3);
+    }
+    audio_hw_reset_stream();
+    while (ftell(fp) + 8 <= end && wait_pause(target, &origin)) {
+        char id[4];
+        if (!read_full(fp, id, 4)) break;
+        uint32_t size = read_u32(fp);
+        long next = ftell(fp) + (long)size + (long)(size & 1);
+        if (next > end + 1) break;
+        if (memcmp(id, "LIST", 4) == 0) {
+            char type[4];
+            if (read_full(fp, type, 4) && memcmp(type, "rec ", 4) == 0) play_movi(fp, next, info, target);
+        } else if ((id[2] == 'd' && (id[3] == 'c' || id[3] == 'b')) || (id[2] == 'd' && id[3] == 'b')) {
+            uint8_t magic[2] = {0};
+            long start = ftell(fp);
+            read_full(fp, magic, 2);
+            fseek(fp, start, SEEK_SET);
+            bool jpeg = magic[0] == 0xFF && magic[1] == 0xD8;
+            bool mjpg = info->compression == 0x47504A4D || info->compression == 0;
+            if (jpeg || (mjpg && magic[0] == 0xFF)) {
+                int box_w = __atomic_load_n(target->box_w, __ATOMIC_ACQUIRE);
+                int box_h = __atomic_load_n(target->box_h, __ATOMIC_ACQUIRE);
+                int back = 1 - __atomic_load_n(target->front, __ATOMIC_ACQUIRE);
+                int out_w = 0, out_h = 0;
+                bool decoded = jpeg_decode_span(fp, start + (long)size, target->bufs[back], box_w, box_h, &out_w, &out_h);
+                if (__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) break;
+                if (decoded) {
+                    __atomic_store_n(target->width, out_w, __ATOMIC_RELEASE);
+                    __atomic_store_n(target->height, out_h, __ATOMIC_RELEASE);
+                    __atomic_store_n(target->front, back, __ATOMIC_RELEASE);
+                    __atomic_fetch_add(target->frame_id, 1, __ATOMIC_RELEASE);
+                    shown++;
+                    snprintf(target->info, target->info_len, "MJPEG %d frames", shown);
+                    int64_t due = origin + (int64_t)shown * (info->us_frame > 0 ? info->us_frame : 40000);
+                    while (esp_timer_get_time() < due && wait_pause(target, &origin)) {
+                        if (esp_timer_get_time() + 2000 >= due) break;
+                        vTaskDelay(pdMS_TO_TICKS(1));
+                    }
+                } else if (++rejected > 4) {
+                    snprintf(target->info, target->info_len, "Cannot decode video");
+                    break;
+                }
+            } else if (++rejected > 2) {
+                snprintf(target->info, target->info_len, "Unsupported video");
+                break;
+            }
+        } else if (id[2] == 'w' && id[3] == 'b' && info->aud_channels > 0) {
+            uint32_t left = size;
+            while (left > 0 && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
+                uint8_t raw[2048];
+                uint32_t take = left > sizeof(raw) ? sizeof(raw) : left;
+                if (info->aud_format == 1 && info->aud_bits == 16) {
+                    int align = info->aud_channels * 2;
+                    take -= take % (uint32_t)align;
+                    if (take == 0) break;
+                }
+                if (!read_full(fp, raw, take)) break;
+                left -= take;
+                if (info->aud_format == 1 && info->aud_bits == 16) {
+                    audio_hw_write((const int16_t *)raw, (int)(take / (uint32_t)(info->aud_channels * 2)),
+                                   info->aud_channels, info->aud_hz);
+                } else if (info->aud_format == 0x0055 && mp3) {
+                    int16_t decoded[1152 * 2];
+                    int guard = 0;
+                    int fed = (int)take;
+                    const uint8_t *cursor = raw;
+                    while (guard++ < 8) {
+                        int ch = 0, hz = 0;
+                        int frames = mp3_stream_feed(mp3, cursor, fed, decoded, 1152, &ch, &hz);
+                        cursor = NULL;
+                        fed = 0;
+                        if (frames <= 0) break;
+                        audio_hw_write(decoded, frames, ch, hz);
+                    }
+                }
+            }
+        }
+        if (fseek(fp, next, SEEK_SET) != 0) break;
+    }
+    if (shown > 0 && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
+        snprintf(target->info, target->info_len, "Ended, %d frames", shown);
+    }
+}
+
+static void parse_header_list(FILE *fp, long end, avi_info_t *info)
+{
+    char stream = 0;
+    while (ftell(fp) + 8 <= end) {
+        char id[4];
+        if (!read_full(fp, id, 4)) return;
+        uint32_t size = read_u32(fp);
+        long next = ftell(fp) + (long)size + (long)(size & 1);
+        if (memcmp(id, "avih", 4) == 0 && size >= 40) {
+            info->us_frame = (int)read_u32(fp);
+            fseek(fp, 28, SEEK_CUR);
+            (void)read_u32(fp);
+            (void)read_u32(fp);
+        } else if (memcmp(id, "LIST", 4) == 0) {
+            char type[4];
+            if (read_full(fp, type, 4) && memcmp(type, "strl", 4) == 0) parse_header_list(fp, next, info);
+        } else if (memcmp(id, "strh", 4) == 0 && size >= 4) {
+            char type[4];
+            if (read_full(fp, type, 4)) stream = type[0];
+        } else if (memcmp(id, "strf", 4) == 0 && stream == 'v' && size >= 20) {
+            uint8_t header[40] = {0};
+            uint32_t take = size < sizeof(header) ? size : (uint32_t)sizeof(header);
+            read_full(fp, header, take);
+            info->compression = (uint32_t)header[16] | ((uint32_t)header[17] << 8) | ((uint32_t)header[18] << 16) |
+                                ((uint32_t)header[19] << 24);
+            info->saw_video = true;
+        } else if (memcmp(id, "strf", 4) == 0 && stream == 'a' && size >= 16) {
+            uint8_t wave[16];
+            if (read_full(fp, wave, 16)) {
+                info->aud_format = wave[0] | (wave[1] << 8);
+                info->aud_channels = wave[2] | (wave[3] << 8);
+                info->aud_hz = (int)((uint32_t)wave[4] | ((uint32_t)wave[5] << 8) | ((uint32_t)wave[6] << 16) |
+                                     ((uint32_t)wave[7] << 24));
+                info->aud_bits = wave[14] | (wave[15] << 8);
+            }
+        }
+        if (fseek(fp, next, SEEK_SET) != 0) return;
+    }
+}
+
+bool video_play_file(const char *path, video_target_t *target)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        snprintf(target->info, target->info_len, "Cannot open video");
+        return false;
+    }
+    char riff[12];
+    if (!read_full(fp, riff, 12) || memcmp(riff, "RIFF", 4) != 0 || memcmp(riff + 8, "AVI ", 4) != 0) {
+        snprintf(target->info, target->info_len, "Not an AVI file");
+        fclose(fp);
+        return false;
+    }
+    avi_info_t info = {.us_frame = 40000};
+    bool played = false;
+    while (!__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
+        char id[4];
+        if (!read_full(fp, id, 4)) break;
+        uint32_t size = read_u32(fp);
+        long next = ftell(fp) + (long)size + (long)(size & 1);
+        if (memcmp(id, "LIST", 4) == 0) {
+            char type[4];
+            if (!read_full(fp, type, 4)) break;
+            if (memcmp(type, "hdrl", 4) == 0) parse_header_list(fp, next, &info);
+            else if (memcmp(type, "movi", 4) == 0) {
+                snprintf(target->info, target->info_len, "MJPEG");
+                play_movi(fp, next, &info, target);
+                played = true;
+                break;
+            }
+        }
+        if (fseek(fp, next, SEEK_SET) != 0) break;
+    }
+    fclose(fp);
+    if (!played && target->info[0] == 0) snprintf(target->info, target->info_len, "No video stream");
+    ESP_LOGI(TAG, "Video finished: %s", target->info);
+    return played;
+}
