@@ -31,6 +31,7 @@ struct mp3_stream {
     uint8_t buf[8192];
     int length;
     bool primed;
+    int64_t bytes_consumed; /* compressed bytes actually handed to the decoder */
 };
 
 static mp3_stream_t shared_mp3;
@@ -79,12 +80,18 @@ mp3_stream_t *mp3_stream_shared(void) { return &shared_mp3; }
 /* Bytes currently held for the decoder. */
 int mp3_stream_buffered(mp3_stream_t *stream) { return stream ? stream->length : 0; }
 
+/* Compressed bytes handed to the decoder since the last reset. Paired with the
+   decoded frame count this gives the real bitrate, which the file size alone
+   cannot: the file is only fully consumed once playback reaches the end. */
+int64_t mp3_stream_bytes_consumed(mp3_stream_t *stream) { return stream ? stream->bytes_consumed : 0; }
+
 void mp3_stream_reset(mp3_stream_t *stream)
 {
     if (!stream) return;
     mp3dec_init(&stream->dec);
     stream->length = 0;
     stream->primed = true;
+    stream->bytes_consumed = 0;
 }
 
 int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16_t *pcm, int max_frames,
@@ -119,6 +126,7 @@ int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16
             if (used > stream->length) used = stream->length;
             memmove(stream->buf, stream->buf + used, stream->length - used);
             stream->length -= used;
+            stream->bytes_consumed += used;
             int copy = samples;
             if (produced + copy > max_frames) copy = max_frames - produced;
             int ch = info.channels > 2 ? 2 : info.channels;
@@ -251,13 +259,22 @@ audio_file_t *audio_file_open(const char *path)
         const long start = mp3_skip_id3(file->fp);
         /* Only the audio payload counts towards the bitrate estimate. */
         if (size > start) file->mp3_size = size - start;
-        uint8_t probe[4] = {0};
-        if (fread(probe, 1, sizeof(probe), file->fp) == sizeof(probe)) {
-            ESP_LOGI(TAG, "mp3 %s: size=%ld audio_start=%ld first=%02x%02x%02x%02x", path, size, start, probe[0],
-                     probe[1], probe[2], probe[3]);
+        /* Read one frame to learn the bitrate, so the duration is right before
+           playback starts rather than only after. Passing pcm == NULL makes minimp3
+           fill in the frame info and return early, without synthesising audio. */
+        uint8_t head[2048];
+        int head_bytes = (int)fread(head, 1, sizeof(head), file->fp);
+        if (head_bytes > 0) {
+            mp3dec_frame_info_t info = {0};
+            int samples = mp3dec_decode_frame(&file->mp3->dec, head, head_bytes, NULL, &info);
+            if (samples > 0 && info.bitrate_kbps > 0) file->mp3_bitrate = info.bitrate_kbps;
+            ESP_LOGI(TAG, "mp3 %s: size=%ld audio_start=%ld first=%02x%02x%02x%02x bitrate=%dkbps", path, size, start,
+                     head[0], head[1], head[2], head[3], file->mp3_bitrate);
         } else {
             ESP_LOGW(TAG, "mp3 %s: size=%ld audio_start=%ld probe read failed", path, size, start);
         }
+        /* Rewind so playback starts from the first frame, not from the probe. */
+        mp3_stream_reset(file->mp3);
         fseek(file->fp, start, SEEK_SET);
         return file;
     }
@@ -277,8 +294,13 @@ void audio_file_close(audio_file_t *file)
 int audio_file_duration_ms(audio_file_t *file)
 {
     if (!file) return 0;
-    if (file->kind == 2 && file->duration_ms == 0 && file->mp3_bitrate > 0 && file->mp3_size > 0) {
-        file->duration_ms = (int)((int64_t)file->mp3_size * 8 / file->mp3_bitrate);
+    if (file->kind == 2) {
+        /* Not cached: the bitrate is refined as playback proceeds, and a stale
+           first estimate would keep showing the wrong total. */
+        if (file->mp3_bitrate > 0 && file->mp3_size > 0) {
+            return (int)((int64_t)file->mp3_size * 8 / file->mp3_bitrate);
+        }
+        return 0;
     }
     return file->duration_ms;
 }
@@ -359,9 +381,14 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
     if (hz > 0) file->hz = hz;
     file->position_frames += frames;
     file->frames_seen += frames;
-    if (file->mp3_bitrate == 0 && file->mp3_size > 0 && file->hz > 0 && file->position_frames > file->hz / 4) {
-        file->mp3_bitrate = (int)((int64_t)file->mp3_size * 8 / (file->position_frames * 1000 / file->hz));
-        if (file->mp3_bitrate < 32 || file->mp3_bitrate > 640) file->mp3_bitrate = 128;
+    /* Refine the bitrate from what has actually been decoded: bytes consumed over
+       samples produced. Using the whole file size here would divide the entire
+       track by a fraction of a second and always overshoot. Computed in one
+       expression so the millisecond conversion cannot truncate first. */
+    int64_t consumed = mp3_stream_bytes_consumed(file->mp3);
+    if (consumed > 0 && file->position_frames > 0 && file->hz > 0) {
+        int kbps = (int)(consumed * 8 * file->hz / (file->position_frames * 1000));
+        if (kbps >= 8 && kbps <= 640) file->mp3_bitrate = kbps;
     }
     if (channels) *channels = file->channels;
     if (sample_hz) *sample_hz = file->hz;
