@@ -153,6 +153,30 @@ static bool wav_open(audio_file_t *file)
     }
 }
 
+/* minimp3 has no ID3 support and only looks for a sync word inside the buffer it
+   is handed. A tag larger than the scan window would hide the first frame, so
+   step over the tag here. Returns the offset the audio data starts at. */
+static long mp3_skip_id3(FILE *fp)
+{
+    uint8_t header[10];
+    if (fseek(fp, 0, SEEK_SET) != 0) return 0;
+    if (fread(header, 1, sizeof(header), fp) != sizeof(header)) return 0;
+    if (memcmp(header, "ID3", 3) != 0) {
+        fseek(fp, 0, SEEK_SET);
+        return 0;
+    }
+    /* The size field is four syncsafe bytes, seven bits each, and counts
+       everything after the 10-byte header except an optional footer. */
+    long size = ((long)(header[6] & 0x7F) << 21) | ((long)(header[7] & 0x7F) << 14) |
+                ((long)(header[8] & 0x7F) << 7) | (long)(header[9] & 0x7F);
+    long start = 10 + size + ((header[5] & 0x10) ? 10 : 0);
+    if (fseek(fp, start, SEEK_SET) != 0) {
+        fseek(fp, 0, SEEK_SET);
+        return 0;
+    }
+    return start;
+}
+
 audio_file_t *audio_file_open(const char *path)
 {
     const char *ext = extension_of(path);
@@ -189,8 +213,11 @@ audio_file_t *audio_file_open(const char *path)
         file->kind = 2;
         file->mp3 = &shared_mp3;
         mp3_stream_reset(file->mp3);
-        if (fseek(file->fp, 0, SEEK_END) == 0) file->mp3_size = ftell(file->fp);
-        fseek(file->fp, 0, SEEK_SET);
+        long size = -1;
+        if (fseek(file->fp, 0, SEEK_END) == 0) size = ftell(file->fp);
+        const long start = mp3_skip_id3(file->fp);
+        /* Only the audio payload counts towards the bitrate estimate. */
+        if (size > start) file->mp3_size = size - start;
         return file;
     }
     ESP_LOGW(TAG, "Unsupported audio type: %s", ext);
@@ -220,6 +247,8 @@ int audio_file_position_ms(audio_file_t *file)
     if (!file || file->hz <= 0) return 0;
     return (int)(file->position_frames * 1000 / file->hz);
 }
+
+bool audio_file_started(audio_file_t *file) { return file && file->position_frames > 0; }
 
 int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *channels, int *sample_hz)
 {

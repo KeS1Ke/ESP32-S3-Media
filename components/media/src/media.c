@@ -206,6 +206,13 @@ static void audio_slice(void)
         return;
     }
     if (frames == 0) {
+        if (!audio_file_started(audio)) {
+            /* Nothing ever decoded, so this is an unreadable file rather than the
+               end of a track. Report it instead of walking on to the next one. */
+            snprintf(audio_detail, sizeof(audio_detail), "Cannot decode %d/%d", audio_index + 1, counts[KIND_AUDIO]);
+            audio_state = 0;
+            return;
+        }
         int next = counts[KIND_AUDIO] ? (audio_index + 1) % counts[KIND_AUDIO] : 0;
         if (!open_audio_index(next)) audio_state = 0;
     }

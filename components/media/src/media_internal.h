@@ -23,6 +23,9 @@ void audio_file_close(audio_file_t *file);
 int audio_file_duration_ms(audio_file_t *file);
 int audio_file_position_ms(audio_file_t *file);
 int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *channels, int *sample_hz);
+/* False until the file has decoded a frame; a file that never does is unreadable
+   rather than finished. */
+bool audio_file_started(audio_file_t *file);
 
 typedef struct mp3_stream mp3_stream_t;
 mp3_stream_t *mp3_stream_shared(void);
