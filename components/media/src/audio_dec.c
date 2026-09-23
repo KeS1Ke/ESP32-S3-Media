@@ -42,6 +42,8 @@ struct audio_file {
     mp3_stream_t *mp3;
     long mp3_size;
     int mp3_bitrate;
+    bool eof;          /* the file was read to the end, as opposed to failing to decode */
+    int64_t frames_seen; /* total frames this file ever produced, for diagnostics */
 };
 
 static const char *extension_of(const char *path)
@@ -85,6 +87,9 @@ int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16
     if (data && length > 0) {
         if (stream->length + length > (int)sizeof(stream->buf)) {
             int keep = stream->length > 2048 ? 2048 : stream->length;
+            /* Keeping only the tail drops compressed audio mid-stream, so it must
+               never pass unnoticed. */
+            ESP_LOGW(TAG, "mp3 buffer overrun: dropping %d bytes", stream->length - keep);
             memmove(stream->buf, stream->buf + stream->length - keep, keep);
             stream->length = keep;
         }
@@ -101,22 +106,39 @@ int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16
     for (int guard = 0; guard < 6 && produced < max_frames && stream->length > 0; ++guard) {
         mp3dec_frame_info_t info = {0};
         int samples = mp3dec_decode_frame(&stream->dec, stream->buf, stream->length, decoded, &info);
-        if (info.frame_bytes <= 0) break;
-        int used = info.frame_bytes;
-        if (used > stream->length) used = stream->length;
-        memmove(stream->buf, stream->buf + used, stream->length - used);
-        stream->length -= used;
-        if (samples <= 0 || info.channels < 1) continue;
-        int copy = samples;
-        if (produced + copy > max_frames) copy = max_frames - produced;
-        int ch = info.channels > 2 ? 2 : info.channels;
-        for (int i = 0; i < copy; ++i) {
-            pcm[(produced + i) * ch] = decoded[i * info.channels];
-            if (ch > 1) pcm[(produced + i) * ch + 1] = decoded[i * info.channels + 1];
+        if (samples > 0 && info.channels >= 1 && info.frame_bytes > 0) {
+            int used = info.frame_bytes;
+            if (used > stream->length) used = stream->length;
+            memmove(stream->buf, stream->buf + used, stream->length - used);
+            stream->length -= used;
+            int copy = samples;
+            if (produced + copy > max_frames) copy = max_frames - produced;
+            int ch = info.channels > 2 ? 2 : info.channels;
+            for (int i = 0; i < copy; ++i) {
+                pcm[(produced + i) * ch] = decoded[i * info.channels];
+                if (ch > 1) pcm[(produced + i) * ch + 1] = decoded[i * info.channels + 1];
+            }
+            produced += copy;
+            if (channels) *channels = ch;
+            if (sample_hz) *sample_hz = info.hz;
+            continue;
         }
-        produced += copy;
-        if (channels) *channels = ch;
-        if (sample_hz) *sample_hz = info.hz;
+        /* No frame this round. When minimp3 finds nothing it reports frame_bytes as
+           the whole buffer, and consuming that would throw away a partial frame
+           sitting at the end of the data; keep it so the next call can complete it.
+           Only drop the front once the buffer is larger than any possible frame, so
+           unparseable data still cannot stall the decoder forever. */
+        if (info.frame_bytes > 0 && info.frame_bytes < stream->length) {
+            memmove(stream->buf, stream->buf + info.frame_bytes, stream->length - info.frame_bytes);
+            stream->length -= info.frame_bytes;
+        }
+        if (stream->length > MAX_FREE_FORMAT_FRAME_SIZE) {
+            int keep = MAX_FREE_FORMAT_FRAME_SIZE;
+            ESP_LOGW(TAG, "mp3 resync: dropping %d unparseable bytes", stream->length - keep);
+            memmove(stream->buf, stream->buf + stream->length - keep, keep);
+            stream->length = keep;
+        }
+        break;
     }
     return produced;
 }
@@ -221,6 +243,14 @@ audio_file_t *audio_file_open(const char *path)
         const long start = mp3_skip_id3(file->fp);
         /* Only the audio payload counts towards the bitrate estimate. */
         if (size > start) file->mp3_size = size - start;
+        uint8_t probe[4] = {0};
+        if (fread(probe, 1, sizeof(probe), file->fp) == sizeof(probe)) {
+            ESP_LOGI(TAG, "mp3 %s: size=%ld audio_start=%ld first=%02x%02x%02x%02x", path, size, start, probe[0],
+                     probe[1], probe[2], probe[3]);
+        } else {
+            ESP_LOGW(TAG, "mp3 %s: size=%ld audio_start=%ld probe read failed", path, size, start);
+        }
+        fseek(file->fp, start, SEEK_SET);
         return file;
     }
     ESP_LOGW(TAG, "Unsupported audio type: %s", ext);
@@ -251,7 +281,9 @@ int audio_file_position_ms(audio_file_t *file)
     return (int)(file->position_frames * 1000 / file->hz);
 }
 
-bool audio_file_started(audio_file_t *file) { return file && file->position_frames > 0; }
+/* True only once the file has actually been read to its end. A pull that returns
+   0 without this being set means the decoder gave up, not that the track ended. */
+bool audio_file_finished(audio_file_t *file) { return file && file->eof; }
 
 int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *channels, int *sample_hz)
 {
@@ -260,7 +292,10 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
         int frame_bytes = file->channels * 2;
         int frames = max_frames;
         if (frames * frame_bytes > file->wav_left) frames = file->wav_left / frame_bytes;
-        if (frames <= 0) return 0;
+        if (frames <= 0) {
+            file->eof = true;
+            return 0;
+        }
         size_t got = fread(dst, frame_bytes, frames, file->fp);
         file->wav_left -= (int)got * frame_bytes;
         file->position_frames += (int64_t)got;
@@ -272,28 +307,43 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
         int ch = file->channels;
         drflac_uint64 got = drflac_read_pcm_frames_s16(file->flac, (drflac_uint64)max_frames, dst);
         file->position_frames += (int64_t)got;
+        file->frames_seen += (int64_t)got;
+        if (got == 0) file->eof = true;
         if (channels) *channels = ch;
         if (sample_hz) *sample_hz = file->hz;
         return (int)got;
     }
-    for (int attempt = 0; attempt < 8; ++attempt) {
+    /* Drain what is already buffered before reading more. Each pull asks for only
+       one 1152-sample frame, so reading 2048 bytes up front every time would grow
+       the 8 KB stream buffer until it overflowed and silently dropped compressed
+       audio. Decoding first keeps the buffer bounded and lossless. */
+    int ch = 0, hz = 0;
+    int frames = mp3_stream_feed(file->mp3, NULL, 0, dst, max_frames, &ch, &hz);
+    for (int attempt = 0; frames <= 0 && attempt < 8; ++attempt) {
         uint8_t incoming[2048];
         int bytes = (int)fread(incoming, 1, sizeof(incoming), file->fp);
-        int ch = 0, hz = 0;
-        int frames = mp3_stream_feed(file->mp3, bytes > 0 ? incoming : NULL, bytes, dst, max_frames, &ch, &hz);
-        if (frames > 0) {
-            if (ch > 0) file->channels = ch;
-            if (hz > 0) file->hz = hz;
-            file->position_frames += frames;
-            if (file->mp3_bitrate == 0 && file->mp3_size > 0 && file->hz > 0 && file->position_frames > file->hz / 4) {
-                file->mp3_bitrate = (int)((int64_t)file->mp3_size * 8 / (file->position_frames * 1000 / file->hz));
-                if (file->mp3_bitrate < 32 || file->mp3_bitrate > 640) file->mp3_bitrate = 128;
-            }
-            if (channels) *channels = file->channels;
-            if (sample_hz) *sample_hz = file->hz;
-            return frames;
+        frames = mp3_stream_feed(file->mp3, bytes > 0 ? incoming : NULL, bytes, dst, max_frames, &ch, &hz);
+        if (frames <= 0 && bytes <= 0) {
+            file->eof = true;
+            ESP_LOGI(TAG, "mp3 eof: frames_seen=%lld", (long long)file->frames_seen);
+            return 0;
         }
-        if (bytes <= 0) return 0;
     }
-    return 0;
+    if (frames <= 0) {
+        /* Ran out of scan budget without reaching EOF: the decoder is stuck, which
+           is not the same thing as the track being over. */
+        ESP_LOGW(TAG, "mp3 stall: frames_seen=%lld", (long long)file->frames_seen);
+        return 0;
+    }
+    if (ch > 0) file->channels = ch;
+    if (hz > 0) file->hz = hz;
+    file->position_frames += frames;
+    file->frames_seen += frames;
+    if (file->mp3_bitrate == 0 && file->mp3_size > 0 && file->hz > 0 && file->position_frames > file->hz / 4) {
+        file->mp3_bitrate = (int)((int64_t)file->mp3_size * 8 / (file->position_frames * 1000 / file->hz));
+        if (file->mp3_bitrate < 32 || file->mp3_bitrate > 640) file->mp3_bitrate = 128;
+    }
+    if (channels) *channels = file->channels;
+    if (sample_hz) *sample_hz = file->hz;
+    return frames;
 }
