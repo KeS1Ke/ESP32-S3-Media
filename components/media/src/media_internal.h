@@ -32,6 +32,8 @@ mp3_stream_t *mp3_stream_shared(void);
 void mp3_stream_reset(mp3_stream_t *stream);
 int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16_t *pcm, int max_frames,
                     int *channels, int *sample_hz);
+/* Bytes currently buffered for the decoder. */
+int mp3_stream_buffered(mp3_stream_t *stream);
 
 bool image_decode_file(const char *path, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h,
                        char *info, size_t info_len);

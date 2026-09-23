@@ -21,6 +21,11 @@
 
 static const char *TAG = "box3_dec";
 
+/* Lookahead kept buffered for the MP3 decoder. Must exceed the largest possible
+   frame (MAX_FREE_FORMAT_FRAME_SIZE + header) so minimp3 can always check a frame
+   against its successor and avoid resetting its decoder state. */
+#define MP3_LOOKAHEAD 2048
+
 struct mp3_stream {
     mp3dec_t dec;
     uint8_t buf[8192];
@@ -70,6 +75,9 @@ static uint32_t read_le32(const uint8_t *p)
 }
 
 mp3_stream_t *mp3_stream_shared(void) { return &shared_mp3; }
+
+/* Bytes currently held for the decoder. */
+int mp3_stream_buffered(mp3_stream_t *stream) { return stream ? stream->length : 0; }
 
 void mp3_stream_reset(mp3_stream_t *stream)
 {
@@ -313,21 +321,33 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
         if (sample_hz) *sample_hz = file->hz;
         return (int)got;
     }
-    /* Drain what is already buffered before reading more. Each pull asks for only
-       one 1152-sample frame, so reading 2048 bytes up front every time would grow
-       the 8 KB stream buffer until it overflowed and silently dropped compressed
-       audio. Decoding first keeps the buffer bounded and lossless. */
+    /* Keep the decoder fed, but never let the stream run dry of lookahead. minimp3
+       validates each frame against the one after it and, when it cannot, wipes its
+       entire decoder state (MDCT overlap + QMF) before rescanning. That reset is
+       audible as a click, so top the buffer up to a low-water mark before decoding
+       instead of waiting until nothing is left. Reading 2048 bytes whenever the
+       buffer drops below MP3_LOOKAHEAD also keeps it far from the 8 KB cap. */
     int ch = 0, hz = 0;
-    int frames = mp3_stream_feed(file->mp3, NULL, 0, dst, max_frames, &ch, &hz);
-    for (int attempt = 0; frames <= 0 && attempt < 8; ++attempt) {
-        uint8_t incoming[2048];
-        int bytes = (int)fread(incoming, 1, sizeof(incoming), file->fp);
-        frames = mp3_stream_feed(file->mp3, bytes > 0 ? incoming : NULL, bytes, dst, max_frames, &ch, &hz);
-        if (frames <= 0 && bytes <= 0) {
-            file->eof = true;
-            ESP_LOGI(TAG, "mp3 eof: frames_seen=%lld", (long long)file->frames_seen);
-            return 0;
+    int frames = 0;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        if (mp3_stream_buffered(file->mp3) < MP3_LOOKAHEAD) {
+            uint8_t incoming[2048];
+            int bytes = (int)fread(incoming, 1, sizeof(incoming), file->fp);
+            if (bytes > 0) {
+                frames = mp3_stream_feed(file->mp3, incoming, bytes, dst, max_frames, &ch, &hz);
+            } else {
+                file->eof = true;
+                /* Drain anything still buffered before reporting the end. */
+                frames = mp3_stream_feed(file->mp3, NULL, 0, dst, max_frames, &ch, &hz);
+                if (frames <= 0) {
+                    ESP_LOGI(TAG, "mp3 eof: frames_seen=%lld", (long long)file->frames_seen);
+                    return 0;
+                }
+            }
+        } else {
+            frames = mp3_stream_feed(file->mp3, NULL, 0, dst, max_frames, &ch, &hz);
         }
+        if (frames > 0) break;
     }
     if (frames <= 0) {
         /* Ran out of scan budget without reaching EOF: the decoder is stuck, which
