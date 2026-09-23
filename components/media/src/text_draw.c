@@ -176,6 +176,8 @@ static uint32_t sjis_pair(uint8_t lead, uint8_t trail)
 
 static FILE *gbk_font;
 static FILE *unicode_map;
+/* Pairs in the Unicode -> GBK half of UNIGBK.BIN; 0 until the table opens. */
+static long gbk_pairs;
 static char cached_path[256];
 static uint8_t *cached_text;
 static size_t cached_len;
@@ -215,7 +217,20 @@ static int gbk_offset(uint8_t high, uint8_t low)
 static void ensure_fonts(void)
 {
     if (!gbk_font) gbk_font = fopen("/sdcard/SYSTEM/FONT/GBK16.FON", "rb");
-    if (!unicode_map) unicode_map = fopen("/sdcard/SYSTEM/FONT/UNIGBK.BIN", "rb");
+    if (unicode_map) return;
+    unicode_map = fopen("/sdcard/SYSTEM/FONT/UNIGBK.BIN", "rb");
+    if (!unicode_map) return;
+    /* UNIGBK.BIN is FatFS cc936.c's table dump: the first half maps Unicode to
+       GBK as 4-byte {unicode, gbk} pairs sorted by Unicode, the second half is
+       the reverse map. Only the forward half is used here. */
+    long size = -1;
+    if (fseek(unicode_map, 0, SEEK_END) == 0) size = ftell(unicode_map);
+    if (size < 8 || (size % 8) != 0) {
+        fclose(unicode_map);
+        unicode_map = NULL;
+        return;
+    }
+    gbk_pairs = size / 8;
 }
 
 void text_files_close(void)
@@ -223,6 +238,7 @@ void text_files_close(void)
     if (gbk_font) fclose(gbk_font);
     if (unicode_map) fclose(unicode_map);
     gbk_font = unicode_map = NULL;
+    gbk_pairs = 0;
     jp_clear();
     jp_fail_us = 0;
     cached_path[0] = 0;
@@ -233,20 +249,28 @@ void text_files_close(void)
     }
 }
 
+/* The table only holds code points that have a mapping, so the entry for a code
+   point cannot be found by indexing; binary search the sorted pairs instead. */
 static bool unicode_to_gbk(uint32_t code, uint8_t *high, uint8_t *low)
 {
-    if (!unicode_map || code < 128 || code > 0xFFFF) return false;
-    uint8_t bytes[2];
-    if (fseek(unicode_map, (long)code * 2, SEEK_SET) != 0 || fread(bytes, 1, 2, unicode_map) != 2) return false;
-    if (bytes[1] >= 0x81) {
-        *high = bytes[1];
-        *low = bytes[0];
-        return true;
-    }
-    if (bytes[0] >= 0x81) {
-        *high = bytes[0];
-        *low = bytes[1];
-        return true;
+    if (!unicode_map || gbk_pairs <= 0 || code < 128 || code > 0xFFFF) return false;
+    long lo = 0;
+    long hi = gbk_pairs - 1;
+    uint8_t entry[4];
+    while (lo <= hi) {
+        const long mid = lo + (hi - lo) / 2;
+        if (fseek(unicode_map, mid * 4, SEEK_SET) != 0) return false;
+        if (fread(entry, 1, 4, unicode_map) != 4) return false;
+        const uint16_t uni = (uint16_t)(entry[0] | ((uint16_t)entry[1] << 8));
+        if (uni == code) {
+            const uint16_t gbk = (uint16_t)(entry[2] | ((uint16_t)entry[3] << 8));
+            if (gbk < 0x8140) return false;
+            *high = (uint8_t)(gbk >> 8);
+            *low = (uint8_t)(gbk & 0xFF);
+            return true;
+        }
+        if (uni < code) lo = mid + 1;
+        else hi = mid - 1;
     }
     return false;
 }
@@ -278,6 +302,15 @@ static bool draw_gbk(uint16_t *dst, int width, int height, int x, int y, uint8_t
     return true;
 }
 
+/* JP16 carries the fullwidth voiced marks but not the halfwidth ones, so
+   halfwidth katakana with ﾞ or ﾟ would otherwise fall through to '?'. */
+static uint32_t jp_alias(uint32_t code)
+{
+    if (code == 0xFF9E) return 0x309B;
+    if (code == 0xFF9F) return 0x309C;
+    return code;
+}
+
 static int glyph_width(uint32_t code)
 {
     return code < 128 ? 8 : 16;
@@ -294,7 +327,7 @@ static void draw_code(uint16_t *dst, int width, int height, int x, int y, uint32
     uint8_t high = 0, low = 0;
     if (utf8 && unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, y, high, low, color)) return;
     if (!utf8 && code <= 0xFFFF && draw_gbk(dst, width, height, x, y, (uint8_t)(code >> 8), (uint8_t)code, color)) return;
-    if (draw_jp(dst, width, height, x, y, code, color)) return;
+    if (draw_jp(dst, width, height, x, y, jp_alias(code), color)) return;
     draw_ascii(dst, width, height, x, y, '?', color, 1);
 }
 
@@ -456,7 +489,7 @@ void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
             ensure_fonts();
             uint8_t high = 0, low = 0;
             bool drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, 0, high, low, TITLE_FG);
-            if (!drawn && !draw_jp(dst, width, height, x, 0, code, TITLE_FG)) {
+            if (!drawn && !draw_jp(dst, width, height, x, 0, jp_alias(code), TITLE_FG)) {
                 draw_ascii(dst, width, height, x, 0, '?', TITLE_FG, 2);
             }
         }
