@@ -15,6 +15,8 @@
 
 /* Public-domain Shinonome glyphs, read from the SD card. ASCII stays in firmware. */
 #define JP_FONT_PATH "/sdcard/SYSTEM/FONT/JP16.BIN"
+#define GBK_FONT_PATH "/sdcard/SYSTEM/FONT/GBK16.FON"
+#define UNIGBK_FONT_PATH "/sdcard/SYSTEM/FONT/UNIGBK.BIN"
 
 extern const uint8_t jp16_bin_start[] asm("_binary_jp16_bin_start");
 extern const uint8_t jp16_bin_end[] asm("_binary_jp16_bin_end");
@@ -184,6 +186,10 @@ static size_t cached_len;
 static bool cached_utf8;
 static int line_at[480];
 static int line_count;
+/* ensure_fonts() runs once per glyph, so a font that is not on the card has to be
+   reported once instead of on every character. */
+static bool gbk_missing_logged;
+static bool unigbk_missing_logged;
 
 static void put_pixel(uint16_t *dst, int width, int height, int x, int y, uint16_t color)
 {
@@ -216,13 +222,27 @@ static int gbk_offset(uint8_t high, uint8_t low)
 
 static void ensure_fonts(void)
 {
-    if (!gbk_font) gbk_font = fopen("/sdcard/SYSTEM/FONT/GBK16.FON", "rb");
+    if (!gbk_font) {
+        gbk_font = fopen(GBK_FONT_PATH, "rb");
+        if (!gbk_font && !gbk_missing_logged) {
+            gbk_missing_logged = true;
+            ESP_LOGE("box3_font", "%s missing: every CJK glyph falls back to '?'", GBK_FONT_PATH);
+        }
+    }
     if (unicode_map) return;
-    unicode_map = fopen("/sdcard/SYSTEM/FONT/UNIGBK.BIN", "rb");
-    if (!unicode_map) return;
+    unicode_map = fopen(UNIGBK_FONT_PATH, "rb");
+    if (!unicode_map) {
+        if (!unigbk_missing_logged) {
+            unigbk_missing_logged = true;
+            ESP_LOGE("box3_font", "%s missing: no Unicode to GBK mapping, UTF-8 CJK falls back to '?'",
+                     UNIGBK_FONT_PATH);
+        }
+        return;
+    }
     /* UNIGBK.BIN is FatFS cc936.c's table dump: the first half maps Unicode to
        GBK as 4-byte {unicode, gbk} pairs sorted by Unicode, the second half is
-       the reverse map. Only the forward half is used here. */
+       the reverse map. Only the forward half is used here, and it is exactly half
+       the file, so size / 8 counts its records. */
     long size = -1;
     if (fseek(unicode_map, 0, SEEK_END) == 0) size = ftell(unicode_map);
     if (size < 8 || (size % 8) != 0) {
@@ -239,6 +259,8 @@ void text_files_close(void)
     if (unicode_map) fclose(unicode_map);
     gbk_font = unicode_map = NULL;
     gbk_pairs = 0;
+    gbk_missing_logged = false;
+    unigbk_missing_logged = false;
     jp_clear();
     jp_fail_us = 0;
     cached_path[0] = 0;
@@ -253,7 +275,10 @@ void text_files_close(void)
    point cannot be found by indexing; binary search the sorted pairs instead. */
 static bool unicode_to_gbk(uint32_t code, uint8_t *high, uint8_t *low)
 {
-    if (!unicode_map || gbk_pairs <= 0 || code < 128 || code > 0xFFFF) return false;
+    /* Every caller feeds the result straight to gbk_read(), so without the bitmap
+       font the mapping is useless. Bailing out here also skips the ~13 random
+       sector reads the search would otherwise spend per CJK glyph. */
+    if (!unicode_map || !gbk_font || gbk_pairs <= 0 || code < 128 || code > 0xFFFF) return false;
     long lo = 0;
     long hi = gbk_pairs - 1;
     uint8_t entry[4];
