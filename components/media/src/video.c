@@ -31,6 +31,27 @@ static uint32_t read_u32(FILE *fp)
     return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
 }
 
+/* Where the next chunk starts, or false if the declared size is unusable. Chunk sizes
+   come straight from the file and are not to be trusted: one that overshoots the
+   enclosing LIST would let the header parser below read stream-format fields from
+   outside it, and the span is computed in 64 bits so a 0xFFFFFFFF (whose
+   "size + (size & 1)" is zero in 32-bit arithmetic) cannot yield a wrapped offset.
+
+   The bound allows one byte of slack past `end` so the pad byte after an odd-sized
+   final chunk still fits. audio_dec.c's wav_open() bounds the same span with no slack,
+   because a WAV chunk has to sit inside the RIFF payload it declares. Keep the two in
+   step deliberately: unifying them would either reject padded AVI tails or let a WAV
+   chunk escape its container. */
+static bool chunk_next(FILE *fp, long end, uint32_t size, long *next)
+{
+    const long body = ftell(fp); /* first payload byte of the chunk just read */
+    if (body < 0 || body > end) return false;
+    const int64_t span = (int64_t)size + (int64_t)(size & 1);
+    if (span - 1 > (int64_t)(end - body)) return false;
+    *next = body + (long)span;
+    return true;
+}
+
 static bool wait_pause(video_target_t *target, int64_t *origin)
 {
     while (__atomic_load_n(target->pause, __ATOMIC_ACQUIRE) && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
@@ -56,8 +77,8 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
         char id[4];
         if (!read_full(fp, id, 4)) break;
         uint32_t size = read_u32(fp);
-        long next = ftell(fp) + (long)size + (long)(size & 1);
-        if (next > end + 1) break;
+        long next;
+        if (!chunk_next(fp, end, size, &next)) break;
         if (memcmp(id, "LIST", 4) == 0) {
             char type[4];
             if (read_full(fp, type, 4) && memcmp(type, "rec ", 4) == 0) play_movi(fp, next, info, target);
@@ -140,7 +161,8 @@ static void parse_header_list(FILE *fp, long end, avi_info_t *info)
         char id[4];
         if (!read_full(fp, id, 4)) return;
         uint32_t size = read_u32(fp);
-        long next = ftell(fp) + (long)size + (long)(size & 1);
+        long next;
+        if (!chunk_next(fp, end, size, &next)) return;
         if (memcmp(id, "avih", 4) == 0 && size >= 40) {
             info->us_frame = (int)read_u32(fp);
             fseek(fp, 28, SEEK_CUR);
@@ -186,13 +208,24 @@ bool video_play_file(const char *path, video_target_t *target)
         fclose(fp);
         return false;
     }
+    /* The real file size becomes the container end for the top-level walk, which had no
+       bound at all before. */
+    long end = -1;
+    if (fseek(fp, 0, SEEK_END) == 0) end = ftell(fp);
+    if (end < 12 || fseek(fp, 12, SEEK_SET) != 0) {
+        snprintf(target->info, target->info_len, "Not an AVI file");
+        fclose(fp);
+        return false;
+    }
     avi_info_t info = {.us_frame = 40000};
     bool played = false;
     while (!__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
+        if (ftell(fp) + 8 > end) break;
         char id[4];
         if (!read_full(fp, id, 4)) break;
         uint32_t size = read_u32(fp);
-        long next = ftell(fp) + (long)size + (long)(size & 1);
+        long next;
+        if (!chunk_next(fp, end, size, &next)) break;
         if (memcmp(id, "LIST", 4) == 0) {
             char type[4];
             if (!read_full(fp, type, 4)) break;

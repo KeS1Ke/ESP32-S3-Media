@@ -165,29 +165,44 @@ static bool wav_open(audio_file_t *file)
     if (fread(header, 1, 12, file->fp) != 12 || memcmp(header, "RIFF", 4) != 0 || memcmp(header + 8, "WAVE", 4) != 0) {
         return false;
     }
+    /* RIFF carries the payload length in its own header, so the chunk walk can be
+       bounded by it. Without that bound the only limit was end-of-file, and a declared
+       size was taken on faith: 0xFFFFFFFF makes "size + (size & 1)" wrap to zero in
+       uint32, and a size larger than the file lets the walk leave the container. The
+       walk still always advances -- it consumes the 8-byte chunk header every round --
+       so this is about staying inside the declared RIFF, not about liveness. */
+    const uint32_t riff = read_le32(header + 4);
+    if (riff < 4 || riff > 0x7FFFFFF0u) return false;
+    const long end = (long)riff + 8; /* one past the last byte the RIFF header claims */
     while (1) {
         uint8_t chunk[8];
         if (fread(chunk, 1, 8, file->fp) != 8) return false;
-        uint32_t size = read_le32(chunk + 4);
+        const long body = ftell(file->fp); /* first payload byte of this chunk */
+        if (body < 0 || body > end) return false;
+        const uint32_t size = read_le32(chunk + 4);
+        const int64_t span = (int64_t)size + (int64_t)(size & 1);
+        if (span > (int64_t)(end - body)) return false; /* claims to run past the container */
+        const long next = body + (long)span;
         if (memcmp(chunk, "fmt ", 4) == 0) {
             uint8_t fmt[16] = {0};
             uint32_t take = size < 16 ? size : 16;
             if (fread(fmt, 1, take, file->fp) != take) return false;
-            if (size > take && fseek(file->fp, (long)(size - take + (size & 1)), SEEK_CUR) != 0) return false;
             uint16_t format = (uint16_t)(fmt[0] | (fmt[1] << 8));
             file->channels = fmt[2] | (fmt[3] << 8);
             file->hz = (int)read_le32(fmt + 4);
             int bits = fmt[14] | (fmt[15] << 8);
             if (format != 1 || bits != 16 || file->channels < 1 || file->channels > 2 || file->hz <= 0) return false;
         } else if (memcmp(chunk, "data", 4) == 0) {
-            file->wav_left = (int)size;
-            int frame_bytes = file->channels * 2;
-            int frames = frame_bytes ? file->wav_left / frame_bytes : 0;
+            /* "data" is allowed to precede "fmt ", in which case nothing is known
+               about the frame layout yet and both divisions below are by zero. */
+            if (file->channels < 1 || file->hz <= 0) return false;
+            file->wav_left = size > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)size;
+            const int frame_bytes = file->channels * 2;
+            const int frames = file->wav_left / frame_bytes;
             file->duration_ms = (int)((int64_t)frames * 1000 / file->hz);
             return true;
-        } else if (fseek(file->fp, (long)(size + (size & 1)), SEEK_CUR) != 0) {
-            return false;
         }
+        if (fseek(file->fp, next, SEEK_SET) != 0) return false;
     }
 }
 
