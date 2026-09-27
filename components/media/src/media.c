@@ -284,6 +284,17 @@ bool media_should_yield(void)
            __atomic_load_n(&video_stop, __ATOMIC_ACQUIRE) != 0;
 }
 
+/* video_stop is both "stop the running video" and, through media_should_yield(),
+   "abort the decode in progress" -- so setting it with nothing playing would abort
+   every later decode. The media loop already clears it on the non-video path; this
+   keeps a request from being raised at all in the window before that clear. */
+static void request_video_stop(void)
+{
+    if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
+    }
+}
+
 void media_idle_slice(void)
 {
     if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
@@ -495,6 +506,11 @@ static void media_task(void *arg)
             continue;
         }
         want_video = false;
+        /* No video is playing on this path, so a stop request has nothing left to
+           stop. video_stop doubles as the "abort the decode in progress" signal for
+           picture.c and show_view(), so leaving it set would abort every later
+           decode and freeze the Gallery for good. */
+        __atomic_store_n(&video_stop, 0, __ATOMIC_RELEASE);
         if (audio_state == 1) audio_slice();
         show_view();
         vTaskDelay(pdMS_TO_TICKS(audio_state == 1 ? 1 : 20));
@@ -606,13 +622,13 @@ void media_view_request(int width, int height)
 void media_view_step(int delta)
 {
     __atomic_store_n(&cmd_view, delta >= 0 ? 1 : 2, __ATOMIC_RELEASE);
-    __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
+    request_video_stop();
 }
 
 void media_view_cycle(void)
 {
     __atomic_store_n(&cmd_view, 3, __ATOMIC_RELEASE);
-    __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
+    request_video_stop();
 }
 
 void media_view_page(int delta)
@@ -632,7 +648,7 @@ void media_view_play_toggle(void)
 
 void media_view_halt(void)
 {
-    __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
+    request_video_stop();
     __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
     want_video = 0;
 }
