@@ -132,6 +132,16 @@ static void lvgl_task(void *arg)
     }
 }
 
+/* Without this LVGL busy-waits on disp->flushing inside lv_timer_handler(), which
+   starves the lower-priority media task (MP3 lookahead first) for the whole
+   transfer. LVGL calls the callback once and then clears disp->flushing
+   unconditionally, so the wait has to loop here rather than sleep once. */
+static void flush_wait(lv_display_t *display)
+{
+    (void)display;
+    board_lcd_flush_wait();
+}
+
 static void lvgl_tick(void *arg)
 {
     (void)arg;
@@ -158,6 +168,7 @@ void ui_start(void)
     lv_display_set_buffers(ui_display, buffer1, buffer2, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_color_format(ui_display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(ui_display, board_lcd_flush);
+    lv_display_set_flush_wait_cb(ui_display, flush_wait);
     board_lcd_bind(ui_display);
 
     const esp_timer_create_args_t tick_args = {.callback = lvgl_tick, .name = "lvgl_tick"};

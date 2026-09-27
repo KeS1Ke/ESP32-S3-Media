@@ -32,7 +32,13 @@ esp_lcd_panel_io_handle_t board_lcd_io(void);
 
 void board_lcd_bind(lv_display_t *display);
 void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels);
+/* Best effort: gives up after 50 ms and returns false. Used before reconfiguring the
+   panel, where a missed reconfiguration is recoverable. */
 bool board_lcd_wait_idle(void);
+/* Unbounded, and meant for lv_display_set_flush_wait_cb: LVGL calls that callback once
+   and then clears disp->flushing unconditionally, so the callback itself has to wait.
+   Never use this where a caller needs to carry on regardless. */
+void board_lcd_flush_wait(void);
 void *board_lcd_alloc(size_t size);
 
 void board_touch_set_orientation(board_orient_t orientation);

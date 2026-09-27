@@ -99,6 +99,32 @@ bool board_lcd_wait_idle(void)
     return true;
 }
 
+void board_lcd_flush_wait(void)
+{
+    /* Deliberately unbounded, unlike board_lcd_wait_idle() above. LVGL clears
+       disp->flushing as soon as this returns, so giving up on a timeout would let it
+       swap a buffer the DMA is still reading. Yielding rather than spinning is what
+       keeps the lower-priority media and audio tasks running in the meantime.
+
+       The trade-off: a transfer that never retires now yields instead of spinning, so
+       the idle task keeps feeding the task watchdog and the board no longer reboots
+       its way out. The screen stays frozen and this logs once a second. If that turns
+       out to matter in practice, the watchdog subscription for this task is the knob,
+       not a timeout here. */
+    const int64_t started = esp_timer_get_time();
+    while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
+        if (esp_timer_get_time() - started > 500000) {
+            static int64_t last_warn;
+            const int64_t now = esp_timer_get_time();
+            if (now - last_warn >= 1000000) {
+                last_warn = now;
+                ESP_LOGW(TAG, "LCD flush still pending after 500 ms; waiting on the panel");
+            }
+        }
+        vTaskDelay(1);
+    }
+}
+
 void *board_lcd_alloc(size_t size)
 {
     return spi_bus_dma_memory_alloc(BOARD_LCD_HOST, size, 0);
