@@ -1,5 +1,6 @@
 #include "media_internal.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -49,7 +50,14 @@ struct mp3_stream {
     int64_t bytes_consumed; /* compressed bytes actually handed to the decoder */
 };
 
+/* Music keeps its own decoder state. The video audio track used to share this
+   instance, so starting (or just resetting) a video flushed the music decoder
+   mid-track: a resumed song first played up to a buffer of video frames, the
+   music bytes already buffered were dropped, and bytes_consumed mixed the two
+   streams into a wrong bitrate and total time. Each side now owns one. */
 static mp3_stream_t shared_mp3;
+/* Video audio track stream: never touched by music playback, see above. */
+static mp3_stream_t video_mp3;
 
 struct audio_file {
     int kind;
@@ -113,6 +121,10 @@ static int sanitize_hz(int hz)
 }
 
 mp3_stream_t *mp3_stream_shared(void) { return &shared_mp3; }
+
+/* Separate instance for the video audio track, so a video reset or decode can
+   never flush buffered music or its byte counter (H-2). */
+mp3_stream_t *mp3_stream_video(void) { return &video_mp3; }
 
 /* Bytes currently held for the decoder. */
 int mp3_stream_buffered(mp3_stream_t *stream) { return stream ? stream->length : 0; }
@@ -196,6 +208,16 @@ int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16
     return produced;
 }
 
+/* Millisecond values are computed in 64 bits from file-controlled fields, so the
+   final cast to int is the one place an overflow could turn into a negative
+   number the UI would render as a huge time. Clamp every one of them. */
+static int ms_clamp(int64_t value)
+{
+    if (value < 0) return 0;
+    if (value > INT_MAX) return INT_MAX;
+    return (int)value;
+}
+
 static bool wav_open(audio_file_t *file)
 {
     uint8_t header[12];
@@ -240,7 +262,7 @@ static bool wav_open(audio_file_t *file)
             file->wav_left = size > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)size;
             const int frame_bytes = file->channels * 2;
             const int frames = file->wav_left / frame_bytes;
-            file->duration_ms = (int)((int64_t)frames * 1000 / file->hz);
+            file->duration_ms = ms_clamp((int64_t)frames * 1000 / file->hz);
             return true;
         }
         if (fseek(file->fp, next, SEEK_SET) != 0) return false;
@@ -291,7 +313,7 @@ audio_file_t *audio_file_open(const char *path)
         if (file->flac->totalPCMFrameCount > 0) {
             /* Divided by the playing rate, not the declared one, so the reported
                length matches what is actually heard when the header disagrees. */
-            file->duration_ms = (int)(file->flac->totalPCMFrameCount * 1000 / file->hz);
+            file->duration_ms = ms_clamp((int64_t)(file->flac->totalPCMFrameCount * 1000 / file->hz));
         }
         return file;
     }
@@ -337,6 +359,10 @@ audio_file_t *audio_file_open(const char *path)
         } else {
             ESP_LOGW(TAG, "mp3 %s: size=%ld audio_start=%ld probe read failed", path, size, start);
         }
+        /* The probe found no frame (bad data, or a tag that ate the scan window),
+           so hz is still 0 and both position and duration would sit at 0:00.
+           Start from the output default; the first decoded frame corrects it. */
+        if (file->hz <= 0) file->hz = MEDIA_OUT_HZ;
         /* Rewind so playback starts from the first frame, not from the probe. */
         mp3_stream_reset(file->mp3);
         fseek(file->fp, start, SEEK_SET);
@@ -362,7 +388,7 @@ int audio_file_duration_ms(audio_file_t *file)
         /* Not cached: the bitrate is refined as playback proceeds, and a stale
            first estimate would keep showing the wrong total. */
         if (file->mp3_bitrate > 0 && file->mp3_size > 0) {
-            return (int)((int64_t)file->mp3_size * 8 / file->mp3_bitrate);
+            return ms_clamp((int64_t)file->mp3_size * 8 / file->mp3_bitrate);
         }
         return 0;
     }
@@ -372,7 +398,7 @@ int audio_file_duration_ms(audio_file_t *file)
 int audio_file_position_ms(audio_file_t *file)
 {
     if (!file || file->hz <= 0) return 0;
-    return (int)(file->position_frames * 1000 / file->hz);
+    return ms_clamp(file->position_frames * 1000 / file->hz);
 }
 
 /* True only once the file has actually been read to its end. A pull that returns

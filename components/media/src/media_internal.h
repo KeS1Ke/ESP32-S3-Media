@@ -29,6 +29,8 @@ bool audio_file_finished(audio_file_t *file);
 
 typedef struct mp3_stream mp3_stream_t;
 mp3_stream_t *mp3_stream_shared(void);
+/* Video audio track gets its own instance, so video resets cannot flush music. */
+mp3_stream_t *mp3_stream_video(void);
 void mp3_stream_reset(mp3_stream_t *stream);
 int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16_t *pcm, int max_frames,
                     int *channels, int *sample_hz);

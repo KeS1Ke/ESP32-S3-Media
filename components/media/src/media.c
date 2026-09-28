@@ -550,6 +550,11 @@ static void media_task(void *arg)
 {
     media_start_t *start = arg;
     codec_ready = audio_hw_init(start->bus, start->aw);
+    /* Bounded retry state: a codec that failed once at boot used to stay offline
+       for the whole session. At most three attempts (this one included), one per
+       two seconds, so a dead codec never keeps the loop from running. */
+    int codec_tries = 1;
+    int64_t codec_last_try = esp_timer_get_time();
     if (codec_ready) audio_hw_set_volume(volume_percent);
     else snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
     while (true) {
@@ -574,6 +579,22 @@ static void media_task(void *arg)
         /* The volume slider only records its target from the UI task: applying
            it here keeps the I2C write on the task that owns the codec. */
         if (__atomic_exchange_n(&volume_dirty, 0, __ATOMIC_ACQ_REL)) audio_hw_set_volume(volume_percent);
+        /* Retry a failed codec bring-up before commands are consumed, so a play
+           request landing in the retry pass already sees a live speaker. */
+        if (!codec_ready && codec_tries < 3 && esp_timer_get_time() - codec_last_try >= 2000000) {
+            codec_last_try = esp_timer_get_time();
+            ++codec_tries;
+            codec_ready = audio_hw_init(start->bus, start->aw);
+            if (codec_ready) {
+                audio_hw_set_volume(volume_percent);
+                if (sd_ready && counts[KIND_AUDIO] > 0) {
+                    snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
+                } else {
+                    snprintf(audio_detail, sizeof(audio_detail), "No music");
+                }
+                ESP_LOGI(TAG, "Speaker ready after retry %d/3", codec_tries);
+            }
+        }
         /* Commands are consumed every round, card or not: a slot left set would
            replay a stale request against the card that eventually shows up. */
         take_audio_cmd();

@@ -80,9 +80,9 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
     int rejected = 0;
     int64_t origin = esp_timer_get_time();
     mp3_stream_t *mp3 = NULL;
-    if (info->aud_format == 0x0055) mp3 = mp3_stream_shared();
+    if (info->aud_format == 0x0055) mp3 = mp3_stream_video();
     /* Reset only when entering the top-level walk: AVI 1.0 allows one LIST rec
-       per timestamp, and resetting on every level would flush the shared MP3
+       per timestamp, and resetting on every level would flush the video's MP3
        decoder and the resampler mid-stream, clicking and dropping buffered audio. */
     if (depth == 0) {
         if (mp3) mp3_stream_reset(mp3);

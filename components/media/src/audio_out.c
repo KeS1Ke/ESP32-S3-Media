@@ -5,6 +5,7 @@
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -103,12 +104,25 @@ static void i2s_release(void)
     if (!tx) return;
     // i2s_del_channel() rejects a running channel, so stop it best-effort first.
     i2s_channel_disable(tx);
-    if (i2s_del_channel(tx) != ESP_OK) ESP_LOGW(TAG, "I2S channel was not released");
+    if (i2s_del_channel(tx) != ESP_OK) {
+        /* Keep the handle: media.c retries init, and dropping it here would leak
+           the channel and make the retry try to create a second one. */
+        ESP_LOGW(TAG, "I2S channel was not released");
+        return;
+    }
     tx = NULL;
 }
 
 static bool i2s_start(void)
 {
+    /* A previous attempt that failed to delete its channel keeps the handle, so
+       try to drop it again first: i2s_new_channel() would overwrite the pointer
+       and leak the old channel. If it still cannot be deleted, fail the retry
+       instead of building a second channel. */
+    if (tx) {
+        i2s_release();
+        if (tx) return false;
+    }
     i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     channel.dma_desc_num = 8;
     channel.dma_frame_num = 512;
@@ -141,18 +155,29 @@ static bool i2s_start(void)
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     expander = aw;
-    const i2c_device_config_t config = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = ES8311_ADDR,
-        .scl_speed_hz = 400000,
-    };
-    if (i2c_master_bus_add_device(bus, &config, &codec) != ESP_OK) {
-        ESP_LOGW(TAG, "ES8311 I2C device was not added");
-        return false;
+    /* Reentrant: media.c retries a failed bring-up, so the ES8311 device is only
+       ever added once. Adding it again on every attempt would leak a handle. */
+    if (!codec) {
+        const i2c_device_config_t config = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = ES8311_ADDR,
+            .scl_speed_hz = 400000,
+        };
+        if (i2c_master_bus_add_device(bus, &config, &codec) != ESP_OK) {
+            ESP_LOGW(TAG, "ES8311 I2C device was not added");
+            return false;
+        }
     }
     vTaskDelay(pdMS_TO_TICKS(30));
-    if (!i2s_start() || !es8311_init_44100()) {
+    if (!i2s_start()) {
+        ESP_LOGW(TAG, "I2S start failed");
+        return false;
+    }
+    /* Every failure below owns a live I2S channel, so all of them release it:
+       otherwise the retry could not create the channel again. */
+    if (!es8311_init_44100()) {
         ESP_LOGW(TAG, "Speaker codec init failed");
+        i2s_release();
         return false;
     }
     /* One I2C glitch should not cost the session: the expander sometimes needs a beat
@@ -162,6 +187,7 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         vTaskDelay(pdMS_TO_TICKS(20));
         if (!pa_set(true)) {
             ESP_LOGE(TAG, "PA enable failed, speaker unusable");
+            i2s_release();
             return false;
         }
     }
@@ -215,6 +241,23 @@ static bool i2s_push(const int16_t *block, int samples)
     return true;
 }
 
+/* Called when i2s_push() moved nothing. The resampler state would otherwise stay
+   mid-frame, so the next call indexes the block from a stale cursor and starts
+   with a wrong last sample: reset it. Callers ignore the return value, so warn
+   at most once a second to make a stalled output visible without flooding. */
+static bool audio_write_lost(void)
+{
+    cursor = 0;
+    stream_primed = false;
+    static int64_t last_warn;
+    int64_t now = esp_timer_get_time();
+    if (now - last_warn > 1000000) {
+        last_warn = now;
+        ESP_LOGW(TAG, "I2S output stalled, resampler reset for the next call");
+    }
+    return false;
+}
+
 bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
 {
     if (!ready || !pcm || frames <= 0 || channels < 1 || sample_hz <= 0) return false;
@@ -257,7 +300,7 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
         if (filled >= 2048) {
             bool ok = i2s_push(block, filled);
             filled = 0;
-            if (!ok) return false;
+            if (!ok) return audio_write_lost();
         }
     }
     last_l = pcm[(frames - 1) * channels];
@@ -265,5 +308,5 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
     cursor -= (float)frames;
     if (cursor < 0) cursor = 0;
     if (filled <= 0) return true;
-    return i2s_push(block, filled);
+    return i2s_push(block, filled) ? true : audio_write_lost();
 }
