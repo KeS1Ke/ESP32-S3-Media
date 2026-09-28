@@ -94,8 +94,11 @@ bool board_accel_poll(board_orient_t *candidate)
         filtered_y += 0.25f * (my - filtered_y);
         filtered_z += 0.25f * (mz - filtered_z);
     }
+    /* Polled every 100 ms, so ~one line per 10 s. Keeps the numeric trace that makes
+       orientation bugs diagnosable without flooding the console forever. First sample
+       still logs, as before. */
     static unsigned log_count;
-    if ((log_count++ % 10) == 0) {
+    if ((log_count++ % 100) == 0) {
         ESP_LOGI(TAG, "SC7A20H raw=(%d,%d,%d) screen=(%.0f,%.0f,%.0f)", sx, sy, sz, filtered_x, filtered_y, filtered_z);
     }
     const float ax = filtered_x < 0 ? -filtered_x : filtered_x;

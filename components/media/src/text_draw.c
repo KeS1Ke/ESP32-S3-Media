@@ -180,6 +180,9 @@ static FILE *gbk_font;
 static FILE *unicode_map;
 /* Pairs in the Unicode -> GBK half of UNIGBK.BIN; 0 until the table opens. */
 static long gbk_pairs;
+/* What cached_text holds: the path is only non-empty when text, length and the
+   UTF-8 flag all describe the same buffer, so a load that fails clears it and the
+   next request reloads instead of trusting a stale trio. */
 static char cached_path[256];
 static uint8_t *cached_text;
 static size_t cached_len;
@@ -295,6 +298,34 @@ static bool unicode_to_gbk(uint32_t code, uint8_t *high, uint8_t *low)
             return true;
         }
         if (uni < code) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return false;
+}
+
+/* The unused half of UNIGBK.BIN: the same pairs written backwards, as 4-byte
+   {gbk, unicode} records ascending by GBK code, so it binary searches like the
+   forward table. Both the field order and the ordering were checked offline
+   against every record of the forward half (see .artifacts/verify_unigbk_reverse.py).
+   Unlike unicode_to_gbk() this one is worth doing without the bitmap font: the
+   code point it returns can also be looked up in JP16. */
+static bool gbk_to_unicode(uint8_t high, uint8_t low, uint32_t *code)
+{
+    const uint16_t want = (uint16_t)(((uint16_t)high << 8) | low);
+    if (!unicode_map || gbk_pairs <= 0 || want < 0x8140) return false;
+    long lo = 0;
+    long hi = gbk_pairs - 1;
+    uint8_t entry[4];
+    while (lo <= hi) {
+        const long mid = lo + (hi - lo) / 2;
+        if (fseek(unicode_map, (long)gbk_pairs * 4 + mid * 4, SEEK_SET) != 0) return false;
+        if (fread(entry, 1, 4, unicode_map) != 4) return false;
+        const uint16_t gbk = (uint16_t)(entry[0] | ((uint16_t)entry[1] << 8));
+        if (gbk == want) {
+            *code = (uint16_t)(entry[2] | ((uint16_t)entry[3] << 8));
+            return true;
+        }
+        if (gbk < want) lo = mid + 1;
         else hi = mid - 1;
     }
     return false;
@@ -502,17 +533,34 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
     }
 }
 
+/* Longest normalised title: a name is at most 239 bytes of the catalog path, and
+   two raw bytes can widen to three UTF-8 bytes. */
+#define TITLE_TEXT_MAX 384
+
+/* Titles are FAT names, i.e. whatever bytes the writer used: UTF-8, GBK or
+   Shift-JIS. The loops below only understand Unicode code points, so they read a
+   normalised copy made by title_stream() and step it with title_next(); when no
+   mapping table is available the raw bytes are walked as GBK pairs, the fallback
+   the body text already uses. Defined past promote_sjis(), whose helpers they
+   borrow. */
+static bool title_next(const uint8_t **cursor, const uint8_t *end, uint32_t *code, bool utf8);
+static void title_stream(const char *raw, uint8_t *scratch, size_t cap, const uint8_t **cursor, const uint8_t **end,
+                         bool *is_utf8);
+
 void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
 {
     if (!dst || width < 8 || height < 8) return;
     for (int i = 0; i < width * height; ++i) dst[i] = TITLE_BG;
     if (!utf8 || !utf8[0]) return;
-    const uint8_t *cursor = (const uint8_t *)utf8;
-    const uint8_t *end = cursor + strlen(utf8);
+    uint8_t scratch[TITLE_TEXT_MAX];
+    const uint8_t *cursor = NULL;
+    const uint8_t *end = NULL;
+    bool is_utf8 = true;
+    title_stream(utf8, scratch, sizeof(scratch), &cursor, &end, &is_utf8);
     int x = 0;
     while (cursor < end && x + 8 <= width) {
         uint32_t code = 0;
-        if (!decode_utf8(&cursor, end, &code)) break;
+        if (!title_next(&cursor, end, &code, is_utf8)) break;
         if (code == 0xFEFF) continue;
         int glyph = 16;
         if (x + glyph > width) break;
@@ -520,10 +568,13 @@ void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
         else {
             ensure_fonts();
             uint8_t high = 0, low = 0;
-            bool drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, 0, high, low, TITLE_FG);
-            if (!drawn && !draw_jp(dst, width, height, x, 0, jp_alias(code), TITLE_FG)) {
-                draw_ascii(dst, width, height, x, 0, '?', TITLE_FG, 2);
-            }
+            bool drawn = false;
+            if (is_utf8) drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, 0, high, low, TITLE_FG);
+            else if (code <= 0xFFFF) drawn = draw_gbk(dst, width, height, x, 0, (uint8_t)(code >> 8), (uint8_t)code, TITLE_FG);
+            /* Only a real code point may be looked up in JP16: an unmapped byte
+               pair is an offset into the GBK bitmap, not a character. */
+            if (!drawn && is_utf8) drawn = draw_jp(dst, width, height, x, 0, jp_alias(code), TITLE_FG);
+            if (!drawn) draw_ascii(dst, width, height, x, 0, '?', TITLE_FG, 2);
         }
         x += glyph;
     }
@@ -561,7 +612,7 @@ static void draw_bits16_scaled(uint16_t *dst, int width, int height, int x, int 
 }
 
 static void draw_code_scaled(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color,
-                             int size)
+                             int size, bool utf8)
 {
     if (code < 128) {
         draw_ascii_scaled(dst, width, height, x, y, code, color, size);
@@ -570,8 +621,17 @@ static void draw_code_scaled(uint16_t *dst, int width, int height, int x, int y,
     ensure_fonts();
     uint8_t high = 0, low = 0;
     uint8_t glyph[32];
-    if (unicode_to_gbk(code, &high, &low) && gbk_read(high, low, glyph)) {
+    if (utf8) {
+        if (unicode_to_gbk(code, &high, &low) && gbk_read(high, low, glyph)) {
+            draw_bits16_scaled(dst, width, height, x, y, glyph, color, size);
+            return;
+        }
+    } else if (code <= 0xFFFF && gbk_read((uint8_t)(code >> 8), (uint8_t)code, glyph)) {
+        /* Unmapped byte pair: an index into the GBK bitmap rather than a character. */
         draw_bits16_scaled(dst, width, height, x, y, glyph, color, size);
+        return;
+    } else {
+        draw_ascii_scaled(dst, width, height, x, y, '?', color, size);
         return;
     }
     const uint8_t *jp = jp_glyph(jp_alias(code));
@@ -582,17 +642,21 @@ static void draw_code_scaled(uint16_t *dst, int width, int height, int x, int y,
     draw_ascii_scaled(dst, width, height, x, y, '?', color, size);
 }
 
-/* Lines the title occupies at `size`, or 0 when a single glyph cannot fit. */
+/* Lines the title occupies at `size`, or 0 when a single glyph cannot fit. Counts
+   the same code point stream the drawing walks, so the wrap cannot drift. */
 static int title_line_count(const char *utf8, int width, int size)
 {
     if (width < size) return 0;
+    uint8_t scratch[TITLE_TEXT_MAX];
+    const uint8_t *cursor = NULL;
+    const uint8_t *end = NULL;
+    bool is_utf8 = true;
+    title_stream(utf8, scratch, sizeof(scratch), &cursor, &end, &is_utf8);
     int lines = 1;
     int x = 0;
-    const uint8_t *cursor = (const uint8_t *)utf8;
-    const uint8_t *end = cursor + strlen(utf8);
     while (cursor < end) {
         uint32_t code = 0;
-        if (!decode_utf8(&cursor, end, &code)) break;
+        if (!title_next(&cursor, end, &code, is_utf8)) break;
         if (code == 0xFEFF) continue;
         if (x + size > width) {
             ++lines;
@@ -625,20 +689,24 @@ int text_render_title_block(uint16_t *dst, int width, int max_height, const char
         if (max_height < size) return 0;
     }
 
+    uint8_t scratch[TITLE_TEXT_MAX];
+    const uint8_t *cursor = NULL;
+    const uint8_t *end = NULL;
+    bool is_utf8 = true;
+    title_stream(utf8, scratch, sizeof(scratch), &cursor, &end, &is_utf8);
+
     int x = 0;
     int y = 0;
-    const uint8_t *cursor = (const uint8_t *)utf8;
-    const uint8_t *end = cursor + strlen(utf8);
     while (cursor < end) {
         uint32_t code = 0;
-        if (!decode_utf8(&cursor, end, &code)) break;
+        if (!title_next(&cursor, end, &code, is_utf8)) break;
         if (code == 0xFEFF) continue;
         if (x + size > width) {
             x = 0;
             y += size;
         }
         if (y + size > max_height) break;
-        draw_code_scaled(dst, width, max_height, x, y, code, TITLE_FG, size);
+        draw_code_scaled(dst, width, max_height, x, y, code, TITLE_FG, size, is_utf8);
         x += size;
     }
     return y + size <= max_height ? y + size : max_height;
@@ -748,23 +816,119 @@ static void promote_sjis(void)
     cached_utf8 = true;
 }
 
+/* Turn a file name into the code point stream the title loops walk. Plain UTF-8 is
+   copied as it is; Shift-JIS and GBK are mapped to Unicode with the same helpers
+   the body text uses, and a byte that maps to nothing becomes '?' instead of
+   ending the loop the way a failed decode_utf8() used to. Returns false when GBK
+   cannot be mapped at all, leaving the caller to read the raw bytes. */
+static bool title_normalise(const char *raw, uint8_t *out, size_t cap, size_t *length, bool *is_utf8)
+{
+    *length = 0;
+    *is_utf8 = true;
+    const uint8_t *data = (const uint8_t *)raw;
+    const size_t len = strlen(raw);
+    if (!len) return true;
+    if (text_is_utf8(data, len)) {
+        const size_t copy = len < cap ? len : cap;
+        memcpy(out, data, copy);
+        *length = copy;
+        return true;
+    }
+    ensure_fonts();
+    /* Without the reverse table nothing here can be mapped, but the bytes may
+       still draw as raw GBK pairs, which is the caller's call to make. */
+    const bool sjis = prefer_sjis(data, len);
+    if (!sjis && (!unicode_map || gbk_pairs <= 0)) return false;
+    size_t used = 0;
+    size_t i = 0;
+    while (i < len && used + 4 <= cap) {
+        uint8_t lead = data[i];
+        uint32_t code = 0;
+        if (lead < 0x80) {
+            code = lead;
+            i++;
+        } else if (sjis && lead >= 0xA1 && lead <= 0xDF) {
+            code = 0xFF61u + (uint32_t)(lead - 0xA1);
+            i++;
+        } else if (i + 1 < len) {
+            code = sjis ? sjis_pair(lead, data[i + 1]) : 0;
+            if (!sjis) gbk_to_unicode(lead, data[i + 1], &code);
+            i += 2;
+        } else {
+            break; /* Lone high byte at the end. */
+        }
+        if (!code) code = '?';
+        utf8_put(out, &used, cap, code);
+    }
+    *length = used;
+    return used > 0;
+}
+
+/* The code point sequence to walk: the normalised copy when there is one,
+   otherwise the original bytes read as GBK pairs. */
+static void title_stream(const char *raw, uint8_t *scratch, size_t cap, const uint8_t **cursor, const uint8_t **end,
+                         bool *is_utf8)
+{
+    size_t length = 0;
+    if (title_normalise(raw, scratch, cap, &length, is_utf8)) {
+        *cursor = scratch;
+        *end = scratch + length;
+        return;
+    }
+    *cursor = (const uint8_t *)raw;
+    *end = *cursor + strlen(raw);
+    *is_utf8 = false;
+}
+
+/* One title cell: a code point when the stream is UTF-8, otherwise a GBK byte pair
+   read the same way draw_range() reads body text. */
+static bool title_next(const uint8_t **cursor, const uint8_t *end, uint32_t *code, bool utf8)
+{
+    if (*cursor >= end) return false;
+    if (utf8) return decode_utf8(cursor, end, code);
+    /* Reading the raw bytes only happens without the mapping table, and every plain
+       byte is still its own ASCII character there: only the high ones pair up, so a
+       name keeps its digits and extension instead of turning them into placeholders. */
+    if (**cursor < 0x80) {
+        *code = **cursor;
+        *cursor += 1;
+    } else if (**cursor >= 0x81 && *cursor + 1 < end) {
+        *code = ((uint32_t)(*cursor)[0] << 8) | (*cursor)[1];
+        *cursor += 2;
+    } else {
+        /* Stray high byte with no partner: one placeholder cell so a truncated
+           name still draws to its end instead of stopping mid-title. */
+        *code = '?';
+        *cursor += 1;
+    }
+    return true;
+}
+
 bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages, char *info, size_t info_len)
 {
     if (!path || !dst || box_w < 16 || box_h < 16) return false;
     if (strcmp(cached_path, path) != 0) {
         FILE *fp = fopen(path, "rb");
         if (!fp) {
+            /* Not loaded, so drop the record of what is buffered: caching cannot be
+               assumed to still match after any failed load. */
+            cached_path[0] = 0;
             snprintf(info, info_len, "Cannot open");
             return false;
         }
-        if (cached_text) free(cached_text);
-        cached_text = malloc(16 * 1024);
-        if (!cached_text) {
-            fclose(fp);
+        /* Fill a fresh buffer before freeing the old one, so a failed allocation
+           leaves the previous text usable instead of a NULL the next request for
+           that same path would dereference. */
+        uint8_t *fresh = malloc(16 * 1024);
+        size_t fresh_len = fresh ? fread(fresh, 1, 16 * 1024, fp) : 0;
+        fclose(fp);
+        if (!fresh) {
+            cached_path[0] = 0;
             return false;
         }
-        cached_len = fread(cached_text, 1, 16 * 1024, fp);
-        fclose(fp);
+        if (cached_text) free(cached_text);
+        cached_text = fresh;
+        cached_len = fresh_len;
         cached_utf8 = text_is_utf8(cached_text, cached_len);
         if (!cached_utf8) promote_sjis();
         snprintf(cached_path, sizeof(cached_path), "%s", path);

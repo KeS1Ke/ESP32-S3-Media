@@ -27,8 +27,12 @@ static const char *TAG = "box3_media";
 #define TITLE_MAX_H 48
 #define TITLE_MIN_W 64
 #define TITLE_MIN_H 16
-/* The Gallery title stays a single 16 px line; only the Audio title wraps. */
+/* The Gallery stays a single 16 px line; only the Audio title wraps. */
 #define TITLE_VIEW_H 16
+/* The Gallery puts its title 8 px from the left edge and asks for a picture box
+   24 px narrower than the screen, so keeping the bar another 8 px shorter than
+   that box leaves a margin on both sides in either orientation. */
+#define TITLE_VIEW_INSET 8
 #define KIND_AUDIO 0
 #define KIND_PICTURE 1
 #define KIND_VIDEO 2
@@ -51,11 +55,11 @@ static audio_file_t *audio;
 static char audio_detail[64] = "No SD card";
 static char view_detail[72] = "No SD card";
 static uint16_t *frames[2];
-/* Two title buffers: the media task renders into the back one and LVGL reads the
-   front one, so a redraw on a track change cannot tear the image the panel is
-   still fetching. */
+/* Two title buffers per page: the media task renders into the back one and LVGL
+   reads the front one, so a redraw on a track change cannot tear the image the
+   panel is still fetching. */
 static uint16_t *audio_title[2];
-static uint16_t *view_title;
+static uint16_t *view_title[2];
 static volatile int frame_front;
 static volatile int frame_w;
 static volatile int frame_h;
@@ -82,8 +86,14 @@ static volatile int want_video;
    task, so both are only ever touched atomically. */
 static volatile int title_w = 300;
 static volatile int title_max_h = 32;
+/* Gallery keeps its own title width: title_w is retuned by the Audio page only,
+   so reading it here made the Gallery bar depend on whichever page had been
+   visited last (300 px on a 240 px portrait screen when entered from the menu).
+   288 is the landscape value derived in media_view_request(). */
+static volatile int view_title_w = 288;
 static int audio_title_h = 16;
 static volatile int audio_title_front;
+static volatile int view_title_front;
 /* Set by media_title_area() and cleared by the media task, so the title buffers
    are only ever written from the media task. */
 static volatile int audio_title_dirty;
@@ -182,13 +192,21 @@ static void publish_audio_title(void)
 
 static void publish_view_title(void)
 {
+    if (!view_title[0] || !view_title[1]) return;
     const char *title = "Gallery";
     int kind = mode == MEDIA_VIEW_PICTURE ? KIND_PICTURE : mode == MEDIA_VIEW_VIDEO ? KIND_VIDEO : KIND_TEXT;
     if (!sd_ready) title = "No SD card";
     else if (counts[kind] > 0) title = base_name(list_of(kind)[indexes[kind]].path);
     else if (mode == MEDIA_VIEW_VIDEO) title = "No video";
     else if (mode == MEDIA_VIEW_TEXT) title = "No text";
-    text_draw_title(view_title, title_w, TITLE_VIEW_H, title);
+    int width = __atomic_load_n(&view_title_w, __ATOMIC_ACQUIRE);
+    if (width < TITLE_MIN_W || width > TITLE_MAX_W) return;
+    int back = 1 - __atomic_load_n(&view_title_front, __ATOMIC_ACQUIRE);
+    text_draw_title(view_title[back], width, TITLE_VIEW_H, title);
+    /* Flip before counting the id up: the UI only rebinds on an id change, so an
+       id ahead of a front buffer that has not moved yet would hand it the back
+       buffer this task paints into next. */
+    __atomic_store_n(&view_title_front, back, __ATOMIC_RELEASE);
     __atomic_fetch_add(&view_title_id, 1, __ATOMIC_RELEASE);
 }
 
@@ -519,7 +537,6 @@ static void media_task(void *arg)
 
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
-    (void)aw;
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[0] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[1] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -527,18 +544,26 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
        never reallocates and never reflows the pixels the UI is reading. */
     audio_title[0] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     audio_title[1] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    view_title = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_VIEW_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!catalog || !frames[0] || !frames[1] || !audio_title[0] || !audio_title[1] || !view_title) {
+    view_title[0] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_VIEW_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    view_title[1] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_VIEW_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!catalog || !frames[0] || !frames[1] || !audio_title[0] || !audio_title[1] || !view_title[0] || !view_title[1]) {
         ESP_LOGE(TAG, "Media buffers were not allocated");
         return;
     }
     /* The two title buffers are disjoint, so the panel never fetches one the
        media task is writing. Publish one of them before the task starts. */
     paint_audio_title("No SD card");
-    text_draw_title(view_title, title_w, TITLE_VIEW_H, "Gallery");
+    /* Gallery gets the same treatment: draw one buffer, then make it the front,
+       so the UI can never bind a title buffer that is still blank. */
+    text_draw_title(view_title[0], __atomic_load_n(&view_title_w, __ATOMIC_ACQUIRE), TITLE_VIEW_H, "Gallery");
+    __atomic_store_n(&view_title_front, 0, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&view_title_id, 1, __ATOMIC_RELEASE);
     start_args.bus = bus;
     start_args.aw = aw;
-    xTaskCreate(media_task, "media", 32768, &start_args, 4, NULL);
+    /* xTaskCreate reports failure; media_start() itself cannot, so a task that
+       never ran has to be visible here in the log. */
+    BaseType_t started = xTaskCreate(media_task, "media", 32768, &start_args, 4, NULL);
+    if (started != pdPASS) ESP_LOGE(TAG, "media task not started");
 }
 
 bool media_sd_ready(void) { return sd_ready; }
@@ -601,8 +626,9 @@ void media_view_info(media_view_info_t *out)
     out->height = __atomic_load_n(&frame_h, __ATOMIC_ACQUIRE);
     out->pixels = (front == 0 || front == 1) ? frames[front] : NULL;
     out->title_id = __atomic_load_n(&view_title_id, __ATOMIC_ACQUIRE);
-    out->title_pixels = view_title;
-    out->title_w = __atomic_load_n(&title_w, __ATOMIC_ACQUIRE);
+    int title_front = __atomic_load_n(&view_title_front, __ATOMIC_ACQUIRE);
+    out->title_pixels = (title_front == 0 || title_front == 1) ? view_title[title_front] : NULL;
+    out->title_w = __atomic_load_n(&view_title_w, __ATOMIC_ACQUIRE);
     out->title_h = TITLE_VIEW_H;
     snprintf(out->detail, sizeof(out->detail), "%s", view_detail);
 }
@@ -613,6 +639,14 @@ void media_view_request(int width, int height)
     if (height < 16) height = 16;
     if (width > MEDIA_MAX_W) width = MEDIA_MAX_W;
     if (height > MEDIA_MAX_H) height = MEDIA_MAX_H;
+    /* Gallery derives its own title width from the picture box rather than
+       borrowing title_w, which the Audio page owns. Every request bumps
+       box_serial and therefore republishes the title from the media task, which
+       is the only writer allowed to touch these buffers. */
+    int title_width = width - TITLE_VIEW_INSET;
+    if (title_width < TITLE_MIN_W) title_width = TITLE_MIN_W;
+    if (title_width > TITLE_MAX_W) title_width = TITLE_MAX_W;
+    __atomic_store_n(&view_title_w, title_width, __ATOMIC_RELEASE);
     __atomic_store_n(&box_w, width, __ATOMIC_RELEASE);
     __atomic_store_n(&box_h, height, __ATOMIC_RELEASE);
     view_armed = 1;

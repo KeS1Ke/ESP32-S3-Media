@@ -9,6 +9,19 @@
 
 static const char *TAG = "box3_video";
 
+/* Depth caps for the two self-recursive walks below. The recursion follows nesting the
+   file declares, so without a cap a hand-made AVI decides how deep it goes and each
+   level costs a frame on a 32 KB stack. One nested LIST is legitimate in both walks
+   ("movi" holds "rec " groups, "hdrl" holds one "strl" per stream), so the caps leave
+   room past that and nothing produced by a real muxer comes near either limit. */
+#define MOVI_MAX_DEPTH 2
+#define HDRL_MAX_DEPTH 4
+
+/* Bounds for the per-frame interval. 1000 us is 1000 fps, already far beyond any real
+   capture; 200000 us is 5 fps, below which playback is indistinguishable from a stall. */
+#define US_FRAME_MIN 1000
+#define US_FRAME_MAX 200000
+
 typedef struct {
     int us_frame;
     uint32_t compression;
@@ -16,7 +29,6 @@ typedef struct {
     int aud_channels;
     int aud_hz;
     int aud_bits;
-    bool saw_video;
 } avi_info_t;
 
 static bool read_full(FILE *fp, void *buffer, size_t length)
@@ -62,7 +74,7 @@ static bool wait_pause(video_target_t *target, int64_t *origin)
     return !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE);
 }
 
-static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *target)
+static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *target, int depth)
 {
     int shown = 0;
     int rejected = 0;
@@ -81,8 +93,12 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
         if (!chunk_next(fp, end, size, &next)) break;
         if (memcmp(id, "LIST", 4) == 0) {
             char type[4];
-            if (read_full(fp, type, 4) && memcmp(type, "rec ", 4) == 0) play_movi(fp, next, info, target);
-        } else if ((id[2] == 'd' && (id[3] == 'c' || id[3] == 'b')) || (id[2] == 'd' && id[3] == 'b')) {
+            if (read_full(fp, type, 4) && memcmp(type, "rec ", 4) == 0 && depth < MOVI_MAX_DEPTH) {
+                play_movi(fp, next, info, target, depth + 1);
+            }
+            /* Past the cap the group is skipped, not abandoned: falling through to the
+               fseek below walks on from `next`, so the rest of this LIST still plays. */
+        } else if (id[2] == 'd' && (id[3] == 'c' || id[3] == 'b')) {
             uint8_t magic[2] = {0};
             long start = ftell(fp);
             read_full(fp, magic, 2);
@@ -119,7 +135,10 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
         } else if (id[2] == 'w' && id[3] == 'b' && info->aud_channels > 0) {
             uint32_t left = size;
             while (left > 0 && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
-                uint8_t raw[2048];
+                /* Off the stack because play_movi recurses: automatic here would reserve
+                   ~4 KB in every frame including the recursive ones. The parent is inside
+                   the LIST branch while the child runs, so no two frames use these at once. */
+                static uint8_t raw[2048];
                 uint32_t take = left > sizeof(raw) ? sizeof(raw) : left;
                 if (info->aud_format == 1 && info->aud_bits == 16) {
                     int align = info->aud_channels * 2;
@@ -132,7 +151,8 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                     audio_hw_write((const int16_t *)raw, (int)(take / (uint32_t)(info->aud_channels * 2)),
                                    info->aud_channels, info->aud_hz);
                 } else if (info->aud_format == 0x0055 && mp3) {
-                    int16_t decoded[1152 * 2];
+                    /* Same reason as raw[] above: this one alone costs 4.6 KB per frame. */
+                    static int16_t decoded[1152 * 2];
                     int guard = 0;
                     int fed = (int)take;
                     const uint8_t *cursor = raw;
@@ -154,7 +174,7 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
     }
 }
 
-static void parse_header_list(FILE *fp, long end, avi_info_t *info)
+static void parse_header_list(FILE *fp, long end, avi_info_t *info, int depth)
 {
     char stream = 0;
     while (ftell(fp) + 8 <= end) {
@@ -164,13 +184,24 @@ static void parse_header_list(FILE *fp, long end, avi_info_t *info)
         long next;
         if (!chunk_next(fp, end, size, &next)) return;
         if (memcmp(id, "avih", 4) == 0 && size >= 40) {
-            info->us_frame = (int)read_u32(fp);
+            int us = (int)read_u32(fp);
+            /* File-controlled, so it decides how long the wait loop in play_movi sleeps:
+               at 0x7FFFFFFF that is ~24 days in which no stop or pause command is served.
+               Non-positive is left alone rather than written, keeping the 40000 us default
+               from video_play_file() (and the .us_frame > 0 fallback there). */
+            if (us > 0) {
+                info->us_frame = us;
+                if (info->us_frame < US_FRAME_MIN) info->us_frame = US_FRAME_MIN;
+                if (info->us_frame > US_FRAME_MAX) info->us_frame = US_FRAME_MAX;
+            }
             fseek(fp, 28, SEEK_CUR);
             (void)read_u32(fp);
             (void)read_u32(fp);
         } else if (memcmp(id, "LIST", 4) == 0) {
             char type[4];
-            if (read_full(fp, type, 4) && memcmp(type, "strl", 4) == 0) parse_header_list(fp, next, info);
+            if (read_full(fp, type, 4) && memcmp(type, "strl", 4) == 0 && depth < HDRL_MAX_DEPTH) {
+                parse_header_list(fp, next, info, depth + 1);
+            }
         } else if (memcmp(id, "strh", 4) == 0 && size >= 4) {
             char type[4];
             if (read_full(fp, type, 4)) stream = type[0];
@@ -180,7 +211,6 @@ static void parse_header_list(FILE *fp, long end, avi_info_t *info)
             read_full(fp, header, take);
             info->compression = (uint32_t)header[16] | ((uint32_t)header[17] << 8) | ((uint32_t)header[18] << 16) |
                                 ((uint32_t)header[19] << 24);
-            info->saw_video = true;
         } else if (memcmp(id, "strf", 4) == 0 && stream == 'a' && size >= 16) {
             uint8_t wave[16];
             if (read_full(fp, wave, 16)) {
@@ -229,10 +259,10 @@ bool video_play_file(const char *path, video_target_t *target)
         if (memcmp(id, "LIST", 4) == 0) {
             char type[4];
             if (!read_full(fp, type, 4)) break;
-            if (memcmp(type, "hdrl", 4) == 0) parse_header_list(fp, next, &info);
+            if (memcmp(type, "hdrl", 4) == 0) parse_header_list(fp, next, &info, 0);
             else if (memcmp(type, "movi", 4) == 0) {
                 snprintf(target->info, target->info_len, "MJPEG");
-                play_movi(fp, next, &info, target);
+                play_movi(fp, next, &info, target, 0);
                 played = true;
                 break;
             }

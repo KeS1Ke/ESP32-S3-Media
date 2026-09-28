@@ -3,6 +3,7 @@
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "esp_err.h"  /* ESP_ERROR_CHECK_WITHOUT_ABORT */
 #include "esp_lcd_panel_vendor.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -21,8 +22,13 @@ static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data
     (void)io;
     (void)event;
     (void)ctx;
-    __atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELAXED);
+    /* Order matters. board_lcd_flush_wait() and board_lcd_wait_idle() treat the counter
+       reaching 0 as proof that the previous transfer finished, and LVGL hands its draw
+       buffer back as soon as those return. So the counter must reach 0 only *after*
+       flush_ready has run, otherwise the wait can return while LVGL still has work left.
+       The release below pairs with the acquire loads in both waiters. */
     if (bound_display) lv_display_flush_ready(bound_display);
+    __atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE);
     return false;
 }
 
@@ -78,7 +84,22 @@ void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
     const int height = area->y2 - area->y1 + 1;
     lv_draw_sw_rgb565_swap(pixels, (uint32_t)(width * height));
     __atomic_add_fetch(&pending_flushes, 1, __ATOMIC_RELAXED);
-    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels));
+    /* Not ESP_ERROR_CHECK: a panel hiccup must not reset the board. This firmware mounts
+       FAT and never unmounts it, so aborting here risks trashing the card for the sake of
+       one frame. Also undo the increment above: nothing got queued, so no transfer-done
+       callback will ever account for it, and leaving it non-zero would wedge
+       board_lcd_flush_wait() forever. Better to drop the frame and keep rendering. */
+    const esp_err_t err = ESP_ERROR_CHECK_WITHOUT_ABORT(
+        esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels));
+    if (err != ESP_OK) {
+        __atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE);
+        static int64_t last_warn;
+        const int64_t now = esp_timer_get_time();
+        if (now - last_warn >= 1000000) {
+            last_warn = now;
+            ESP_LOGW(TAG, "LCD flush failed (%s); dropping the frame", esp_err_to_name(err));
+        }
+    }
 }
 
 bool board_lcd_wait_idle(void)

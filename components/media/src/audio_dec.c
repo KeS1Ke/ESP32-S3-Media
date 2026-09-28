@@ -5,6 +5,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD
@@ -21,10 +22,24 @@
 
 static const char *TAG = "box3_dec";
 
-/* Lookahead kept buffered for the MP3 decoder. Must exceed the largest possible
-   frame (MAX_FREE_FORMAT_FRAME_SIZE + header) so minimp3 can always check a frame
-   against its successor and avoid resetting its decoder state. */
-#define MP3_LOOKAHEAD 2048
+/* Lookahead kept buffered for the MP3 decoder, so minimp3 can usually check a frame
+   against its successor and is not forced to reset its state (MDCT overlap + QMF)
+   at every resync.
+
+   It has to stay above MAX_FREE_FORMAT_FRAME_SIZE (2304) plus the frame header,
+   i.e. > 2308, because a failed resync trims the buffer down to exactly 2304 bytes:
+   once the low-water mark cleared that value, no further file read followed, and a
+   2304-byte window that still parsed nothing froze the track until reboot. Keeping
+   the mark clear of the trim size means the next refill always happens and the scan
+   window keeps advancing through bad data instead.
+
+   It cannot grow towards the top either: each refill drops up to 2 KB into an 8 KB
+   buffer, so the mark has to stay well clear of 6 KB or the next incoming read hits
+   the ceiling and the overrun guard starts silently dropping audio. At 2560 the
+   buffer swings through the middle of its range, roughly 2.5-4.5 KB, and the read
+   cadence is unchanged: one refills after every 2 KB of frames consumed, wherever
+   the mark sits. */
+#define MP3_LOOKAHEAD 2560
 
 struct mp3_stream {
     mp3dec_t dec;
@@ -73,6 +88,28 @@ static bool same_ext(const char *ext, const char *want)
 static uint32_t read_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Playable range the output stage can accept. Anything below the low end is not a
+   real rate anyway, and the resampler loop in audio_out walks one output sample per
+   cursor step, so at 1 Hz a single 1152-frame write iterates tens of millions of
+   times without yielding and starves the rest of the media task. In-range values
+   pass through untouched; only the outliers are clamped, so a damaged header
+   degrades to wrong pitch instead of a hung track. Doing it here rather than at
+   the output stage keeps hz safe for the position and duration divisions too. */
+#define AUDIO_MIN_HZ 8000
+#define AUDIO_MAX_HZ 96000
+
+static int sanitize_hz(int hz)
+{
+    if (hz >= AUDIO_MIN_HZ && hz <= AUDIO_MAX_HZ) return hz;
+    int64_t now = esp_timer_get_time();
+    static int64_t last_log;
+    if (now - last_log > 1000000) {
+        last_log = now;
+        ESP_LOGW(TAG, "sample rate %d Hz unsupported, clamped to [%d, %d]", hz, AUDIO_MIN_HZ, AUDIO_MAX_HZ);
+    }
+    return hz < AUDIO_MIN_HZ ? AUDIO_MIN_HZ : AUDIO_MAX_HZ;
 }
 
 mp3_stream_t *mp3_stream_shared(void) { return &shared_mp3; }
@@ -189,9 +226,13 @@ static bool wav_open(audio_file_t *file)
             if (fread(fmt, 1, take, file->fp) != take) return false;
             uint16_t format = (uint16_t)(fmt[0] | (fmt[1] << 8));
             file->channels = fmt[2] | (fmt[3] << 8);
-            file->hz = (int)read_le32(fmt + 4);
+            int declared_hz = (int)read_le32(fmt + 4);
             int bits = fmt[14] | (fmt[15] << 8);
-            if (format != 1 || bits != 16 || file->channels < 1 || file->channels > 2 || file->hz <= 0) return false;
+            /* Validity is still judged on the declared value: a rate of zero means
+               the header is unusable, and playing it at the clamped floor instead
+               would turn a broken file into minutes of noise. */
+            if (format != 1 || bits != 16 || file->channels < 1 || file->channels > 2 || declared_hz <= 0) return false;
+            file->hz = sanitize_hz(declared_hz);
         } else if (memcmp(chunk, "data", 4) == 0) {
             /* "data" is allowed to precede "fmt ", in which case nothing is known
                about the frame layout yet and both divisions below are by zero. */
@@ -246,9 +287,11 @@ audio_file_t *audio_file_open(const char *path)
             return NULL;
         }
         file->channels = (int)file->flac->channels;
-        file->hz = (int)file->flac->sampleRate;
+        file->hz = sanitize_hz((int)file->flac->sampleRate);
         if (file->flac->totalPCMFrameCount > 0) {
-            file->duration_ms = (int)(file->flac->totalPCMFrameCount * 1000 / file->flac->sampleRate);
+            /* Divided by the playing rate, not the declared one, so the reported
+               length matches what is actually heard when the header disagrees. */
+            file->duration_ms = (int)(file->flac->totalPCMFrameCount * 1000 / file->hz);
         }
         return file;
     }
@@ -282,7 +325,13 @@ audio_file_t *audio_file_open(const char *path)
         if (head_bytes > 0) {
             mp3dec_frame_info_t info = {0};
             int samples = mp3dec_decode_frame(&file->mp3->dec, head, head_bytes, NULL, &info);
-            if (samples > 0 && info.bitrate_kbps > 0) file->mp3_bitrate = info.bitrate_kbps;
+            if (samples > 0) {
+                if (info.bitrate_kbps > 0) file->mp3_bitrate = info.bitrate_kbps;
+                /* Take the rate from this frame too, so position and duration are
+                   right before the first pull rather than only after it. A file
+                   that changes rate later is corrected on the first decoded frame. */
+                if (info.hz > 0) file->hz = sanitize_hz(info.hz);
+            }
             ESP_LOGI(TAG, "mp3 %s: size=%ld audio_start=%ld first=%02x%02x%02x%02x bitrate=%dkbps", path, size, start,
                      head[0], head[1], head[2], head[3], file->mp3_bitrate);
         } else {
@@ -342,6 +391,17 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
             return 0;
         }
         size_t got = fread(dst, frame_bytes, frames, file->fp);
+        /* Less than asked for only happens at the end of the bytes that are really
+           there -- a truncated file, or a card that stopped answering. Either way
+           this is the track being over, not a decoder failure, so it has to be
+           flagged before reporting zero frames or the playlist stops dead. A file
+           that ends exactly on a frame boundary reads the full `frames` and is
+           caught by the check above instead. Whatever did arrive is still played. */
+        if (got < (size_t)frames) {
+            file->eof = true;
+            ESP_LOGW(TAG, "wav short read: got %u of %d frames%s", (unsigned)got, frames,
+                     ferror(file->fp) ? " (read error)" : "");
+        }
         file->wav_left -= (int)got * frame_bytes;
         file->position_frames += (int64_t)got;
         if (channels) *channels = file->channels;
@@ -393,7 +453,7 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
         return 0;
     }
     if (ch > 0) file->channels = ch;
-    if (hz > 0) file->hz = hz;
+    if (hz > 0) file->hz = sanitize_hz(hz);
     file->position_frames += frames;
     file->frames_seen += frames;
     /* Refine the bitrate from what has actually been decoded: bytes consumed over

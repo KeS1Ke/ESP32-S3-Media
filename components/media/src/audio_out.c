@@ -16,6 +16,9 @@ static const char *TAG = "box3_audio";
 #define I2S_DOUT GPIO_NUM_40
 #define I2S_MCLK GPIO_NUM_21
 #define PA_BIT (1U << 5)
+/* Same bounds the decoder side clamps to; used here as defence in depth. */
+#define AUDIO_MIN_HZ 8000
+#define AUDIO_MAX_HZ 96000
 
 static i2c_master_dev_handle_t codec;
 static i2c_master_dev_handle_t expander;
@@ -38,20 +41,21 @@ static bool es_read(uint8_t reg, uint8_t *value)
     return codec && i2c_master_transmit_receive(codec, &reg, 1, value, 1, 100) == ESP_OK;
 }
 
-static void expander_rmw(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
+static bool expander_rmw(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
 {
     uint8_t current = 0;
-    if (!expander || i2c_master_transmit_receive(expander, &reg, 1, &current, 1, 100) != ESP_OK) return;
+    if (!expander || i2c_master_transmit_receive(expander, &reg, 1, &current, 1, 100) != ESP_OK) return false;
     uint8_t packet[2] = {reg, (uint8_t)((current | set_bits) & (uint8_t)~clear_bits)};
-    i2c_master_transmit(expander, packet, sizeof(packet), 100);
+    // Callers need the write result: a swallowed NAK here used to look like a working PA.
+    return i2c_master_transmit(expander, packet, sizeof(packet), 100) == ESP_OK;
 }
 
-static void pa_set(bool on)
+static bool pa_set(bool on)
 {
-    expander_rmw(0x12, PA_BIT, 0);
-    expander_rmw(0x04, 0, PA_BIT);
-    if (on) expander_rmw(0x02, PA_BIT, 0);
-    else expander_rmw(0x02, 0, PA_BIT);
+    /* Short-circuits, so a NAK on the first register stops us from hammering the bus. */
+    if (!expander_rmw(0x12, PA_BIT, 0)) return false;
+    if (!expander_rmw(0x04, 0, PA_BIT)) return false;
+    return on ? expander_rmw(0x02, PA_BIT, 0) : expander_rmw(0x02, 0, PA_BIT);
 }
 
 static bool es8311_init_44100(void)
@@ -94,6 +98,15 @@ static bool es8311_init_44100(void)
     return true;
 }
 
+static void i2s_release(void)
+{
+    if (!tx) return;
+    // i2s_del_channel() rejects a running channel, so stop it best-effort first.
+    i2s_channel_disable(tx);
+    if (i2s_del_channel(tx) != ESP_OK) ESP_LOGW(TAG, "I2S channel was not released");
+    tx = NULL;
+}
+
 static bool i2s_start(void)
 {
     i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
@@ -114,8 +127,15 @@ static bool i2s_start(void)
         },
     };
     standard.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
-    if (i2s_channel_init_std_mode(tx, &standard) != ESP_OK) return false;
-    return i2s_channel_enable(tx) == ESP_OK;
+    if (i2s_channel_init_std_mode(tx, &standard) != ESP_OK) {
+        i2s_release();
+        return false;
+    }
+    if (i2s_channel_enable(tx) != ESP_OK) {
+        i2s_release();
+        return false;
+    }
+    return true;
 }
 
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
@@ -135,7 +155,16 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         ESP_LOGW(TAG, "Speaker codec init failed");
         return false;
     }
-    pa_set(true);
+    /* One I2C glitch should not cost the session: the expander sometimes needs a beat
+       after bus bring-up. A second failure means there is no speaker, so say so once and
+       let media.c report "Speaker offline" instead of pretending we are ready. */
+    if (!pa_set(true)) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        if (!pa_set(true)) {
+            ESP_LOGE(TAG, "PA enable failed, speaker unusable");
+            return false;
+        }
+    }
     ready = true;
     int16_t silence[128] = {0};
     audio_hw_write(silence, 64, 2, MEDIA_OUT_HZ);
@@ -162,9 +191,45 @@ void audio_hw_reset_stream(void)
     last_l = last_r = 0;
 }
 
+/* Returns false only when nothing reached the DMA ring. A partial write is dropped
+   audio rather than an error, but it used to be reported as a full success. */
+static bool i2s_push(const int16_t *block, int samples)
+{
+    const size_t want = (size_t)samples * sizeof(int16_t);
+    size_t wrote = 0;
+    esp_err_t err = i2s_channel_write(tx, block, want, &wrote, 200);
+    if (wrote < want) {
+        size_t lost = want - wrote;
+        TickType_t now = xTaskGetTickCount();
+        static TickType_t last_short_write;
+        // Wrap-safe elapsed check: stalling playback would otherwise log every few ms.
+        if ((TickType_t)(now - last_short_write) >= pdMS_TO_TICKS(1000)) {
+            last_short_write = now;
+            ESP_LOGW(TAG, "I2S short write %u/%u bytes, ~%u ms audio dropped", (unsigned)wrote,
+                     (unsigned)want, (unsigned)(lost * 1000 / ((uint32_t)MEDIA_OUT_HZ * 4)));
+        }
+    }
+    if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return false;
+    // A timeout that moved nothing is a lost slice, not progress.
+    if (wrote == 0 && err != ESP_OK) return false;
+    return true;
+}
+
 bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
 {
     if (!ready || !pcm || frames <= 0 || channels < 1 || sample_hz <= 0) return false;
+    /* Second line of defence after the decoder: the resampler loops frames/step times and
+       never yields, so an absurd rate (or 1 Hz from a damaged header) would pin this task
+       for seconds. Clamp instead of rejecting, so playback degrades but does not stop. */
+    static bool rate_warned;
+    if (sample_hz < AUDIO_MIN_HZ || sample_hz > AUDIO_MAX_HZ) {
+        int clamped = sample_hz < AUDIO_MIN_HZ ? AUDIO_MIN_HZ : AUDIO_MAX_HZ;
+        if (!rate_warned) {
+            rate_warned = true;
+            ESP_LOGW(TAG, "sample rate %d Hz out of range, clamped to %d Hz", sample_hz, clamped);
+        }
+        sample_hz = clamped;
+    }
     if (stream_hz != sample_hz) {
         stream_hz = sample_hz;
         cursor = 0;
@@ -190,10 +255,9 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
         block[filled++] = (int16_t)(r0 + (int)((r1 - r0) * fraction));
         cursor += step;
         if (filled >= 2048) {
-            size_t wrote = 0;
-            esp_err_t err = i2s_channel_write(tx, block, filled * sizeof(int16_t), &wrote, 200);
+            bool ok = i2s_push(block, filled);
             filled = 0;
-            if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return false;
+            if (!ok) return false;
         }
     }
     last_l = pcm[(frames - 1) * channels];
@@ -201,7 +265,5 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
     cursor -= (float)frames;
     if (cursor < 0) cursor = 0;
     if (filled <= 0) return true;
-    size_t wrote = 0;
-    esp_err_t err = i2s_channel_write(tx, block, filled * sizeof(int16_t), &wrote, 200);
-    return err == ESP_OK || err == ESP_ERR_TIMEOUT;
+    return i2s_push(block, filled);
 }
