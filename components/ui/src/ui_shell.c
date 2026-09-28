@@ -30,6 +30,8 @@ void ui_show_page(void)
         ui_home_timer = NULL;
     }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
+    memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
+    memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
     if (ui_page != PAGE_GALLERY) media_view_halt();
     ui_gallery_image = ui_gallery_info_label = ui_gallery_zoom_button = NULL;
     ui_gallery_status = ui_gallery_mode_button = ui_gallery_prev_button = ui_gallery_next_button = ui_gallery_title_image = NULL;
@@ -60,9 +62,19 @@ static bool orientation_apply(board_orient_t next)
     const bool portrait = next == BOARD_ORIENT_PORTRAIT || next == BOARD_ORIENT_PORTRAIT_INV;
     const bool inverted = next == BOARD_ORIENT_LANDSCAPE_INV || next == BOARD_ORIENT_PORTRAIT_INV;
     esp_lcd_panel_handle_t panel = board_lcd_panel();
-    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, !portrait));
-    if (portrait) ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, inverted, inverted));
-    else ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, !inverted, inverted));
+    /* A failed register write must not reset the board: the current pose is still
+       usable, so log, report the failure and let the caller retry later. A partial
+       swap/mirror pair (swap went through, mirror did not) is treated as a failure
+       too, which is rare enough to be covered by the same log. */
+    esp_err_t err = esp_lcd_panel_swap_xy(panel, !portrait);
+    if (err == ESP_OK) {
+        err = portrait ? esp_lcd_panel_mirror(panel, inverted, inverted)
+                       : esp_lcd_panel_mirror(panel, !inverted, inverted);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Panel reconfiguration for %s failed (%s)", orientation_name(next), esp_err_to_name(err));
+        return false;
+    }
     ui_screen_w = portrait ? BOARD_LCD_NATIVE_WIDTH : BOARD_LCD_WIDTH;
     ui_screen_h = portrait ? BOARD_LCD_NATIVE_HEIGHT : BOARD_LCD_HEIGHT;
     lv_display_set_resolution(ui_display, ui_screen_w, ui_screen_h);
@@ -115,7 +127,12 @@ static void lvgl_task(void *arg)
                 } else if (now - candidate_since_us >= 400000 && candidate != ui_orientation) {
                     lv_indev_data_t fresh;
                     board_touch_read(NULL, &fresh);
-                    if (!board_touch_pressed() && orientation_apply(candidate)) candidate_since_us = 0;
+                    if (!board_touch_pressed()) {
+                        /* A failed panel reconfiguration keeps the current pose; restart
+                           the stability window so the next try is another 400 ms away
+                           instead of re-running the 50 ms idle wait every 100 ms. */
+                        candidate_since_us = orientation_apply(candidate) ? 0 : now;
+                    }
                 }
             } else {
                 candidate_since_us = 0;
@@ -125,6 +142,15 @@ static void lvgl_task(void *arg)
         } else if (!ui_auto_rotate || !board_accel_ready()) {
             candidate_since_us = 0;
             tracked_valid = false;
+            /* With auto rotate off nothing else polls the sensor, so Settings would
+               keep showing Online after the chip dropped off the bus. One poll per
+               second only refreshes the online flag; the pose result is discarded. */
+            if (board_accel_ready() && !ui_auto_rotate && now - last_sample >= 1000000) {
+                last_sample = now;
+                board_orient_t ignored;
+                board_accel_poll(&ignored);
+                apply_pending();
+            }
         }
         if (wait_ms < 10) wait_ms = 10;
         if (wait_ms > 100) wait_ms = 100;
@@ -181,7 +207,8 @@ void ui_start(void)
     lv_indev_t *touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(touch, board_touch_read);
-    xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
+    BaseType_t lvgl_started = xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
+    if (lvgl_started != pdPASS) ESP_LOGE(TAG, "lvgl task not started");
     ESP_LOGI(TAG, "Menu ready: four icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
              board_accel_ready() ? "on" : "off");
     ESP_LOGI(TAG, "Free PSRAM heap: %zu bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));

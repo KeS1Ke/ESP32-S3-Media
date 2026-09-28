@@ -1,5 +1,7 @@
 #include "ui_priv.h"
 
+#include <string.h>
+
 #include "esp_log.h"
 
 static const char *TAG = "box3_menu";
@@ -56,6 +58,8 @@ void ui_page_header(const char *title)
 
 void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int height)
 {
+    /* Clear the descriptor first so reserved/padding fields are never stale. */
+    memset(desc, 0, sizeof(*desc));
     desc->header.magic = LV_IMAGE_HEADER_MAGIC;
     desc->header.cf = LV_COLOR_FORMAT_RGB565;
     desc->header.flags = 0;

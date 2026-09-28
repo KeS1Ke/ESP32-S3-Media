@@ -4,15 +4,20 @@
 
 static const char *TAG = "box3_menu";
 
+/* Explicit index -> page table, so the click handlers and the button layout
+   cannot drift apart. */
+static const ui_page_t menu_pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+_Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
+               "menu_pages must match the button count");
+
 static void refresh_styles(void)
 {
     for (int i = 0; i < 4; ++i) {
-        const bool selected = i == ui_selected_button;
-        lv_obj_set_style_bg_color(ui_menu_buttons[i], lv_color_hex(selected ? 0x263c61 : 0x101d35), 0);
+        lv_obj_set_style_bg_color(ui_menu_buttons[i], lv_color_hex(0x101d35), 0);
         lv_obj_set_style_bg_opa(ui_menu_buttons[i], LV_OPA_80, 0);
-        lv_obj_set_style_border_color(ui_menu_buttons[i], lv_color_hex(selected ? UI_ACCENT : (ui_accent_cyan ? 0x56bdb8 : 0xe8a9c0)), 0);
-        lv_obj_set_style_border_width(ui_menu_buttons[i], selected ? 3 : 1, 0);
-        lv_obj_set_style_text_color(ui_menu_icons[i], lv_color_hex(selected ? UI_ACCENT : 0xffffff), 0);
+        lv_obj_set_style_border_color(ui_menu_buttons[i], lv_color_hex(ui_accent_cyan ? 0x56bdb8 : 0xe8a9c0), 0);
+        lv_obj_set_style_border_width(ui_menu_buttons[i], 1, 0);
+        lv_obj_set_style_text_color(ui_menu_icons[i], lv_color_hex(0xffffff), 0);
     }
 }
 
@@ -20,7 +25,7 @@ static void menu_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     const int index = (int)(intptr_t)lv_event_get_user_data(event);
-    ui_page = (ui_page_t)(index + 1);
+    ui_page = menu_pages[index];
     ESP_LOGI(TAG, "Open page %d", index + 1);
     ui_rebuild_requested = true;
 }

@@ -4,11 +4,22 @@
 
 static const char *TAG = "box3_menu";
 
+/* Picture box and vertical placement. The box keeps 24 px of side margin; the
+   height also clears the two 16 px text rows anchored to the bottom (status
+   occupies 50..66 px above the bottom edge, Info 68..84) plus 2 px of
+   clearance, and leaves 2 px under the header (its buttons end at y=48).
+   Landscape: 296x104 box, centre y = 240/2 - 18 = 102, top 50, bottom 154,
+   Info top 156. Portrait: 216x184 box, centre y = 320/2 - 18 = 142, top 50,
+   bottom 234, Info top 236. */
+#define GALLERY_BOX_W (ui_screen_w - 24)
+#define GALLERY_BOX_H (ui_screen_h - 136)
+#define GALLERY_IMAGE_OFF_Y (-18)
+
 void ui_gallery_apply_scale(void)
 {
     if (!ui_gallery_image || ui_gallery_image_dsc.header.w == 0 || ui_gallery_image_dsc.header.h == 0) return;
-    const int area_w = ui_screen_w - 24;
-    const int area_h = ui_screen_h - 132;
+    const int area_w = GALLERY_BOX_W;
+    const int area_h = GALLERY_BOX_H;
     uint32_t scale = 256;
     if (media_view_get() == MEDIA_VIEW_PICTURE) {
         if (!ui_gallery_zoom) {
@@ -20,7 +31,7 @@ void ui_gallery_apply_scale(void)
         }
     }
     lv_image_set_scale(ui_gallery_image, scale);
-    lv_obj_align(ui_gallery_image, LV_ALIGN_CENTER, 0, 6);
+    lv_obj_align(ui_gallery_image, LV_ALIGN_CENTER, 0, GALLERY_IMAGE_OFF_Y);
 }
 
 static void zoom_event(lv_event_t *event)
@@ -62,6 +73,9 @@ static void mode_event(lv_event_t *event)
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     media_view_cycle();
     ui_gallery_button_mode = -1;
+    /* The next mode may not want the Pics zoom scale, so drop it right away
+       instead of leaving it applied until the first frame is rebound. */
+    ui_gallery_apply_scale();
 }
 
 void ui_create_gallery(void)
@@ -102,5 +116,5 @@ void ui_create_gallery(void)
     ui_gallery_shown_frame = -1;
     ui_gallery_shown_title = -1;
     ui_gallery_button_mode = -1;
-    media_view_request(ui_screen_w - 24, ui_screen_h - 132);
+    media_view_request(GALLERY_BOX_W, GALLERY_BOX_H);
 }

@@ -113,16 +113,17 @@ void ui_refresh_media(lv_timer_t *timer)
             show_title(ui_audio_title_image, &ui_audio_title_dsc, info.title_pixels, info.title_w, info.title_h);
             ui_audio_shown_title = info.title_id;
             /* The title's height changes with the name, so re-stack the rows under
-               it now that its size is known. */
+               it now that its size is known. Same 2 px gap as the create path, so
+               the status row cannot creep into the transport buttons. */
             if (ui_audio_time_label) {
-                lv_obj_align_to(ui_audio_time_label, ui_audio_title_image, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+                lv_obj_align_to(ui_audio_time_label, ui_audio_title_image, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
                 if (ui_gallery_status) {
-                    lv_obj_align_to(ui_gallery_status, ui_audio_time_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+                    lv_obj_align_to(ui_gallery_status, ui_audio_time_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
                 }
             }
         }
     }
-    if (ui_page == PAGE_GALLERY && ui_gallery_status) {
+    if (ui_page == PAGE_GALLERY && ui_gallery_image && ui_gallery_status) {
         media_view_info_t info;
         media_view_info(&info);
         lv_label_set_text(ui_gallery_status, info.detail);
@@ -133,6 +134,8 @@ void ui_refresh_media(lv_timer_t *timer)
             else if (info.mode == MEDIA_VIEW_VIDEO) ui_button_set_text(ui_gallery_zoom_button, info.playing && !info.paused ? "Pause" : "Play");
             else ui_button_set_text(ui_gallery_zoom_button, ui_gallery_zoom ? "Fit" : "Zoom");
             ui_gallery_button_mode = (int)info.mode;
+            /* The Pics zoom scale must not leak into the new mode. */
+            ui_gallery_apply_scale();
         } else if (info.mode == MEDIA_VIEW_VIDEO) {
             ui_button_set_text(ui_gallery_zoom_button, info.playing && !info.paused ? "Pause" : "Play");
         }

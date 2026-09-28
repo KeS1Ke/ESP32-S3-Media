@@ -3,7 +3,6 @@
 lv_display_t *ui_display;
 lv_obj_t *ui_menu_buttons[4];
 lv_obj_t *ui_menu_icons[4];
-int ui_selected_button = -1;
 board_orient_t ui_orientation = BOARD_ORIENT_LANDSCAPE;
 int ui_screen_w = BOARD_LCD_WIDTH;
 int ui_screen_h = BOARD_LCD_HEIGHT;
@@ -12,7 +11,8 @@ bool ui_auto_rotate = true;
 bool ui_accent_cyan;
 bool ui_gallery_zoom;
 bool ui_gallery_info;
-int ui_audio_volume = 50;
+/* Matches media's default (and the ES8311 level set on the first track). */
+int ui_audio_volume = 25;
 lv_obj_t *ui_root;
 lv_obj_t *ui_gallery_image;
 lv_obj_t *ui_gallery_info_label;

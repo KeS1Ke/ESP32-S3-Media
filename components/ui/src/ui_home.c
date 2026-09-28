@@ -1,9 +1,13 @@
 #include "ui_priv.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
+
+static const char *TAG = "box3_menu";
 
 static const char *orientation_name(void)
 {
@@ -19,7 +23,11 @@ static const char *orientation_name(void)
 static void home_refresh(lv_timer_t *timer)
 {
     (void)timer;
-    if (ui_page != PAGE_HOME || !ui_home_labels[0]) return;
+    if (ui_page != PAGE_HOME) return;
+    /* The timer must not touch labels that a rebuild already deleted. */
+    for (int i = 0; i < 4; ++i) {
+        if (!ui_home_labels[i]) return;
+    }
     char text[4][48];
     const uint64_t uptime = (uint64_t)esp_timer_get_time() / 1000000ULL;
     char summary[24];
@@ -30,11 +38,22 @@ static void home_refresh(lv_timer_t *timer)
              (unsigned long long)(uptime / 60), (unsigned long long)(uptime % 60));
     snprintf(text[3], sizeof(text[3]), "SD %s\nMem %u KB", summary,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) / 1024));
-    for (int i = 0; i < 4; ++i) lv_label_set_text(ui_home_labels[i], text[i]);
+    for (int i = 0; i < 4; ++i) {
+        /* The timer fires every second but most values change slowly: skip the
+           relayout when the text is unchanged. */
+        const char *current = lv_label_get_text(ui_home_labels[i]);
+        if (!current || strcmp(current, text[i]) != 0) lv_label_set_text(ui_home_labels[i], text[i]);
+    }
 }
 
 void ui_create_home(void)
 {
+    /* The shell deletes the timer on page changes; this makes a direct rebuild
+       leak-proof too. */
+    if (ui_home_timer) {
+        lv_timer_delete(ui_home_timer);
+        ui_home_timer = NULL;
+    }
     ui_page_header("Home");
     const bool portrait = ui_screen_h > ui_screen_w;
     const int margin = 12;
@@ -46,7 +65,7 @@ void ui_create_home(void)
         const int row = portrait ? i : i / 2;
         lv_obj_t *card = lv_obj_create(ui_root);
         lv_obj_set_size(card, card_w, card_h);
-        lv_obj_set_pos(card, margin + col * (card_w + gap), 58 + row * (card_h + (portrait ? 8 : gap)));
+        lv_obj_set_pos(card, margin + col * (card_w + gap), 58 + row * (card_h + gap));
         lv_obj_set_style_bg_color(card, lv_color_hex(UI_PANEL), 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_90, 0);
         lv_obj_set_style_border_color(card, lv_color_hex(UI_ACCENT), 0);
@@ -59,4 +78,5 @@ void ui_create_home(void)
     }
     home_refresh(NULL);
     ui_home_timer = lv_timer_create(home_refresh, 1000, NULL);
+    if (!ui_home_timer) ESP_LOGW(TAG, "home refresh timer not created");
 }

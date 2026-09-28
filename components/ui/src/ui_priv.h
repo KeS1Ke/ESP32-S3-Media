@@ -16,7 +16,6 @@ typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } u
 extern lv_display_t *ui_display;
 extern lv_obj_t *ui_menu_buttons[4];
 extern lv_obj_t *ui_menu_icons[4];
-extern int ui_selected_button;
 extern board_orient_t ui_orientation;
 extern int ui_screen_w;
 extern int ui_screen_h;
@@ -58,6 +57,8 @@ extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];
 extern const uint8_t _binary_school_240x320_rgb565_end[];
 
+/* size only picks a font bucket: >= 28 selects Montserrat 32, everything else
+   Montserrat 14. No other sizes exist. */
 lv_obj_t *ui_label(lv_obj_t *parent, const char *text, uint32_t size, uint32_t color);
 lv_obj_t *ui_button(lv_obj_t *parent, const char *text, int width, int height);
 void ui_button_set_text(lv_obj_t *button, const char *text);
