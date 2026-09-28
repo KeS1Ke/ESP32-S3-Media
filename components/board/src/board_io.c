@@ -24,13 +24,35 @@ static esp_err_t aw_write(uint8_t reg, uint8_t value)
     return i2c_master_transmit(aw, packet, sizeof(packet), 100);
 }
 
-static void aw_update_mask(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
+/* One read-modify-write step; callers decide how many attempts to make. */
+static esp_err_t aw_update_mask(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
 {
     uint8_t current = 0;
-    ESP_ERROR_CHECK(aw_read(reg, &current));
-    uint8_t updated = (uint8_t)((current | set_bits) & (uint8_t)~clear_bits);
-    ESP_ERROR_CHECK(aw_write(reg, updated));
+    esp_err_t err = aw_read(reg, &current);
+    if (err != ESP_OK) return err;
+    const uint8_t updated = (uint8_t)((current | set_bits) & (uint8_t)~clear_bits);
+    err = aw_write(reg, updated);
+    if (err != ESP_OK) return err;
     ESP_LOGI(TAG, "AW9523 reg 0x%02x: 0x%02x -> 0x%02x", reg, current, updated);
+    return ESP_OK;
+}
+
+/* Cold-boot I2C glitches can NAK the first AW9523 access. Retry each read-modify-write
+   once after 10 ms; only two failures in a row mean the expander is really unreachable.
+   Keep the fail-fast abort for that case (without it the board boots with no touch
+   reset, backlight or codec power), but log what is missing before aborting. */
+static void aw_update_mask_retry(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
+{
+    esp_err_t err = aw_update_mask(reg, set_bits, clear_bits);
+    if (err != ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        err = aw_update_mask(reg, set_bits, clear_bits);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "AW9523 reg 0x%02x read-modify-write failed twice (%s): touch reset, "
+                      "backlight and codec power left unconfigured", reg, esp_err_to_name(err));
+        ESP_ERROR_CHECK(err);
+    }
 }
 
 i2c_master_bus_handle_t board_i2c_bus(void) { return bus; }
@@ -72,9 +94,9 @@ void board_io_init(void)
     if (i2c_master_bus_add_device(bus, &accel_config, &accel) != ESP_OK) accel = NULL;
 
     /* P1_7 touch reset, P1_0 backlight, P1_5/P1_4 codec power. P0_5 amp is separate. */
-    aw_update_mask(0x13, (1U << 7) | (1U << 5) | (1U << 4) | 1U, 0);
-    aw_update_mask(0x05, 0, (1U << 7) | (1U << 5) | (1U << 4) | 1U);
-    aw_update_mask(0x03, (1U << 7) | (1U << 5) | (1U << 4), 1U);
+    aw_update_mask_retry(0x13, (1U << 7) | (1U << 5) | (1U << 4) | 1U, 0);
+    aw_update_mask_retry(0x05, 0, (1U << 7) | (1U << 5) | (1U << 4) | 1U);
+    aw_update_mask_retry(0x03, (1U << 7) | (1U << 5) | (1U << 4), 1U);
     vTaskDelay(pdMS_TO_TICKS(10));
     ESP_LOGI(TAG, "AW9523 configured; CHSC5432 reset released and LCD backlight enabled");
     board_io_accel_boot();

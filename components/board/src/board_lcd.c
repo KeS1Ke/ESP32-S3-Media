@@ -3,7 +3,7 @@
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
-#include "esp_err.h"  /* ESP_ERROR_CHECK_WITHOUT_ABORT */
+#include "esp_err.h"  /* esp_err_t, esp_err_to_name */
 #include "esp_lcd_panel_vendor.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -46,8 +46,12 @@ void board_lcd_init(void)
         .max_transfer_sz = 64 * 1024,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(BOARD_LCD_HOST, &bus_config, SPI_DMA_CH_AUTO));
-    gpio_set_pull_mode(BOARD_LCD_MISO, GPIO_PULLUP_ONLY);
-    gpio_set_pull_mode(GPIO_NUM_18, GPIO_PULLUP_ONLY);
+    /* Pull-ups are a shared-bus reliability measure: report a failure, but booting on
+       without them is preferable to aborting. */
+    const esp_err_t miso_pull = gpio_set_pull_mode(BOARD_LCD_MISO, GPIO_PULLUP_ONLY);
+    if (miso_pull != ESP_OK) ESP_LOGW(TAG, "LCD MISO pull-up not applied (%s)", esp_err_to_name(miso_pull));
+    const esp_err_t sd_cs_pull = gpio_set_pull_mode(GPIO_NUM_18, GPIO_PULLUP_ONLY);
+    if (sd_cs_pull != ESP_OK) ESP_LOGW(TAG, "SD CS pull-up not applied (%s)", esp_err_to_name(sd_cs_pull));
 
     const esp_lcd_panel_io_spi_config_t io_config = {
         .dc_gpio_num = BOARD_LCD_DC,
@@ -88,9 +92,13 @@ void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
        FAT and never unmounts it, so aborting here risks trashing the card for the sake of
        one frame. Also undo the increment above: nothing got queued, so no transfer-done
        callback will ever account for it, and leaving it non-zero would wedge
-       board_lcd_flush_wait() forever. Better to drop the frame and keep rendering. */
-    const esp_err_t err = ESP_ERROR_CHECK_WITHOUT_ABORT(
-        esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels));
+       board_lcd_flush_wait() forever. Better to drop the frame and keep rendering.
+       ESP_ERROR_CHECK_WITHOUT_ABORT is no better here: it prints through esp_rom_printf
+       (see IDF esp_err.c), bypassing the log level and any rate limiting, so a persistent
+       error would flood the console at frame rate. The throttled ESP_LOGW below is the
+       intended trace. */
+    const esp_err_t err =
+        esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels);
     if (err != ESP_OK) {
         __atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE);
         static int64_t last_warn;
@@ -106,9 +114,12 @@ bool board_lcd_wait_idle(void)
 {
     const int64_t deadline = esp_timer_get_time() + 50000;
     while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
-        if (esp_timer_get_time() >= deadline) {
+        /* Deadline check first, sleep second: a delay started just before the deadline
+           still sleeps a whole tick, so the bound is ~50 ms plus up to one 10 ms tick
+           at 100 Hz. */
+        const int64_t now = esp_timer_get_time();
+        if (now >= deadline) {
             static int64_t last_warn;
-            const int64_t now = esp_timer_get_time();
             if (now - last_warn >= 1000000) {
                 last_warn = now;
                 ESP_LOGW(TAG, "LCD flush still pending; defer orientation change");

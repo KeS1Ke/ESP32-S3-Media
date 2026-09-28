@@ -32,12 +32,16 @@ esp_lcd_panel_io_handle_t board_lcd_io(void);
 
 void board_lcd_bind(lv_display_t *display);
 void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels);
-/* Best effort: gives up after 50 ms and returns false. Used before reconfiguring the
-   panel, where a missed reconfiguration is recoverable. */
+/* Best effort: gives up after about 50 ms and returns false. The deadline is 50 ms, but
+   sleeping is tick-granular (10 ms at 100 Hz), so the worst-case wait is about 60 ms.
+   Used before reconfiguring the panel, where a missed reconfiguration is recoverable. */
 bool board_lcd_wait_idle(void);
 /* Unbounded, and meant for lv_display_set_flush_wait_cb: LVGL calls that callback once
    and then clears disp->flushing unconditionally, so the callback itself has to wait.
-   Never use this where a caller needs to carry on regardless. */
+   Never use this where a caller needs to carry on regardless.
+   A transfer that never retires freezes more than the picture: the whole LVGL task stops
+   here, so touch, rotation and page rebuilds stall with it. That is deliberate: a
+   timeout would let LVGL swap a buffer DMA may still be reading. */
 void board_lcd_flush_wait(void);
 void *board_lcd_alloc(size_t size);
 
@@ -46,7 +50,9 @@ void board_touch_read(lv_indev_t *indev, lv_indev_data_t *data);
 bool board_touch_pressed(void);
 
 bool board_accel_ready(void);
-/* Stable gravity pose. False means keep the current screen orientation. */
+/* One candidate from the latest filtered sample. No debounce here: the caller keeps a
+   candidate stable for ~400 ms (ui_shell) before switching. False means no usable
+   candidate; keep the current screen orientation. */
 bool board_accel_poll(board_orient_t *candidate);
 bool board_accel_recover(void);
 typedef void (*board_accel_changed_cb)(void);
