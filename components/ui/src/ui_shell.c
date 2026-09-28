@@ -33,6 +33,10 @@ void ui_show_page(void)
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
     if (ui_page != PAGE_GALLERY) media_view_halt();
+    /* The clean below destroys the image objects, so whatever frame was on
+       screen is gone and the media task may reuse that buffer at once. Entering
+       the Gallery rebinds on the first refresh. */
+    media_view_bound(-1);
     ui_gallery_image = ui_gallery_info_label = ui_gallery_zoom_button = NULL;
     ui_gallery_status = ui_gallery_mode_button = ui_gallery_prev_button = ui_gallery_next_button = ui_gallery_title_image = NULL;
     ui_audio_volume_label = ui_audio_time_label = ui_audio_play_button = NULL;

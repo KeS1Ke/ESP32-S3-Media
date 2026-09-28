@@ -148,6 +148,9 @@ void ui_refresh_media(lv_timer_t *timer)
             lv_obj_set_size(ui_gallery_image, info.width, info.height);
             ui_gallery_apply_scale();
             ui_gallery_shown_frame = info.frame_id;
+            /* Report the frame on screen so neither a video frame nor a picture
+               is decoded over this buffer before the next rebind. */
+            media_view_bound(info.frame_id);
         }
         if (info.title_id != ui_gallery_shown_title) {
             show_title(ui_gallery_title_image, &ui_gallery_title_dsc, info.title_pixels, info.title_w, info.title_h);

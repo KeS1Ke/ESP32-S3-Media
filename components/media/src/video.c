@@ -9,6 +9,13 @@
 
 static const char *TAG = "box3_video";
 
+/* Frame totals of the playback in progress, accumulated across the recursive
+   LIST rec walk so one line at the end reports the whole file. Video runs on the
+   media task only and is not reentrant (same contract as the static buffers in
+   play_movi). */
+static int play_shown;
+static int play_dropped;
+
 /* Depth caps for the two self-recursive walks below. The recursion follows nesting the
    file declares, so without a cap a hand-made AVI decides how deep it goes and each
    level costs a frame on a 32 KB stack. One nested LIST is legitimate in both walks
@@ -77,6 +84,7 @@ static bool wait_pause(video_target_t *target, int64_t *origin)
 static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *target, int depth)
 {
     int shown = 0;
+    int dropped = 0;
     int rejected = 0;
     int64_t origin = esp_timer_get_time();
     mp3_stream_t *mp3 = NULL;
@@ -109,31 +117,47 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
             bool jpeg = magic[0] == 0xFF && magic[1] == 0xD8;
             bool mjpg = info->compression == 0x47504A4D || info->compression == 0;
             if (jpeg || (mjpg && magic[0] == 0xFF)) {
-                int box_w = __atomic_load_n(target->box_w, __ATOMIC_ACQUIRE);
-                int box_h = __atomic_load_n(target->box_h, __ATOMIC_ACQUIRE);
                 int back = 1 - __atomic_load_n(target->front, __ATOMIC_ACQUIRE);
-                int out_w = 0, out_h = 0;
-                bool decoded = jpeg_decode_span(fp, start + (long)size, target->bufs[back], box_w, box_h, &out_w, &out_h);
-                if (__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) break;
-                if (decoded) {
-                    __atomic_store_n(target->width, out_w, __ATOMIC_RELEASE);
-                    __atomic_store_n(target->height, out_h, __ATOMIC_RELEASE);
-                    __atomic_store_n(target->front, back, __ATOMIC_RELEASE);
-                    __atomic_fetch_add(target->frame_id, 1, __ATOMIC_RELEASE);
-                    shown++;
-                    /* Both failure branches below share this counter; a frame that
-                       reached the buffer clears it, so only consecutive undecodable
-                       frames stop the video (as documented). */
-                    rejected = 0;
-                    snprintf(target->info, target->info_len, "MJPEG %d frames", shown);
-                    int64_t due = origin + (int64_t)shown * (info->us_frame > 0 ? info->us_frame : 40000);
-                    while (esp_timer_get_time() < due && wait_pause(target, &origin)) {
-                        if (esp_timer_get_time() + 2000 >= due) break;
-                        vTaskDelay(pdMS_TO_TICKS(1));
+                int serial = __atomic_load_n(&target->buf_serial[back], __ATOMIC_ACQUIRE);
+                /* The UI is still scanning this buffer out: drop the frame rather
+                   than wait for it. The walk keeps the file's pace and the audio
+                   chunks after this one are still serviced; the next UI rebind
+                   (200 ms) moves the display to the frame just published, which
+                   frees this buffer for a later frame. */
+                if (serial >= 0 && serial == __atomic_load_n(target->bound, __ATOMIC_ACQUIRE)) {
+                    ++dropped;
+                    ++play_dropped;
+                } else {
+                    int box_w = __atomic_load_n(target->box_w, __ATOMIC_ACQUIRE);
+                    int box_h = __atomic_load_n(target->box_h, __ATOMIC_ACQUIRE);
+                    int out_w = 0, out_h = 0;
+                    bool decoded = jpeg_decode_span(fp, start + (long)size, target->bufs[back], box_w, box_h, &out_w, &out_h);
+                    if (__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) break;
+                    if (decoded) {
+                        __atomic_store_n(target->width, out_w, __ATOMIC_RELEASE);
+                        __atomic_store_n(target->height, out_h, __ATOMIC_RELEASE);
+                        __atomic_store_n(target->front, back, __ATOMIC_RELEASE);
+                        int id = __atomic_add_fetch(target->frame_id, 1, __ATOMIC_RELEASE);
+                        __atomic_store_n(&target->buf_serial[back], id, __ATOMIC_RELEASE);
+                        shown++;
+                        ++play_shown;
+                        /* Both failure branches below share this counter; a frame that
+                           reached the buffer clears it, so only consecutive undecodable
+                           frames stop the video (as documented). */
+                        rejected = 0;
+                        snprintf(target->info, target->info_len, "MJPEG %d frames", shown);
+                    } else if (++rejected > 4) {
+                        snprintf(target->info, target->info_len, "Cannot decode video");
+                        break;
                     }
-                } else if (++rejected > 4) {
-                    snprintf(target->info, target->info_len, "Cannot decode video");
-                    break;
+                }
+                /* A dropped frame still consumes its slot in the schedule: without
+                   this the walk would run ahead of the file's frame interval and a
+                   video without audio would finish in a burst. */
+                int64_t due = origin + (int64_t)(shown + dropped) * (info->us_frame > 0 ? info->us_frame : 40000);
+                while (esp_timer_get_time() < due && wait_pause(target, &origin)) {
+                    if (esp_timer_get_time() + 2000 >= due) break;
+                    vTaskDelay(pdMS_TO_TICKS(1));
                 }
             } else if (++rejected > 2) {
                 snprintf(target->info, target->info_len, "Unsupported video");
@@ -180,6 +204,13 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
     }
     if (shown > 0 && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
         snprintf(target->info, target->info_len, "Ended, %d frames", shown);
+    }
+    if (depth == 0) {
+        if (play_dropped > 0) {
+            ESP_LOGI(TAG, "video finished: %d shown, %d dropped (display busy)", play_shown, play_dropped);
+        } else {
+            ESP_LOGD(TAG, "video finished: %d shown, %d dropped", play_shown, play_dropped);
+        }
     }
 }
 
@@ -258,6 +289,8 @@ bool video_play_file(const char *path, video_target_t *target)
     }
     avi_info_t info = {.us_frame = 40000};
     bool played = false;
+    play_shown = 0;
+    play_dropped = 0;
     while (!__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
         if (ftell(fp) + 8 > end) break;
         char id[4];

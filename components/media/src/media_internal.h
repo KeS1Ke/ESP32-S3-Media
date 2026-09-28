@@ -60,6 +60,11 @@ typedef struct {
     volatile int *width;
     volatile int *height;
     volatile int *frame_id;
+    /* UI-side frame handshake: bound is ui_bound_frame in media.c, buf_serial is
+       frame_buf_id[2] there. Before decoding over bufs[back], video.c waits while
+       buf_serial[back] equals the id the UI is still displaying. */
+    volatile int *bound;
+    volatile int *buf_serial;
     volatile int *box_w;
     volatile int *box_h;
     volatile int *stop;

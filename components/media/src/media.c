@@ -74,6 +74,13 @@ static volatile int frame_front;
 static volatile int frame_w;
 static volatile int frame_h;
 static volatile int frame_id;
+/* Which frame id each of the two frame buffers currently holds, published with
+   the frame itself. Together with ui_bound_frame it lets the media task skip a
+   buffer the UI is still scanning out (see wait_frame_buffer()). */
+static volatile int frame_buf_id[2] = {-1, -1};
+/* Frame id the UI reports as displayed, -1 when none. Written only from the UI
+   task through media_view_bound(). */
+static volatile int ui_bound_frame = -1;
 /* Published as a pair with audio_title_front: the UI only accepts title_pixels
    when the title id it read alongside it is still current. */
 static volatile int audio_title_id;
@@ -452,6 +459,31 @@ static void take_view_cmd(void)
     publish_view_title();
 }
 
+/* The UI reports the frame it is scanning out. Overwriting that buffer would
+   tear the picture, so wait for the UI to rebind (every 200 ms) or leave the
+   page. A pending command aborts the wait; past one second the frame is written
+   anyway, so the media task can never be parked by a stale bound id. */
+static bool wait_frame_buffer(int back)
+{
+    int serial = __atomic_load_n(&frame_buf_id[back], __ATOMIC_ACQUIRE);
+    if (serial < 0) return true;
+    int64_t started = esp_timer_get_time();
+    static int64_t last_warn = -10000000;
+    while (serial == __atomic_load_n(&ui_bound_frame, __ATOMIC_ACQUIRE)) {
+        if (media_should_yield()) return false;
+        int64_t now = esp_timer_get_time();
+        if (now - started > 1000000) {
+            if (now - last_warn > 1000000) {
+                last_warn = now;
+                ESP_LOGW(TAG, "frame %d still displayed after 1 s, overwriting", serial);
+            }
+            return true;
+        }
+        vTaskDelay(1);
+    }
+    return true;
+}
+
 static void show_view(void)
 {
     if (!__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) || __atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) return;
@@ -483,6 +515,9 @@ static void show_view(void)
     const char *path = list_of(kind)[indexes[kind]].path;
     int out_w = 0, out_h = 0;
     char info[48] = {0};
+    /* Do not decode over the buffer the UI still shows; a command that arrives
+       while waiting aborts this pass and the next one retries. */
+    if (!wait_frame_buffer(back)) return;
     bool ok = false;
     if (mode == MEDIA_VIEW_PICTURE) ok = image_decode_file(path, frames[back], width, height, &out_w, &out_h, info, sizeof(info));
     else if (mode == MEDIA_VIEW_TEXT) {
@@ -504,7 +539,11 @@ static void show_view(void)
     __atomic_store_n(&frame_w, out_w, __ATOMIC_RELEASE);
     __atomic_store_n(&frame_h, out_h, __ATOMIC_RELEASE);
     __atomic_store_n(&frame_front, back, __ATOMIC_RELEASE);
-    __atomic_fetch_add(&frame_id, 1, __ATOMIC_RELEASE);
+    /* The id travels with the buffer, in this order: the UI can only bind a
+       frame id it read from frame_id, and buf_serial[back] is then already
+       up to date before this task can consider the buffer writable again. */
+    int id = __atomic_add_fetch(&frame_id, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&frame_buf_id[back], id, __ATOMIC_RELEASE);
     decoded_serial = serial;
 }
 
@@ -626,6 +665,8 @@ static void media_task(void *arg)
                 .width = &frame_w,
                 .height = &frame_h,
                 .frame_id = &frame_id,
+                .bound = &ui_bound_frame,
+                .buf_serial = frame_buf_id,
                 .box_w = &box_w,
                 .box_h = &box_h,
                 .stop = &video_stop,
@@ -826,6 +867,13 @@ void media_view_halt(void)
     request_video_stop();
     __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&view_halt, 1, __ATOMIC_RELEASE);
+}
+
+void media_view_bound(int frame_id)
+{
+    /* Pure release: the media task re-reads this on every wait iteration, so a
+       rebind (or -1 from a page teardown) lets a waiting decode proceed. */
+    __atomic_store_n(&ui_bound_frame, frame_id, __ATOMIC_RELEASE);
 }
 
 /* Called from the UI task, concurrently with the media task. It only publishes

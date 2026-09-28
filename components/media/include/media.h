@@ -64,3 +64,6 @@ void media_view_cycle(void);
 void media_view_page(int delta);
 void media_view_play_toggle(void);
 void media_view_halt(void);
+/* UI reports which frame id it currently displays, or -1 when none. The media
+   task will not overwrite the buffer holding that id. */
+void media_view_bound(int frame_id);
