@@ -1,10 +1,12 @@
 #include "media_internal.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "tjpgd.h"
 #include "pngle.h"
 
@@ -144,6 +146,15 @@ bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_
     return true;
 }
 
+/* pngle's draw callback fires once per pixel, so it cannot yield every N pixels:
+   one media_idle_slice() with no audio playing is vTaskDelay(1) and, at
+   FREERTOS_HZ=100, a full 10 ms. At one slice per 256 px a 320x240 PNG would
+   sleep ~3 s (1080p ~80 s), while audio only needs a refill every ~26 ms and the
+   I2S DMA ring absorbs that jitter. Gate the slice on elapsed time instead, and
+   keep polling the cheap atomic yield request on every tick so a stop or view
+   command still aborts within a few hundred pixels. */
+#define PNG_SLICE_INTERVAL_US 20000
+
 typedef struct {
     uint16_t *dst;
     int box_w;
@@ -153,7 +164,9 @@ typedef struct {
     int out_w;
     int out_h;
     int ticks;
+    int64_t last_slice_us;
     bool abort;
+    bool done;
 } png_job_t;
 
 static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
@@ -165,11 +178,23 @@ static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
     for (int i = 0; i < job->out_w * job->out_h; ++i) job->dst[i] = BACK;
 }
 
+/* pngle fires this after the IEND chunk's CRC verifies, so a truncated or corrupt
+   file never reaches it. */
+static void png_done(pngle_t *pngle)
+{
+    png_job_t *job = pngle_get_user_data(pngle);
+    job->done = true;
+}
+
 static void png_draw(pngle_t *pngle, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t rgba[4])
 {
     png_job_t *job = pngle_get_user_data(pngle);
     if ((++job->ticks & 255) == 0) {
-        media_idle_slice();
+        int64_t now = esp_timer_get_time();
+        if (now - job->last_slice_us >= PNG_SLICE_INTERVAL_US) {
+            job->last_slice_us = now;
+            media_idle_slice();
+        }
         if (media_should_yield()) job->abort = true;
     }
     if (job->abort || job->src_w < 1 || job->src_h < 1 || rgba[3] < 128) return;
@@ -193,6 +218,7 @@ static bool decode_png(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
     pngle_set_user_data(pngle, &job);
     pngle_set_init_callback(pngle, png_init);
     pngle_set_draw_callback(pngle, png_draw);
+    pngle_set_done_callback(pngle, png_done);
     uint8_t buffer[4096];
     int remain = 0;
     bool ok = true;
@@ -212,17 +238,23 @@ static bool decode_png(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
             break;
         }
         if (read == 0 && fed == 0) break;
-        media_idle_slice();
+        int64_t now = esp_timer_get_time();
+        if (now - job.last_slice_us >= PNG_SLICE_INTERVAL_US) {
+            job.last_slice_us = now;
+            media_idle_slice();
+        }
         if (media_should_yield()) job.abort = true;
     }
     if (job.abort) ok = false;
-    if (ok && job.out_w > 0) {
+    if (ok && job.done && job.out_w > 0) {
         *out_w = job.out_w;
         *out_h = job.out_h;
         snprintf(info, info_len, "PNG %dx%d", job.src_w, job.src_h);
     }
     pngle_destroy(pngle);
-    return ok && job.out_w > 0;
+    /* EOF alone only means the feed loop ran out of file. Require the IEND chunk
+       the done callback saw, so a truncated PNG that got past IHDR fails. */
+    return ok && job.done && job.out_w > 0;
 }
 
 static bool decode_bmp(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h, char *info, size_t info_len)
@@ -235,9 +267,16 @@ static bool decode_bmp(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
     uint16_t bits = (uint16_t)(header[28] | (header[29] << 8));
     uint32_t compression = (uint32_t)header[30] | ((uint32_t)header[31] << 8) | ((uint32_t)header[32] << 16) | ((uint32_t)header[33] << 24);
     bool bottom_up = height > 0;
+    if (height == INT32_MIN) return false; /* -INT32_MIN is signed-overflow UB */
     if (height < 0) height = -height;
     if (width < 1 || height < 1 || width > 8000 || height > 8000 || compression != 0) return false;
     if (bits != 16 && bits != 24 && bits != 32) return false;
+    /* The pixel-offset field is a free-running uint32 from the file. The seek target
+       is computed in 64 bits and checked against the real file length and LONG_MAX
+       before the long cast, so a huge offset cannot overflow the signed addition. */
+    if (fseek(fp, 0, SEEK_END) != 0) return false;
+    long file_len = ftell(fp);
+    if (file_len < 0) return false;
     int dst_w = 0, dst_h = 0;
     fit_box(width, height, box_w, box_h, &dst_w, &dst_h);
     for (int i = 0; i < dst_w * dst_h; ++i) dst[i] = BACK;
@@ -254,7 +293,12 @@ static bool decode_bmp(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
         }
         int source_y = y * height / dst_h;
         if (bottom_up) source_y = height - 1 - source_y;
-        if (fseek(fp, (long)pixel_off + (long)source_y * row_bytes, SEEK_SET) != 0 ||
+        int64_t off = (int64_t)pixel_off + (int64_t)source_y * row_bytes;
+        if (off > (int64_t)file_len || off > (int64_t)LONG_MAX) {
+            heap_caps_free(row);
+            return false;
+        }
+        if (fseek(fp, (long)off, SEEK_SET) != 0 ||
             fread(row, 1, (size_t)row_bytes, fp) != (size_t)row_bytes) {
             heap_caps_free(row);
             return false;
@@ -269,8 +313,13 @@ static bool decode_bmp(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
                 const uint8_t *p = row + source_x * 4;
                 color = pack_rgb(p[2], p[1], p[0]);
             } else {
+                /* BI_RGB 16bpp is RGB555, not the native RGB565 layout: expand the
+                   5:5:5 fields and replicate the green high bits into the low bit. */
                 uint16_t packed = (uint16_t)(row[source_x * 2] | (row[source_x * 2 + 1] << 8));
-                color = packed;
+                uint16_t r = (packed >> 10) & 31;
+                uint16_t g = (packed >> 5) & 31;
+                uint16_t b = packed & 31;
+                color = (uint16_t)((r << 11) | (g << 6) | (g >> 4) | b);
             }
             dst[y * dst_w + x] = color;
         }

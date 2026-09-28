@@ -80,11 +80,14 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
     int rejected = 0;
     int64_t origin = esp_timer_get_time();
     mp3_stream_t *mp3 = NULL;
-    if (info->aud_format == 0x0055) {
-        mp3 = mp3_stream_shared();
-        mp3_stream_reset(mp3);
+    if (info->aud_format == 0x0055) mp3 = mp3_stream_shared();
+    /* Reset only when entering the top-level walk: AVI 1.0 allows one LIST rec
+       per timestamp, and resetting on every level would flush the shared MP3
+       decoder and the resampler mid-stream, clicking and dropping buffered audio. */
+    if (depth == 0) {
+        if (mp3) mp3_stream_reset(mp3);
+        audio_hw_reset_stream();
     }
-    audio_hw_reset_stream();
     while (ftell(fp) + 8 <= end && wait_pause(target, &origin)) {
         char id[4];
         if (!read_full(fp, id, 4)) break;
@@ -118,6 +121,10 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                     __atomic_store_n(target->front, back, __ATOMIC_RELEASE);
                     __atomic_fetch_add(target->frame_id, 1, __ATOMIC_RELEASE);
                     shown++;
+                    /* Both failure branches below share this counter; a frame that
+                       reached the buffer clears it, so only consecutive undecodable
+                       frames stop the video (as documented). */
+                    rejected = 0;
                     snprintf(target->info, target->info_len, "MJPEG %d frames", shown);
                     int64_t due = origin + (int64_t)shown * (info->us_frame > 0 ? info->us_frame : 40000);
                     while (esp_timer_get_time() < due && wait_pause(target, &origin)) {
@@ -137,7 +144,8 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
             while (left > 0 && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
                 /* Off the stack because play_movi recurses: automatic here would reserve
                    ~4 KB in every frame including the recursive ones. The parent is inside
-                   the LIST branch while the child runs, so no two frames use these at once. */
+                   the LIST branch while the child runs, so no two frames use these at once.
+                   Media-task only and non-reentrant: this static is shared across calls. */
                 static uint8_t raw[2048];
                 uint32_t take = left > sizeof(raw) ? sizeof(raw) : left;
                 if (info->aud_format == 1 && info->aud_bits == 16) {
@@ -151,12 +159,13 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                     audio_hw_write((const int16_t *)raw, (int)(take / (uint32_t)(info->aud_channels * 2)),
                                    info->aud_channels, info->aud_hz);
                 } else if (info->aud_format == 0x0055 && mp3) {
-                    /* Same reason as raw[] above: this one alone costs 4.6 KB per frame. */
+                    /* Same reason as raw[] above: this one alone costs 4.6 KB per frame.
+                       Same contract too: media task only, single-threaded, not reentrant. */
                     static int16_t decoded[1152 * 2];
                     int guard = 0;
                     int fed = (int)take;
                     const uint8_t *cursor = raw;
-                    while (guard++ < 8) {
+                    while (guard++ < 8 && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
                         int ch = 0, hz = 0;
                         int frames = mp3_stream_feed(mp3, cursor, fed, decoded, 1152, &ch, &hz);
                         cursor = NULL;
