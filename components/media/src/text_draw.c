@@ -90,37 +90,54 @@ static void jp_init(void)
     jp_install();
     FILE *fp = fopen(JP_FONT_PATH, "rb");
     if (!fp) {
-        jp_fail_us = now;
+        /* Re-stamp on every failure: the entry time is taken before jp_install(),
+           whose 272 KB write can take longer than the 2 s backoff itself. */
+        jp_fail_us = esp_timer_get_time();
         return;
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
-        jp_fail_us = now;
+        jp_fail_us = esp_timer_get_time();
         return;
     }
     long size = ftell(fp);
     if (size < 18 || size > 512 * 1024 || fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
-        jp_fail_us = now;
+        jp_fail_us = esp_timer_get_time();
         return;
     }
     uint8_t *buf = heap_caps_malloc((size_t)size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf || fread(buf, 1, (size_t)size, fp) != (size_t)size) {
         if (buf) heap_caps_free(buf);
         fclose(fp);
-        jp_fail_us = now;
+        jp_fail_us = esp_timer_get_time();
         return;
     }
     fclose(fp);
     uint16_t trails = rd16(buf + 8);
     uint32_t sjis_count = rd32(buf + 10);
     uint32_t glyphs = rd32(buf + 14);
-    size_t cursor = 18u + (size_t)sjis_count * 2u;
-    cursor = (cursor + 3u) & ~3u;
-    size_t need = cursor + (size_t)glyphs * 4u + (size_t)glyphs * 32u;
-    if (memcmp(buf, "JP16", 4) != 0 || !trails || !glyphs || (size_t)size < need) {
+    /* Check every header field before any product. A wrapped `need` would pass a
+       plain total-size test while the counts still point jp_sjis[]/jp_codes[] far
+       past the blob. Bounds: the 18-byte header; one sjis entry per 2 bytes left;
+       60 lead values x 188 trail values for the pair table; 1..188 trail columns
+       for the sjis_pair() row stride; glyphs against the bytes actually left. */
+    size_t cursor = 0;
+    bool header_ok = memcmp(buf, "JP16", 4) == 0 && size >= 18 &&
+                     sjis_count <= ((size_t)size - 18u) / 2u &&
+                     sjis_count <= 60u * 188u &&
+                     trails >= 1u && trails <= 188u;
+    if (header_ok) {
+        cursor = (18u + (size_t)sjis_count * 2u + 3u) & ~(size_t)3u;
+        /* cursor + glyphs * 36 <= size follows from this division, so the layout
+           math below cannot wrap and need not be recomputed. */
+        header_ok = cursor <= (size_t)size && glyphs >= 1u && glyphs <= ((size_t)size - cursor) / 36u;
+    }
+    if (!header_ok) {
         heap_caps_free(buf);
-        jp_fail_us = now;
+        /* Re-read the clock: jp_install() may have spent seconds writing the
+           272 KB blob, so a stamp taken before it would already look expired. */
+        jp_fail_us = esp_timer_get_time();
         return;
     }
     jp_clear();
@@ -190,9 +207,12 @@ static bool cached_utf8;
 static int line_at[480];
 static int line_count;
 /* ensure_fonts() runs once per glyph, so a font that is not on the card has to be
-   reported once instead of on every character. */
+   reported once instead of on every character, and a failed fopen() must not be
+   retried for every glyph either: remember when it failed and retry after 2 s. */
 static bool gbk_missing_logged;
 static bool unigbk_missing_logged;
+static int64_t gbk_fail_us;
+static int64_t unigbk_fail_us;
 
 static void put_pixel(uint16_t *dst, int width, int height, int x, int y, uint16_t color)
 {
@@ -225,16 +245,24 @@ static int gbk_offset(uint8_t high, uint8_t low)
 
 static void ensure_fonts(void)
 {
-    if (!gbk_font) {
+    const int64_t now = esp_timer_get_time();
+    if (!gbk_font && (!gbk_fail_us || now - gbk_fail_us >= 2000000)) {
         gbk_font = fopen(GBK_FONT_PATH, "rb");
-        if (!gbk_font && !gbk_missing_logged) {
-            gbk_missing_logged = true;
-            ESP_LOGE("box3_font", "%s missing: every CJK glyph falls back to '?'", GBK_FONT_PATH);
+        if (gbk_font) {
+            gbk_fail_us = 0;
+        } else {
+            gbk_fail_us = now;
+            if (!gbk_missing_logged) {
+                gbk_missing_logged = true;
+                ESP_LOGE("box3_font", "%s missing: every CJK glyph falls back to '?'", GBK_FONT_PATH);
+            }
         }
     }
     if (unicode_map) return;
+    if (unigbk_fail_us && now - unigbk_fail_us < 2000000) return;
     unicode_map = fopen(UNIGBK_FONT_PATH, "rb");
     if (!unicode_map) {
+        unigbk_fail_us = now;
         if (!unigbk_missing_logged) {
             unigbk_missing_logged = true;
             ESP_LOGE("box3_font", "%s missing: no Unicode to GBK mapping, UTF-8 CJK falls back to '?'",
@@ -242,6 +270,7 @@ static void ensure_fonts(void)
         }
         return;
     }
+    unigbk_fail_us = 0;
     /* UNIGBK.BIN is FatFS cc936.c's table dump: the first half maps Unicode to
        GBK as 4-byte {unicode, gbk} pairs sorted by Unicode, the second half is
        the reverse map. Only the forward half is used here, and it is exactly half
@@ -251,6 +280,8 @@ static void ensure_fonts(void)
     if (size < 8 || (size % 8) != 0) {
         fclose(unicode_map);
         unicode_map = NULL;
+        /* Malformed forever, so rate-limit reopening it like a missing file. */
+        unigbk_fail_us = now;
         return;
     }
     gbk_pairs = size / 8;
@@ -264,6 +295,8 @@ void text_files_close(void)
     gbk_pairs = 0;
     gbk_missing_logged = false;
     unigbk_missing_logged = false;
+    gbk_fail_us = 0;
+    unigbk_fail_us = 0;
     jp_clear();
     jp_fail_us = 0;
     cached_path[0] = 0;
@@ -374,15 +407,21 @@ static uint32_t jp_alias(uint32_t code)
     return code;
 }
 
+/* Every body-text cell is now 16 px wide: ASCII is upscaled by draw_ascii(...,
+   scale 2) in draw_code(), CJK and the '?' fallback are native 16x16, so wrapping
+   and drawing agree on the advance. */
 static int glyph_width(uint32_t code)
 {
-    return code < 128 ? 8 : 16;
+    (void)code;
+    return 16;
 }
 
 static void draw_code(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color, bool utf8)
 {
     if (code < 128) {
-        draw_ascii(dst, width, height, x, y, code, color, 1);
+        /* 2x8x8: an 8x8 ASCII cell next to native 16x16 kanji looked half height,
+           which read as "wrong font". */
+        draw_ascii(dst, width, height, x, y, code, color, 2);
         return;
     }
     if (code == 0xFEFF) return;
@@ -391,7 +430,7 @@ static void draw_code(uint16_t *dst, int width, int height, int x, int y, uint32
     if (utf8 && unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, y, high, low, color)) return;
     if (!utf8 && code <= 0xFFFF && draw_gbk(dst, width, height, x, y, (uint8_t)(code >> 8), (uint8_t)code, color)) return;
     if (draw_jp(dst, width, height, x, y, jp_alias(code), color)) return;
-    draw_ascii(dst, width, height, x, y, '?', color, 1);
+    draw_ascii(dst, width, height, x, y, '?', color, 2);
 }
 
 static bool decode_utf8(const uint8_t **cursor, const uint8_t *end, uint32_t *code)
@@ -416,19 +455,39 @@ static bool decode_utf8(const uint8_t **cursor, const uint8_t *end, uint32_t *co
     return true;
 }
 
+/* The body text is loaded with a single fread(16 KB), so a longer file can end in
+   the middle of a multi-byte character. This reports only that one case: `lead`
+   starts a sequence that runs past `end` and every byte actually present is a
+   valid continuation. A completed sequence with a bad continuation byte, or a
+   byte that can never start a sequence, is not forgiven. */
+static bool utf8_truncated_tail(const uint8_t *lead, const uint8_t *end)
+{
+    if (lead >= end) return false;
+    const uint8_t first = *lead;
+    const int need = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : 2;
+    if (first < 0xC2 || first > 0xF4) return false; /* Never a UTF-8 start byte. */
+    if ((size_t)(end - lead) >= (size_t)need) return false; /* Complete by length: not truncated. */
+    for (const uint8_t *q = lead + 1; q < end; ++q) {
+        if ((*q & 0xC0) != 0x80) return false;
+    }
+    return true;
+}
+
 static bool text_is_utf8(const uint8_t *data, size_t length)
 {
     const uint8_t *p = data;
     const uint8_t *end = data + length;
-    bool high = false;
     while (p < end) {
         uint32_t code = 0;
         const uint8_t *before = p;
-        if (!decode_utf8(&p, end, &code)) return false;
-        if (p == before) return false;
-        if (code >= 128) high = true;
+        if (!decode_utf8(&p, end, &code)) {
+            /* A tail cut mid-character means the buffer was truncated, not that
+               the file is GBK; without this the whole 16 KB window would be
+               interpreted with the GBK paths and turn into garbage. Any other
+               decode failure still rejects the file as non-UTF-8. */
+            return utf8_truncated_tail(before, end);
+        }
     }
-    (void)high;
     return true;
 }
 
@@ -451,7 +510,8 @@ static int wrap_lines(const uint8_t *data, size_t length, int pixel_width, bool 
         }
         uint32_t code = data[index];
         int advance = 1;
-        int width = 8;
+        /* ASCII advances 16 px like every other cell, matching the 16x16 draw. */
+        int width = 16;
         if (utf8) {
             const uint8_t *cursor = data + index;
             const uint8_t *start = cursor;
@@ -498,7 +558,8 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
         }
         uint32_t code = data[index];
         int advance = 1;
-        int glyph = 8;
+        /* ASCII is drawn as a 16x16 cell by draw_code(), so its advance is 16. */
+        int glyph = 16;
         bool pair = false;
         if (utf8) {
             const uint8_t *cursor = data + index;
@@ -524,7 +585,7 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
         if (pair) {
             ensure_fonts();
             if (!draw_gbk(dst, width, height, x, y, (uint8_t)(code >> 8), (uint8_t)code, TITLE_FG)) {
-                draw_ascii(dst, width, height, x, y, '?', TITLE_FG, 1);
+                draw_ascii(dst, width, height, x, y, '?', TITLE_FG, 2);
             }
         }
         else draw_code(dst, width, height, x, y, code, TITLE_FG, utf8);
@@ -533,9 +594,19 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
     }
 }
 
-/* Longest normalised title: a name is at most 239 bytes of the catalog path, and
-   two raw bytes can widen to three UTF-8 bytes. */
-#define TITLE_TEXT_MAX 384
+/* Longest normalised title: a FAT long name is at most 239 bytes, and every raw
+   byte can widen to three UTF-8 bytes (a halfwidth SJIS kana is one byte that
+   maps to a three-byte code point), so 239 * 3 + 1 covers the terminator. */
+#define TITLE_TEXT_MAX (239 * 3 + 1)
+
+/* Entry-point clamps mirroring media.c's buffers, which are not exported through
+   media_internal.h: TITLE_MAX_W / TITLE_MAX_H (MEDIA_MAX_W x 48) for the audio
+   title block and TITLE_VIEW_H (16) for the Gallery title strip. The callers
+   clamp already, but the renderers fill width * height pixels of caller-owned
+   memory and must not depend on that. */
+#define TITLE_MAX_W MEDIA_MAX_W
+#define TITLE_MAX_H 48
+#define TITLE_VIEW_H 16
 
 /* Titles are FAT names, i.e. whatever bytes the writer used: UTF-8, GBK or
    Shift-JIS. The loops below only understand Unicode code points, so they read a
@@ -550,6 +621,8 @@ static void title_stream(const char *raw, uint8_t *scratch, size_t cap, const ui
 void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
 {
     if (!dst || width < 8 || height < 8) return;
+    if (width > TITLE_MAX_W) width = TITLE_MAX_W;
+    if (height > TITLE_VIEW_H) height = TITLE_VIEW_H;
     for (int i = 0; i < width * height; ++i) dst[i] = TITLE_BG;
     if (!utf8 || !utf8[0]) return;
     uint8_t scratch[TITLE_TEXT_MAX];
@@ -618,6 +691,7 @@ static void draw_code_scaled(uint16_t *dst, int width, int height, int x, int y,
         draw_ascii_scaled(dst, width, height, x, y, code, color, size);
         return;
     }
+    if (code == 0xFEFF) return;
     ensure_fonts();
     uint8_t high = 0, low = 0;
     uint8_t glyph[32];
@@ -670,6 +744,8 @@ static int title_line_count(const char *utf8, int width, int size)
 int text_render_title_block(uint16_t *dst, int width, int max_height, const char *utf8)
 {
     if (!dst || width < 8 || max_height < 8) return 0;
+    if (width > TITLE_MAX_W) width = TITLE_MAX_W;
+    if (max_height > TITLE_MAX_H) max_height = TITLE_MAX_H;
     for (int i = 0; i < width * max_height; ++i) dst[i] = TITLE_BG;
     if (!utf8 || !utf8[0]) return 0;
 
@@ -820,7 +896,13 @@ static void promote_sjis(void)
    copied as it is; Shift-JIS and GBK are mapped to Unicode with the same helpers
    the body text uses, and a byte that maps to nothing becomes '?' instead of
    ending the loop the way a failed decode_utf8() used to. Returns false when GBK
-   cannot be mapped at all, leaving the caller to read the raw bytes. */
+   cannot be mapped at all, leaving the caller to read the raw bytes.
+
+   Reachability: sdkconfig sets FATFS_CODEPAGE=437 together with
+   CONFIG_FATFS_API_ENCODING_UTF_8, so FatFS exports FF_LFN_UNICODE=2 and readdir
+   only ever hands back UTF-8; the GBK/Shift-JIS branch below cannot fire today.
+   It is kept so a future switch to code page 936 (or an ANSI API encoding), where
+   names arrive in the card's OEM encoding again, still renders. */
 static bool title_normalise(const char *raw, uint8_t *out, size_t cap, size_t *length, bool *is_utf8)
 {
     *length = 0;
@@ -907,6 +989,8 @@ static bool title_next(const uint8_t **cursor, const uint8_t *end, uint32_t *cod
 bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages, char *info, size_t info_len)
 {
     if (!path || !dst || box_w < 16 || box_h < 16) return false;
+    if (box_w > MEDIA_MAX_W) box_w = MEDIA_MAX_W;
+    if (box_h > MEDIA_MAX_H) box_h = MEDIA_MAX_H;
     if (strcmp(cached_path, path) != 0) {
         FILE *fp = fopen(path, "rb");
         if (!fp) {
