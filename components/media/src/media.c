@@ -39,7 +39,10 @@ static const char *TAG = "box3_media";
 #define KIND_TEXT 3
 
 typedef struct {
-    char path[240];
+    /* A FAT long name can reach 255 bytes and the scan prefixes a directory
+       ("/sdcard/PICTURE"), so 240 silently dropped long names: 288 covers the
+       longest dir + name pair with the separator and the terminator. */
+    char path[288];
 } item_t;
 
 static item_t *catalog;
@@ -49,9 +52,16 @@ static sdmmc_card_t *card;
 static bool sd_ready;
 static bool codec_ready;
 static volatile int volume_percent = 25;
+/* The volume slider runs in the LVGL task and must not block it on I2C: it
+   stores the target value and raises this flag for the media task to apply. */
+static volatile int volume_dirty;
 static int audio_state;
 static int audio_index;
 static audio_file_t *audio;
+/* Progress is published as a snapshot: the UI task must never dereference the
+   decoder handle, which the media task frees on the next track change. */
+static volatile int audio_position_ms_snapshot;
+static volatile int audio_duration_ms_snapshot;
 static char audio_detail[64] = "No SD card";
 static char view_detail[72] = "No SD card";
 static uint16_t *frames[2];
@@ -70,6 +80,10 @@ static volatile int audio_title_id;
 static volatile int view_title_id;
 static volatile int cmd_audio;
 static volatile int cmd_view;
+/* Raised by media_view_halt() and consumed by the media task, which then drops
+   any pending view command and disarms the page: leaving the Gallery must not
+   let a command that arrived just before start a video off screen. */
+static volatile int view_halt;
 static volatile int box_w = 280;
 static volatile int box_h = 120;
 static volatile int box_serial;
@@ -94,6 +108,13 @@ static volatile int view_title_w = 288;
 static int audio_title_h = 16;
 static volatile int audio_title_front;
 static volatile int view_title_front;
+/* Width the pixels in the front buffer were actually drawn with, published with
+   the buffer itself so a newer box request cannot make the UI read old pixels
+   with the new stride. 288 is the landscape value media_start() draws first. */
+static volatile int view_title_front_w = 288;
+/* Set by media_view_request() and consumed by the media task, so a width change
+   is redrawn even when show_view() does not run (no card, video playing). */
+static volatile int view_title_dirty;
 /* Set by media_title_area() and cleared by the media task, so the title buffers
    are only ever written from the media task. */
 static volatile int audio_title_dirty;
@@ -150,10 +171,21 @@ static int compare_items(const void *left, const void *right)
 
 static void add_file(int kind, const char *dir, const char *name)
 {
-    if (counts[kind] >= MEDIA_MAX_ITEMS) return;
+    if (__atomic_load_n(&counts[kind], __ATOMIC_ACQUIRE) >= MEDIA_MAX_ITEMS) return;
     item_t *item = &list_of(kind)[counts[kind]];
     int wrote = snprintf(item->path, sizeof(item->path), "%s/%s", dir, name);
-    if (wrote > 0 && wrote < (int)sizeof(item->path)) counts[kind]++;
+    if (wrote > 0 && wrote < (int)sizeof(item->path)) {
+        __atomic_fetch_add(&counts[kind], 1, __ATOMIC_RELEASE);
+        return;
+    }
+    /* The file is dropped from the catalog, so say so instead of leaving the
+       user wondering where it went (rate limited: one mount can overflow many). */
+    static int64_t last_warn = -10000000;
+    int64_t now = esp_timer_get_time();
+    if (now - last_warn > 5000000) {
+        last_warn = now;
+        ESP_LOGW(TAG, "path too long, skipped: %s/%s", dir, name);
+    }
 }
 
 static void scan_dir(const char *dir)
@@ -170,7 +202,8 @@ static void scan_dir(const char *dir)
 
 static void scan_card(void)
 {
-    memset(counts, 0, sizeof(counts));
+    /* The Home page reads these from the UI task, so the reset is atomic too. */
+    for (int kind = 0; kind < 4; ++kind) __atomic_store_n(&counts[kind], 0, __ATOMIC_RELEASE);
     static const char *dirs[] = {"/sdcard", "/sdcard/MUSIC", "/sdcard/PICTURE", "/sdcard/VIDEO", "/sdcard/TEXT"};
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i) scan_dir(dirs[i]);
     for (int kind = 0; kind < 4; ++kind) {
@@ -203,6 +236,12 @@ static void publish_view_title(void)
     if (width < TITLE_MIN_W || width > TITLE_MAX_W) return;
     int back = 1 - __atomic_load_n(&view_title_front, __ATOMIC_ACQUIRE);
     text_draw_title(view_title[back], width, TITLE_VIEW_H, title);
+    /* The rendered width travels with the front buffer: the UI has to bind the
+       stride these pixels were drawn with, not the latest box request. Order is
+       front_w -> front -> id, the same pair-then-tag discipline as the audio
+       title: the UI reads id first and this pair last, so a rebind always gets
+       pixels and width from the same draw. */
+    __atomic_store_n(&view_title_front_w, width, __ATOMIC_RELEASE);
     /* Flip before counting the id up: the UI only rebinds on an id change, so an
        id ahead of a front buffer that has not moved yet would hand it the back
        buffer this task paints into next. */
@@ -243,10 +282,23 @@ static void tick_audio_title(void)
     publish_view_title();
 }
 
+/* Publish the decoder's progress for the UI task. Only the media task may read
+   the audio handle, and the snapshot is also refreshed after every command and
+   at the end of every pass so a track change shows its duration immediately. */
+static void publish_audio_progress(void)
+{
+    int position = audio ? audio_file_position_ms(audio) : 0;
+    int duration = audio ? audio_file_duration_ms(audio) : 0;
+    __atomic_store_n(&audio_position_ms_snapshot, position, __ATOMIC_RELEASE);
+    __atomic_store_n(&audio_duration_ms_snapshot, duration, __ATOMIC_RELEASE);
+}
+
 static void close_audio(void)
 {
     audio_file_close(audio);
     audio = NULL;
+    __atomic_store_n(&audio_position_ms_snapshot, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&audio_duration_ms_snapshot, 0, __ATOMIC_RELEASE);
 }
 
 static bool open_audio_index(int index)
@@ -256,9 +308,12 @@ static bool open_audio_index(int index)
     if (!sd_ready || counts[KIND_AUDIO] <= 0 || !codec_ready) return false;
     if (index < 0) index = counts[KIND_AUDIO] - 1;
     if (index >= counts[KIND_AUDIO]) index = 0;
-    audio_index = index;
+    __atomic_store_n(&audio_index, index, __ATOMIC_RELEASE);
     audio = audio_file_open(list_of(KIND_AUDIO)[audio_index].path);
     publish_audio_title();
+    /* Both outcomes matter: success publishes the fresh duration, failure zeroes
+       the progress that belonged to the track just closed. */
+    publish_audio_progress();
     if (!audio) {
         snprintf(audio_detail, sizeof(audio_detail), "Cannot open");
         return false;
@@ -270,7 +325,7 @@ static void audio_slice(void)
 {
     if (audio_state != 1) return;
     if (!audio && !open_audio_index(audio_index)) {
-        audio_state = 0;
+        __atomic_store_n(&audio_state, 0, __ATOMIC_RELEASE);
         return;
     }
     static int16_t pcm[1152 * 2];
@@ -288,11 +343,11 @@ static void audio_slice(void)
             snprintf(audio_detail, sizeof(audio_detail), "Cannot decode %d/%d", audio_index + 1, counts[KIND_AUDIO]);
             ESP_LOGW(TAG, "audio %d/%d stalled (%s)", audio_index + 1, counts[KIND_AUDIO],
                      list_of(KIND_AUDIO)[audio_index].path);
-            audio_state = 0;
+            __atomic_store_n(&audio_state, 0, __ATOMIC_RELEASE);
             return;
         }
         int next = counts[KIND_AUDIO] ? (audio_index + 1) % counts[KIND_AUDIO] : 0;
-        if (!open_audio_index(next)) audio_state = 0;
+        if (!open_audio_index(next)) __atomic_store_n(&audio_state, 0, __ATOMIC_RELEASE);
     }
 }
 
@@ -328,6 +383,8 @@ static void take_audio_cmd(void)
     int cmd = __atomic_exchange_n(&cmd_audio, 0, __ATOMIC_ACQ_REL);
     if (cmd == 0) return;
     if (!sd_ready) {
+        /* Consumed and refused: leaving the slot set for the card that shows up
+           later would replay the command against a catalog the user never saw. */
         snprintf(audio_detail, sizeof(audio_detail), "No SD card");
         return;
     }
@@ -343,17 +400,17 @@ static void take_audio_cmd(void)
         int delta = cmd == 2 ? 1 : counts[KIND_AUDIO] - 1;
         bool was_playing = audio_state == 1;
         open_audio_index((audio_index + delta) % counts[KIND_AUDIO]);
-        audio_state = was_playing && audio ? 1 : 0;
+        __atomic_store_n(&audio_state, was_playing && audio ? 1 : 0, __ATOMIC_RELEASE);
         if (!was_playing) snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
     }
     if (audio_state == 1) {
-        audio_state = 2;
+        __atomic_store_n(&audio_state, 2, __ATOMIC_RELEASE);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
     } else if (audio) {
-        audio_state = 1;
+        __atomic_store_n(&audio_state, 1, __ATOMIC_RELEASE);
     } else if (open_audio_index(audio_index)) {
-        audio_state = 1;
+        __atomic_store_n(&audio_state, 1, __ATOMIC_RELEASE);
     }
 }
 
@@ -369,24 +426,27 @@ static void take_view_cmd(void)
     int cmd = __atomic_exchange_n(&cmd_view, 0, __ATOMIC_ACQ_REL);
     if (cmd == 0) return;
     int kind = view_kind();
+    /* Consumed even without a card. Mode and page are pure state the UI shows,
+       but anything that needs the catalog or a file is skipped, and want_video
+       only ever goes high when the card, the mode and a video file allow it. */
     if (cmd == 1 || cmd == 2) {
-        if (counts[kind] > 0) {
+        if (sd_ready && counts[kind] > 0) {
             int delta = cmd == 1 ? 1 : counts[kind] - 1;
             indexes[kind] = (indexes[kind] + delta) % counts[kind];
         }
         text_page = 0;
         decoded_serial = -1;
-        if (mode == MEDIA_VIEW_VIDEO) want_video = true;
+        if (mode == MEDIA_VIEW_VIDEO) want_video = sd_ready && counts[KIND_VIDEO] > 0;
     } else if (cmd == 3) {
         mode = (mode + 1) % 3;
         text_page = 0;
         decoded_serial = -1;
-        want_video = mode == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
+        want_video = sd_ready && mode == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
     } else if (cmd == 4 || cmd == 5) {
         text_page += cmd == 4 ? 1 : -1;
         decoded_serial = -1;
     } else if (cmd == 6 && mode == MEDIA_VIEW_VIDEO) {
-        want_video = counts[KIND_VIDEO] > 0;
+        want_video = sd_ready && counts[KIND_VIDEO] > 0;
         __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
     }
     publish_view_title();
@@ -394,7 +454,7 @@ static void take_view_cmd(void)
 
 static void show_view(void)
 {
-    if (!view_armed || __atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) return;
+    if (!__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) || __atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) return;
     int serial = __atomic_load_n(&box_serial, __ATOMIC_ACQUIRE);
     if (serial == decoded_serial) return;
     int width = __atomic_load_n(&box_w, __ATOMIC_ACQUIRE);
@@ -414,6 +474,9 @@ static void show_view(void)
         return;
     }
     if (mode == MEDIA_VIEW_VIDEO) {
+        /* Playback writes its own progress; sitting in the mode without one must
+           not leave the previous picture or text detail on screen. */
+        snprintf(view_detail, sizeof(view_detail), "%d/%d Video", indexes[KIND_VIDEO] + 1, counts[KIND_VIDEO]);
         decoded_serial = serial;
         return;
     }
@@ -460,18 +523,20 @@ static void mount_card(void)
     };
     esp_err_t err = esp_vfs_fat_sdspi_mount("/sdcard", &host, &slot, &config, &card);
     if (err != ESP_OK) {
-        sd_ready = false;
+        __atomic_store_n(&sd_ready, false, __ATOMIC_RELEASE);
         snprintf(audio_detail, sizeof(audio_detail), "No SD card");
         snprintf(view_detail, sizeof(view_detail), "No SD card");
         int64_t now = esp_timer_get_time();
-        static int64_t last_log;
+        /* Negative start so a cold-boot failure is logged at once instead of
+           being swallowed by the 5 s rate limit. */
+        static int64_t last_log = -10000000;
         if (now - last_log > 5000000) {
             last_log = now;
             ESP_LOGW(TAG, "SD mount failed: %s", esp_err_to_name(err));
         }
         return;
     }
-    sd_ready = true;
+    __atomic_store_n(&sd_ready, true, __ATOMIC_RELEASE);
     scan_card();
     publish_audio_title();
     publish_view_title();
@@ -491,6 +556,29 @@ static void media_task(void *arg)
         /* Kept above the SD branch: a width retune must still take effect while
            the card is missing, which is when the title is on screen most. */
         tick_audio_title();
+        /* Leaving the Gallery raises view_halt instead of writing shared state
+           from the UI task; consume it before anything below can act, so a
+           command that arrived just before the page was left cannot start a
+           video off screen. */
+        if (__atomic_exchange_n(&view_halt, 0, __ATOMIC_ACQ_REL)) {
+            __atomic_store_n(&want_video, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&view_armed, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&cmd_view, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
+        }
+        /* A box request changes the title width while show_view() may not run at
+           all (no card, video playing), so redraw the title from here. It sits
+           before the commands because a pending step also republishes; the two
+           only overlap when both land in the same pass. */
+        if (__atomic_exchange_n(&view_title_dirty, 0, __ATOMIC_ACQ_REL)) publish_view_title();
+        /* The volume slider only records its target from the UI task: applying
+           it here keeps the I2C write on the task that owns the codec. */
+        if (__atomic_exchange_n(&volume_dirty, 0, __ATOMIC_ACQ_REL)) audio_hw_set_volume(volume_percent);
+        /* Commands are consumed every round, card or not: a slot left set would
+           replay a stale request against the card that eventually shows up. */
+        take_audio_cmd();
+        take_view_cmd();
+        publish_audio_progress();
         if (!sd_ready) {
             mount_card();
             if (!sd_ready) {
@@ -498,12 +586,18 @@ static void media_task(void *arg)
                 continue;
             }
         }
-        take_audio_cmd();
-        take_view_cmd();
-        if (want_video && mode == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0 && frames[0] && frames[1]) {
-            if (audio_state == 1) audio_state = 2;
+        if (__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) && want_video && mode == MEDIA_VIEW_VIDEO &&
+            counts[KIND_VIDEO] > 0 && frames[0] && frames[1]) {
+            if (audio_state == 1) __atomic_store_n(&audio_state, 2, __ATOMIC_RELEASE);
             __atomic_store_n(&video_stop, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&video_active, 1, __ATOMIC_RELEASE);
+            /* video_active is up before the slots are cleared, so a command the
+               UI sends from now on is turned into a stop request by
+               request_video_stop(); one that arrived in the start window on the
+               old path stayed in its slot and aborted the first frame as
+               "Cannot decode video". */
+            __atomic_store_n(&cmd_audio, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&cmd_view, 0, __ATOMIC_RELEASE);
             want_video = false;
             video_target_t target = {
                 .bufs = {frames[0], frames[1]},
@@ -554,8 +648,11 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
        media task is writing. Publish one of them before the task starts. */
     paint_audio_title("No SD card");
     /* Gallery gets the same treatment: draw one buffer, then make it the front,
-       so the UI can never bind a title buffer that is still blank. */
-    text_draw_title(view_title[0], __atomic_load_n(&view_title_w, __ATOMIC_ACQUIRE), TITLE_VIEW_H, "Gallery");
+       so the UI can never bind a title buffer that is still blank. The width the
+       draw used is published with the buffer, so the UI binds a matching stride. */
+    int view_width = __atomic_load_n(&view_title_w, __ATOMIC_ACQUIRE);
+    text_draw_title(view_title[0], view_width, TITLE_VIEW_H, "Gallery");
+    __atomic_store_n(&view_title_front_w, view_width, __ATOMIC_RELEASE);
     __atomic_store_n(&view_title_front, 0, __ATOMIC_RELEASE);
     __atomic_fetch_add(&view_title_id, 1, __ATOMIC_RELEASE);
     start_args.bus = bus;
@@ -566,25 +663,32 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     if (started != pdPASS) ESP_LOGE(TAG, "media task not started");
 }
 
-bool media_sd_ready(void) { return sd_ready; }
+bool media_sd_ready(void) { return __atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE); }
 bool media_audio_hw_ready(void) { return codec_ready; }
 
 void media_sd_summary(char *buffer, size_t length)
 {
     if (!buffer || length == 0) return;
-    if (!sd_ready) snprintf(buffer, length, "no card");
-    else snprintf(buffer, length, "%da %dp %dv %dt", counts[KIND_AUDIO], counts[KIND_PICTURE], counts[KIND_VIDEO], counts[KIND_TEXT]);
+    if (!__atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE)) {
+        snprintf(buffer, length, "no card");
+        return;
+    }
+    snprintf(buffer, length, "%da %dp %dv %dt", __atomic_load_n(&counts[KIND_AUDIO], __ATOMIC_ACQUIRE),
+             __atomic_load_n(&counts[KIND_PICTURE], __ATOMIC_ACQUIRE), __atomic_load_n(&counts[KIND_VIDEO], __ATOMIC_ACQUIRE),
+             __atomic_load_n(&counts[KIND_TEXT], __ATOMIC_ACQUIRE));
 }
 
 void media_audio_info(media_audio_info_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
-    out->state = audio_state;
-    out->index = audio_index;
-    out->count = counts[KIND_AUDIO];
-    out->position_ms = audio ? audio_file_position_ms(audio) : 0;
-    out->duration_ms = audio ? audio_file_duration_ms(audio) : 0;
+    out->state = __atomic_load_n(&audio_state, __ATOMIC_ACQUIRE);
+    out->index = __atomic_load_n(&audio_index, __ATOMIC_ACQUIRE);
+    out->count = __atomic_load_n(&counts[KIND_AUDIO], __ATOMIC_ACQUIRE);
+    /* Snapshot only: the media task owns the decoder handle and frees it on the
+       next track change, so dereferencing it here would be a use-after-free. */
+    out->position_ms = __atomic_load_n(&audio_position_ms_snapshot, __ATOMIC_ACQUIRE);
+    out->duration_ms = __atomic_load_n(&audio_duration_ms_snapshot, __ATOMIC_ACQUIRE);
     out->title_id = __atomic_load_n(&audio_title_id, __ATOMIC_ACQUIRE);
     int front = __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
     out->title_pixels = (front == 0 || front == 1) ? audio_title[front] : NULL;
@@ -601,11 +705,14 @@ void media_audio_set_volume(int percent)
 {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
-    volume_percent = percent;
-    if (codec_ready) audio_hw_set_volume(percent);
+    /* Nothing here touches I2C: the LVGL callback used to block up to 200 ms on
+       the bus, and a dropped write left the slider and the codec out of step.
+       The media task applies the value on its next pass. */
+    __atomic_store_n(&volume_percent, percent, __ATOMIC_RELEASE);
+    __atomic_store_n(&volume_dirty, 1, __ATOMIC_RELEASE);
 }
 
-int media_audio_volume(void) { return volume_percent; }
+int media_audio_volume(void) { return __atomic_load_n(&volume_percent, __ATOMIC_ACQUIRE); }
 media_view_t media_view_get(void) { return (media_view_t)mode; }
 
 void media_view_info(media_view_info_t *out)
@@ -615,7 +722,7 @@ void media_view_info(media_view_info_t *out)
     out->mode = (media_view_t)mode;
     int kind = view_kind();
     out->index = indexes[kind];
-    out->count = counts[kind];
+    out->count = __atomic_load_n(&counts[kind], __ATOMIC_ACQUIRE);
     out->page = text_page;
     out->pages = text_pages;
     out->playing = __atomic_load_n(&video_active, __ATOMIC_ACQUIRE) != 0;
@@ -628,7 +735,10 @@ void media_view_info(media_view_info_t *out)
     out->title_id = __atomic_load_n(&view_title_id, __ATOMIC_ACQUIRE);
     int title_front = __atomic_load_n(&view_title_front, __ATOMIC_ACQUIRE);
     out->title_pixels = (title_front == 0 || title_front == 1) ? view_title[title_front] : NULL;
-    out->title_w = __atomic_load_n(&view_title_w, __ATOMIC_ACQUIRE);
+    /* The width the published pixels were drawn with, not the latest request:
+       a stride taken from a request that has not been rendered yet shears the
+       title until the media task catches up. */
+    out->title_w = __atomic_load_n(&view_title_front_w, __ATOMIC_ACQUIRE);
     out->title_h = TITLE_VIEW_H;
     snprintf(out->detail, sizeof(out->detail), "%s", view_detail);
 }
@@ -649,7 +759,14 @@ void media_view_request(int width, int height)
     __atomic_store_n(&view_title_w, title_width, __ATOMIC_RELEASE);
     __atomic_store_n(&box_w, width, __ATOMIC_RELEASE);
     __atomic_store_n(&box_h, height, __ATOMIC_RELEASE);
-    view_armed = 1;
+    /* The new width must reach the pixels even when show_view() will not run
+       (no card, video playing), so ask the media task to redraw the title. */
+    __atomic_store_n(&view_title_dirty, 1, __ATOMIC_RELEASE);
+    /* Entering the page supersedes a halt the media task has not consumed yet:
+       a pass stuck in a long decode can consume one after this point, and
+       without this the page would be disarmed while it is visibly on screen. */
+    __atomic_store_n(&view_halt, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&view_armed, 1, __ATOMIC_RELEASE);
     __atomic_fetch_add(&box_serial, 1, __ATOMIC_RELEASE);
 }
 
@@ -682,9 +799,12 @@ void media_view_play_toggle(void)
 
 void media_view_halt(void)
 {
+    /* Command-style halt consumed by the media task, which drops any pending
+       view command and clears view_armed: writing want_video directly from here
+       raced the task and left commands in the slot to start a video off screen. */
     request_video_stop();
     __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
-    want_video = 0;
+    __atomic_store_n(&view_halt, 1, __ATOMIC_RELEASE);
 }
 
 /* Called from the UI task, concurrently with the media task. It only publishes
