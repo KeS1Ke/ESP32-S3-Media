@@ -27,6 +27,16 @@ void board_init(void);
 
 i2c_master_bus_handle_t board_i2c_bus(void);
 i2c_master_dev_handle_t board_aw9523(void);
+
+/* I2C0 is shared by the touch panel, the accelerometer, the expander and the
+   codec. The IDF driver serializes single transfers, but a sequence that spans
+   two transfers (touch command + read, expander read + write) must not be
+   interleaved with another task's transfer: the touch controller can hold the
+   bus between its command and its read, and an access landing in that gap can
+   come back NACKed. Hold this around whole sequences, never across a sleep,
+   and always pair it with board_i2c_unlock(). */
+void board_i2c_lock(void);
+void board_i2c_unlock(void);
 esp_lcd_panel_handle_t board_lcd_panel(void);
 esp_lcd_panel_io_handle_t board_lcd_io(void);
 

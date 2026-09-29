@@ -16,14 +16,19 @@ esp_err_t board_accel_configure(uint8_t *id_out)
     i2c_master_dev_handle_t device = board_accel_device();
     if (!device) return ESP_ERR_INVALID_STATE;
     uint8_t reg = 0x0f, id = 0;
+    /* WHO_AM_I and the two writes are one configuration sequence. */
+    board_i2c_lock();
     esp_err_t err = i2c_master_transmit_receive(device, &reg, 1, &id, 1, 100);
+    if (err == ESP_OK && id == 0x11) {
+        const uint8_t ctrl1[] = {0x20, 0x57}, ctrl4[] = {0x23, 0x88};
+        err = i2c_master_transmit(device, ctrl1, sizeof(ctrl1), 100);
+        if (err == ESP_OK) err = i2c_master_transmit(device, ctrl4, sizeof(ctrl4), 100);
+    }
+    board_i2c_unlock();
     if (id_out) *id_out = id;
     if (err != ESP_OK) return err;
     if (id != 0x11) return ESP_ERR_NOT_FOUND;
-    const uint8_t ctrl1[] = {0x20, 0x57}, ctrl4[] = {0x23, 0x88};
-    err = i2c_master_transmit(device, ctrl1, sizeof(ctrl1), 100);
-    if (err != ESP_OK) return err;
-    return i2c_master_transmit(device, ctrl4, sizeof(ctrl4), 100);
+    return ESP_OK;
 }
 
 void board_accel_on_changed(board_accel_changed_cb callback) { changed = callback; }
@@ -67,7 +72,9 @@ bool board_accel_poll(board_orient_t *candidate)
     i2c_master_dev_handle_t device = board_accel_device();
     if (!device || !ready || !candidate) return false;
     uint8_t reg = 0x28 | 0x80, bytes[6];
+    board_i2c_lock();
     esp_err_t err = i2c_master_transmit_receive(device, &reg, 1, bytes, sizeof(bytes), 50);
+    board_i2c_unlock();
     if (err != ESP_OK) {
         errors++;
         if (errors == 1 || (errors % 20 == 0 && ready)) {

@@ -5,7 +5,7 @@ idf_component_register(SRCS "src/media.c" "src/audio_out.c" "src/audio_dec.c" "s
                        PRIV_INCLUDE_DIRS "src" "third_party" "third_party/tjpgd"
                                          "third_party/pngle" "third_party/font"
                        REQUIRES fatfs sdmmc esp_driver_sdspi esp_driver_i2s esp_driver_i2c
-                                esp_driver_gpio esp_timer esp_psram spi_flash
+                                esp_driver_gpio esp_timer esp_psram spi_flash board
                        EMBED_FILES "third_party/font/jp16.bin")
 
 set_source_files_properties(src/audio_dec.c third_party/tjpgd/tjpgd.c third_party/pngle/pngle.c

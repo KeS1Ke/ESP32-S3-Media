@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "board.h"
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
@@ -23,6 +24,7 @@ static const char *TAG = "box3_audio";
 
 static i2c_master_dev_handle_t codec;
 static i2c_master_dev_handle_t expander;
+static i2c_master_bus_handle_t i2c_bus;
 static i2s_chan_handle_t tx;
 static bool ready;
 static int16_t last_l;
@@ -30,25 +32,147 @@ static int16_t last_r;
 static float cursor;
 static int stream_hz;
 static bool stream_primed;
+/* Last failing ES8311 register access, reported by the bring-up log. Lets a NAK
+   on the bus be told apart from the codec not being there at all. */
+static const char *es_fail_op = "none";
+static uint8_t es_fail_reg;
+static esp_err_t es_fail_err;
+
+/* The codec shares I2C0 with the touch panel and accelerometer, which the lvgl
+   task polls while the media task brings the codec up. The IDF driver serializes
+   single transfers, but one can still fail -- a NACKed byte or a bus a slave
+   still holds -- and letting that abort the whole bring-up made the 2 s retry
+   hit the same window again. Retry a failed access up to ES_I2C_ATTEMPTS times
+   and reset the bus first: the reset is what clears a held SDA/SCL or a stuck
+   FSM, which a plain retry would keep tripping over. The success path adds
+   nothing. */
+#define ES_I2C_ATTEMPTS 3
+
+static void es_note_failure(const char *device, const char *op, uint8_t reg, esp_err_t err, int64_t elapsed_us,
+                            int attempt)
+{
+    es_fail_op = op;
+    es_fail_reg = reg;
+    es_fail_err = err;
+    /* A dead bus would otherwise log every access x every attempt; the first few
+       lines carry the diagnostic value, the final summary is printed by the
+       caller either way. */
+    static int logged;
+    if (logged < 8) {
+        ESP_LOGW(TAG, "%s %s reg 0x%02x: %s after %lld us (attempt %d/%d)", device, op, reg, esp_err_to_name(err),
+                 (long long)elapsed_us, attempt, ES_I2C_ATTEMPTS);
+    } else if (logged == 8) {
+        ESP_LOGW(TAG, "further I2C failure logs suppressed");
+    }
+    ++logged;
+}
+
+/* A retry that succeeds tells a flaky bus apart from a missing device. Log the
+   first few per boot only: one bring-up does dozens of accesses, and a bad
+   session must not turn into a wall of repeated lines. */
+static void es_note_recovery(uint8_t reg, int attempt)
+{
+    static int logged;
+    if (logged >= 3) return;
+    ++logged;
+    ESP_LOGW(TAG, "I2C retry recovered (reg 0x%02x, attempt %d)", reg, attempt);
+}
+
+/* Clear a held SDA/SCL or a stuck FSM before the next attempt:
+   i2c_master_bus_reset() runs the driver's bus clear and resets the master FSM,
+   which a plain retry would not do. The IDF call does not take the driver's
+   internal bus lock, so in theory it can cross a transaction another task has
+   already started. That is accepted here: it only runs on the error path,
+   board_i2c_lock() is released around it, and the other devices tolerate an
+   occasional failed transfer -- the alternative is a slave stuck mid-frame that
+   fails every later access. A failed reset is logged: without it the retry
+   would just hammer the same bus state. */
+static void es_bus_recover(void)
+{
+    if (!i2c_bus) return;
+    const esp_err_t err = i2c_master_bus_reset(i2c_bus);
+    if (err != ESP_OK) ESP_LOGW(TAG, "I2C bus reset failed (%s)", esp_err_to_name(err));
+    vTaskDelay(pdMS_TO_TICKS(2));
+}
+
+/* One transfer attempt. Callers own the shared-bus lock, the retry loop and the
+   failure diagnostics. */
+static esp_err_t es_write_raw(i2c_master_dev_handle_t dev, const uint8_t *packet, size_t length)
+{
+    return i2c_master_transmit(dev, packet, length, 100);
+}
+
+static esp_err_t es_read_raw(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *value)
+{
+    return i2c_master_transmit_receive(dev, &reg, 1, value, 1, 100);
+}
 
 static bool es_write(uint8_t reg, uint8_t value)
 {
     uint8_t packet[2] = {reg, value};
-    return codec && i2c_master_transmit(codec, packet, sizeof(packet), 100) == ESP_OK;
+    if (!codec) return false;
+    for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
+        const int64_t started = esp_timer_get_time();
+        board_i2c_lock();
+        const esp_err_t err = es_write_raw(codec, packet, sizeof(packet));
+        board_i2c_unlock();
+        if (err == ESP_OK) {
+            if (attempt > 1) es_note_recovery(reg, attempt);
+            return true;
+        }
+        es_note_failure("codec", "write", reg, err, esp_timer_get_time() - started, attempt);
+        if (attempt < ES_I2C_ATTEMPTS) es_bus_recover();
+    }
+    return false;
 }
 
 static bool es_read(uint8_t reg, uint8_t *value)
 {
-    return codec && i2c_master_transmit_receive(codec, &reg, 1, value, 1, 100) == ESP_OK;
+    if (!codec) return false;
+    for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
+        const int64_t started = esp_timer_get_time();
+        board_i2c_lock();
+        const esp_err_t err = es_read_raw(codec, reg, value);
+        board_i2c_unlock();
+        if (err == ESP_OK) {
+            if (attempt > 1) es_note_recovery(reg, attempt);
+            return true;
+        }
+        es_note_failure("codec", "read", reg, err, esp_timer_get_time() - started, attempt);
+        if (attempt < ES_I2C_ATTEMPTS) es_bus_recover();
+    }
+    return false;
 }
 
 static bool expander_rmw(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
 {
-    uint8_t current = 0;
-    if (!expander || i2c_master_transmit_receive(expander, &reg, 1, &current, 1, 100) != ESP_OK) return false;
-    uint8_t packet[2] = {reg, (uint8_t)((current | set_bits) & (uint8_t)~clear_bits)};
-    // Callers need the write result: a swallowed NAK here used to look like a working PA.
-    return i2c_master_transmit(expander, packet, sizeof(packet), 100) == ESP_OK;
+    if (!expander) return false;
+    /* Read and write are one sequence on the expander, so retry the whole pair
+       rather than the halves separately: a NAK can hit either half, and a write
+       that never latched must not be skipped by a retry that only redoes the
+       read. One whole sequence runs under one lock hold; the lock is dropped
+       before the recovery reset and pause. */
+    for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
+        uint8_t current = 0;
+        const int64_t started = esp_timer_get_time();
+        const char *op = "read";
+        board_i2c_lock();
+        esp_err_t err = es_read_raw(expander, reg, &current);
+        if (err == ESP_OK) {
+            op = "write";
+            const uint8_t packet[2] = {reg, (uint8_t)((current | set_bits) & (uint8_t)~clear_bits)};
+            // Callers need the write result: a swallowed NAK here used to look like a working PA.
+            err = es_write_raw(expander, packet, sizeof(packet));
+        }
+        board_i2c_unlock();
+        if (err == ESP_OK) {
+            if (attempt > 1) es_note_recovery(reg, attempt);
+            return true;
+        }
+        es_note_failure("expander", op, reg, err, esp_timer_get_time() - started, attempt);
+        if (attempt < ES_I2C_ATTEMPTS) es_bus_recover();
+    }
+    return false;
 }
 
 static bool pa_set(bool on)
@@ -152,9 +276,32 @@ static bool i2s_start(void)
     return true;
 }
 
+/* One-shot bus check for bring-up diagnostics: log which of the board's devices
+   answer. A missing 0x18 points at the codec's power or wiring rather than the
+   bus. Only the four known addresses are probed: the full 0x08-0x77 sweep took
+   seconds when a wedged bus made every probe time out. */
+static void es_i2c_scan(i2c_master_bus_handle_t bus)
+{
+    static bool scanned;
+    if (scanned) return;
+    scanned = true;
+    const uint8_t known[] = {ES8311_ADDR, 0x19, 0x2e, 0x59};
+    char found[sizeof(known) * 4 + 1] = {0};
+    size_t used = 0;
+    board_i2c_lock();
+    for (size_t i = 0; i < sizeof(known); ++i) {
+        if (i2c_master_probe(bus, known[i], 50) == ESP_OK) {
+            used += (size_t)snprintf(found + used, sizeof(found) - used, " %02x", known[i]);
+        }
+    }
+    board_i2c_unlock();
+    ESP_LOGW(TAG, "I2C probe:%s", found[0] ? found : " (none)");
+}
+
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     expander = aw;
+    i2c_bus = bus;
     /* Reentrant: media.c retries a failed bring-up, so the ES8311 device is only
        ever added once. Adding it again on every attempt would leak a handle. */
     if (!codec) {
@@ -176,7 +323,9 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     /* Every failure below owns a live I2S channel, so all of them release it:
        otherwise the retry could not create the channel again. */
     if (!es8311_init_44100()) {
-        ESP_LOGW(TAG, "Speaker codec init failed");
+        ESP_LOGW(TAG, "Speaker codec init failed (%s reg 0x%02x: %s)", es_fail_op, es_fail_reg,
+                 esp_err_to_name(es_fail_err));
+        es_i2c_scan(bus);
         i2s_release();
         return false;
     }

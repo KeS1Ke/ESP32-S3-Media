@@ -3,6 +3,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 static const char *TAG = "box3_board";
@@ -11,6 +12,17 @@ static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t aw;
 static i2c_master_dev_handle_t touch;
 static i2c_master_dev_handle_t accel;
+static SemaphoreHandle_t i2c_mutex;
+
+void board_i2c_lock(void)
+{
+    if (i2c_mutex) xSemaphoreTake(i2c_mutex, portMAX_DELAY);
+}
+
+void board_i2c_unlock(void)
+{
+    if (i2c_mutex) xSemaphoreGive(i2c_mutex);
+}
 
 static esp_err_t aw_read(uint8_t reg, uint8_t *value)
 {
@@ -24,32 +36,38 @@ static esp_err_t aw_write(uint8_t reg, uint8_t value)
     return i2c_master_transmit(aw, packet, sizeof(packet), 100);
 }
 
-/* One read-modify-write step; callers decide how many attempts to make. */
+/* One read-modify-write step; callers decide how many attempts to make. The read
+   and the write are one sequence: a transfer from another task must not land in
+   between them. */
 static esp_err_t aw_update_mask(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
 {
     uint8_t current = 0;
+    board_i2c_lock();
     esp_err_t err = aw_read(reg, &current);
-    if (err != ESP_OK) return err;
-    const uint8_t updated = (uint8_t)((current | set_bits) & (uint8_t)~clear_bits);
-    err = aw_write(reg, updated);
-    if (err != ESP_OK) return err;
-    ESP_LOGI(TAG, "AW9523 reg 0x%02x: 0x%02x -> 0x%02x", reg, current, updated);
-    return ESP_OK;
+    if (err == ESP_OK) {
+        const uint8_t updated = (uint8_t)((current | set_bits) & (uint8_t)~clear_bits);
+        err = aw_write(reg, updated);
+        if (err == ESP_OK) ESP_LOGI(TAG, "AW9523 reg 0x%02x: 0x%02x -> 0x%02x", reg, current, updated);
+    }
+    board_i2c_unlock();
+    return err;
 }
 
 /* Cold-boot I2C glitches can NAK the first AW9523 access. Retry each read-modify-write
-   once after 10 ms; only two failures in a row mean the expander is really unreachable.
-   Keep the fail-fast abort for that case (without it the board boots with no touch
-   reset, backlight or codec power), but log what is missing before aborting. */
+   with a bus clear in between; if it still fails, stop the boot: without the expander
+   there is no backlight, no touch reset and no codec power, so a reset loop is the
+   documented trade-off (see docs/板级.md). */
 static void aw_update_mask_retry(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
 {
     esp_err_t err = aw_update_mask(reg, set_bits, clear_bits);
-    if (err != ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(10));
+    for (int attempt = 2; err != ESP_OK && attempt <= 4; ++attempt) {
+        ESP_LOGW(TAG, "AW9523 reg 0x%02x attempt %d/4 failed (%s)", reg, attempt - 1, esp_err_to_name(err));
+        if (bus) i2c_master_bus_reset(bus);
+        vTaskDelay(pdMS_TO_TICKS(20));
         err = aw_update_mask(reg, set_bits, clear_bits);
     }
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "AW9523 reg 0x%02x read-modify-write failed twice (%s): touch reset, "
+        ESP_LOGE(TAG, "AW9523 reg 0x%02x read-modify-write failed 4 times (%s): touch reset, "
                       "backlight and codec power left unconfigured", reg, esp_err_to_name(err));
         ESP_ERROR_CHECK(err);
     }
@@ -62,6 +80,10 @@ i2c_master_dev_handle_t board_accel_device(void) { return accel; }
 
 void board_io_init(void)
 {
+    /* Idempotent: everything that shares I2C0 takes this lock. */
+    if (!i2c_mutex) i2c_mutex = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(i2c_mutex ? ESP_OK : ESP_ERR_NO_MEM);
+
     const i2c_master_bus_config_t bus_config = {
         .i2c_port = I2C_NUM_0,
         .sda_io_num = BOARD_I2C_SDA,
@@ -93,7 +115,11 @@ void board_io_init(void)
     accel = NULL;
     if (i2c_master_bus_add_device(bus, &accel_config, &accel) != ESP_OK) accel = NULL;
 
-    /* P1_7 touch reset, P1_0 backlight, P1_5/P1_4 codec power. P0_5 amp is separate. */
+    /* P1_7 touch reset, P1_0 backlight, P1_5/P1_4 codec power. P0_5 amp is separate.
+       P1_6 (VDD_2V8_EN) is a camera rail and is deliberately left alone: the codec
+       answers on I2C with it low, and driving it high did not stop the init NAKs.
+       Never drive P1_5 (VDDA_3V3_EN) low: without that rail the codec and the mic
+       ADC clamp SDA/SCL through their ESD diodes and the bus goes down with them. */
     aw_update_mask_retry(0x13, (1U << 7) | (1U << 5) | (1U << 4) | 1U, 0);
     aw_update_mask_retry(0x05, 0, (1U << 7) | (1U << 5) | (1U << 4) | 1U);
     aw_update_mask_retry(0x03, (1U << 7) | (1U << 5) | (1U << 4), 1U);

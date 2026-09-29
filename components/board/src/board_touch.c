@@ -17,8 +17,12 @@ void board_touch_read(lv_indev_t *indev, lv_indev_data_t *data)
     static uint8_t read_misses;
     uint8_t packet[7] = {0};
     i2c_master_dev_handle_t device = board_touch_device();
+    /* Command and read are one sequence for the controller: it keeps the bus
+       busy after the command, so no other transfer may be interleaved. */
+    board_i2c_lock();
     esp_err_t err = i2c_master_transmit(device, command, sizeof(command), 30);
     if (err == ESP_OK) err = i2c_master_receive(device, packet, sizeof(packet), 30);
+    board_i2c_unlock();
     if (err != ESP_OK) {
         if (pressed && read_misses < 3) {
             read_misses++;
