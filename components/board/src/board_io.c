@@ -73,6 +73,29 @@ static void aw_update_mask_retry(uint8_t reg, uint8_t set_bits, uint8_t clear_bi
     }
 }
 
+/* One-line-per-port register dump for bring-up diagnosis. The expander keeps its
+   registers across MCU resets (only VDD_3V3 or RSTN clears them), so the values a
+   fresh boot reads tell whether the state is factory-fresh or was left behind.
+   Reads have no side effects; the ID register doubles as a bus sanity check. */
+static void aw_dump_state(void)
+{
+    static const uint8_t regs[] = {0x00, 0x02, 0x04, 0x06, 0x01, 0x03, 0x05, 0x07, 0x11, 0x12, 0x13, 0x10};
+    uint8_t v[sizeof(regs)] = {0};
+    bool ok = true;
+    board_i2c_lock();
+    for (size_t i = 0; i < sizeof(regs); ++i) {
+        if (aw_read(regs[i], &v[i]) != ESP_OK) ok = false;
+    }
+    board_i2c_unlock();
+    if (!ok) {
+        ESP_LOGW(TAG, "AW9523 state dump incomplete");
+        return;
+    }
+    ESP_LOGI(TAG, "AW9523 P0 in=%02x out=%02x cfg=%02x int=%02x", v[0], v[1], v[2], v[3]);
+    ESP_LOGI(TAG, "AW9523 P1 in=%02x out=%02x cfg=%02x int=%02x", v[4], v[5], v[6], v[7]);
+    ESP_LOGI(TAG, "AW9523 misc id=%02x ctl=%02x led0=%02x led1=%02x", v[11], v[8], v[9], v[10]);
+}
+
 i2c_master_bus_handle_t board_i2c_bus(void) { return bus; }
 i2c_master_dev_handle_t board_aw9523(void) { return aw; }
 i2c_master_dev_handle_t board_touch_device(void) { return touch; }
@@ -123,6 +146,7 @@ void board_io_init(void)
     aw_update_mask_retry(0x13, (1U << 7) | (1U << 5) | (1U << 4) | 1U, 0);
     aw_update_mask_retry(0x05, 0, (1U << 7) | (1U << 5) | (1U << 4) | 1U);
     aw_update_mask_retry(0x03, (1U << 7) | (1U << 5) | (1U << 4), 1U);
+    aw_dump_state();
     vTaskDelay(pdMS_TO_TICKS(10));
     ESP_LOGI(TAG, "AW9523 configured; CHSC5432 reset released and LCD backlight enabled");
     board_io_accel_boot();

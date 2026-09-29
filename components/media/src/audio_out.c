@@ -46,7 +46,7 @@ static esp_err_t es_fail_err;
    and reset the bus first: the reset is what clears a held SDA/SCL or a stuck
    FSM, which a plain retry would keep tripping over. The success path adds
    nothing. */
-#define ES_I2C_ATTEMPTS 3
+#define ES_I2C_ATTEMPTS 6
 
 static void es_note_failure(const char *device, const char *op, uint8_t reg, esp_err_t err, int64_t elapsed_us,
                             int attempt)
@@ -107,15 +107,32 @@ static esp_err_t es_read_raw(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *
     return i2c_master_transmit_receive(dev, &reg, 1, value, 1, 100);
 }
 
+/* audio_hw_init() holds board_i2c_lock() across the whole codec bring-up so no
+   other task's transfer can land between two codec register accesses (that is
+   what turned single glitches into a failed bring-up). The per-access helpers
+   must then not take the shared (non-recursive) mutex again; outside the
+   bring-up the flag is false and every helper locks on its own. */
+static bool es_lock_held;
+
+static void es_lock(void)
+{
+    if (!es_lock_held) board_i2c_lock();
+}
+
+static void es_unlock(void)
+{
+    if (!es_lock_held) board_i2c_unlock();
+}
+
 static bool es_write(uint8_t reg, uint8_t value)
 {
     uint8_t packet[2] = {reg, value};
     if (!codec) return false;
     for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
         const int64_t started = esp_timer_get_time();
-        board_i2c_lock();
+        es_lock();
         const esp_err_t err = es_write_raw(codec, packet, sizeof(packet));
-        board_i2c_unlock();
+        es_unlock();
         if (err == ESP_OK) {
             if (attempt > 1) es_note_recovery(reg, attempt);
             return true;
@@ -131,9 +148,9 @@ static bool es_read(uint8_t reg, uint8_t *value)
     if (!codec) return false;
     for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
         const int64_t started = esp_timer_get_time();
-        board_i2c_lock();
+        es_lock();
         const esp_err_t err = es_read_raw(codec, reg, value);
-        board_i2c_unlock();
+        es_unlock();
         if (err == ESP_OK) {
             if (attempt > 1) es_note_recovery(reg, attempt);
             return true;
@@ -156,7 +173,7 @@ static bool expander_rmw(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
         uint8_t current = 0;
         const int64_t started = esp_timer_get_time();
         const char *op = "read";
-        board_i2c_lock();
+        es_lock();
         esp_err_t err = es_read_raw(expander, reg, &current);
         if (err == ESP_OK) {
             op = "write";
@@ -164,7 +181,7 @@ static bool expander_rmw(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
             // Callers need the write result: a swallowed NAK here used to look like a working PA.
             err = es_write_raw(expander, packet, sizeof(packet));
         }
-        board_i2c_unlock();
+        es_unlock();
         if (err == ESP_OK) {
             if (attempt > 1) es_note_recovery(reg, attempt);
             return true;
@@ -288,14 +305,35 @@ static void es_i2c_scan(i2c_master_bus_handle_t bus)
     const uint8_t known[] = {ES8311_ADDR, 0x19, 0x2e, 0x59};
     char found[sizeof(known) * 4 + 1] = {0};
     size_t used = 0;
-    board_i2c_lock();
+    es_lock();
     for (size_t i = 0; i < sizeof(known); ++i) {
         if (i2c_master_probe(bus, known[i], 50) == ESP_OK) {
             used += (size_t)snprintf(found + used, sizeof(found) - used, " %02x", known[i]);
         }
     }
-    board_i2c_unlock();
+    es_unlock();
     ESP_LOGW(TAG, "I2C probe:%s", found[0] ? found : " (none)");
+}
+
+/* The AW9523 keeps its registers across MCU resets, and P1_5 gates VDDA_3V3 for
+   the codec and the mic ADC (board_io.c sets it at bring-up). A codec left
+   mid-frame by a bus glitch in an earlier session would survive every reboot;
+   dropping the rail briefly gives the audio chips a real power-on reset before
+   they are configured. */
+static void codec_power_cycle(void)
+{
+    if (!expander_rmw(0x03, 0, 1U << 5)) {
+        ESP_LOGW(TAG, "codec rail power-cycle: VDDA_3V3_EN could not be dropped");
+        return;
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (!expander_rmw(0x03, 1U << 5, 0)) {
+        ESP_LOGW(TAG, "codec rail power-cycle: VDDA_3V3_EN could not be restored");
+        return;
+    }
+    ESP_LOGI(TAG, "codec rail power-cycled (VDDA_3V3_EN low 50 ms)");
+    /* Let the codec's power-on reset finish before the first register access. */
+    vTaskDelay(pdMS_TO_TICKS(100));
 }
 
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
@@ -321,8 +359,17 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         return false;
     }
     /* Every failure below owns a live I2S channel, so all of them release it:
-       otherwise the retry could not create the channel again. */
-    if (!es8311_init_44100()) {
+       otherwise the retry could not create the channel again. The whole codec
+       bring-up runs under one lock hold: another task's touch or accelerometer
+       transfer landing between two register writes is what turned single glitches
+       into a failed bring-up, and the per-access retry cannot see that. */
+    board_i2c_lock();
+    es_lock_held = true;
+    codec_power_cycle();
+    const bool codec_ok = es8311_init_44100();
+    es_lock_held = false;
+    board_i2c_unlock();
+    if (!codec_ok) {
         ESP_LOGW(TAG, "Speaker codec init failed (%s reg 0x%02x: %s)", es_fail_op, es_fail_reg,
                  esp_err_to_name(es_fail_err));
         es_i2c_scan(bus);
