@@ -73,11 +73,16 @@ static bool chunk_next(FILE *fp, long end, uint32_t size, long *next)
 
 static bool wait_pause(video_target_t *target, int64_t *origin)
 {
+    if (!__atomic_load_n(target->pause, __ATOMIC_ACQUIRE)) return !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE);
+    /* A paused video has to stop feeding the speaker as promptly as paused music
+       does; the PCM buffered for its audio track stays put and resumes with it. */
+    audio_hw_set_active(false);
     while (__atomic_load_n(target->pause, __ATOMIC_ACQUIRE) && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
         int64_t started = esp_timer_get_time();
         vTaskDelay(pdMS_TO_TICKS(20));
         *origin += esp_timer_get_time() - started;
     }
+    audio_hw_set_active(true);
     return !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE);
 }
 
@@ -91,10 +96,14 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
     if (info->aud_format == 0x0055) mp3 = mp3_stream_video();
     /* Reset only when entering the top-level walk: AVI 1.0 allows one LIST rec
        per timestamp, and resetting on every level would flush the video's MP3
-       decoder and the resampler mid-stream, clicking and dropping buffered audio. */
+       decoder and the resampler mid-stream, clicking and dropping buffered audio.
+       The speaker changes hands here, so whatever the music still had queued for
+       the DAC is dropped: it belongs to a stream that is no longer playing. */
     if (depth == 0) {
         if (mp3) mp3_stream_reset(mp3);
+        audio_hw_flush_output();
         audio_hw_reset_stream();
+        audio_hw_set_active(true);
     }
     while (ftell(fp) + 8 <= end && wait_pause(target, &origin)) {
         char id[4];

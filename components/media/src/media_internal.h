@@ -14,7 +14,15 @@
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
 bool audio_hw_ok(void);
 void audio_hw_set_volume(int percent);
+/* Resampler state only. Safe while audio for the previous stream is still queued,
+   which is what lets a track that simply ended run into the next one seamlessly. */
 void audio_hw_reset_stream(void);
+/* Drop audio already buffered for the speaker. Only for explicit jumps: a track the
+   user picked, or a video taking the speaker over. */
+void audio_hw_flush_output(void);
+/* False pauses the speaker: the output task stops consuming, the DMA ring drains and
+   the speaker goes quiet, while the buffered PCM is kept so resuming is seamless. */
+void audio_hw_set_active(bool on);
 bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz);
 
 typedef struct audio_file audio_file_t;

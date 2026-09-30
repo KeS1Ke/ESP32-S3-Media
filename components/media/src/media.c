@@ -308,16 +308,35 @@ static void close_audio(void)
     __atomic_store_n(&audio_duration_ms_snapshot, 0, __ATOMIC_RELEASE);
 }
 
-static bool open_audio_index(int index)
+/* audio_state is what the UI shows, and it also keys the speaker off: pausing must
+   stop feeding the DAC promptly while the PCM already buffered stays put, so that
+   resuming continues exactly where it stopped instead of replaying or skipping. */
+static void set_audio_state(int state)
+{
+    __atomic_store_n(&audio_state, state, __ATOMIC_RELEASE);
+    audio_hw_set_active(state == 1);
+}
+
+/* `flush` says whether the audio already buffered belongs to a stream the user is
+   done with (it does for a track they picked: waiting out the ring would be heard as
+   the old song playing on) or to the tail of the track that just ended (it does not:
+   cutting it off would shorten the song and leave a gap). */
+static bool open_audio_index(int index, bool flush)
 {
     close_audio();
+    if (flush) audio_hw_flush_output();
     audio_hw_reset_stream();
     if (!sd_ready || counts[KIND_AUDIO] <= 0 || !codec_ready) return false;
     if (index < 0) index = counts[KIND_AUDIO] - 1;
     if (index >= counts[KIND_AUDIO]) index = 0;
     __atomic_store_n(&audio_index, index, __ATOMIC_RELEASE);
     audio = audio_file_open(list_of(KIND_AUDIO)[audio_index].path);
-    publish_audio_title();
+    /* The title is rendered by tick_audio_title() on the NEXT pass, not here: this
+       function runs on the same task that feeds the speaker, and after a jump the
+       output buffer has just been flushed, so every millisecond spent drawing the
+       name before the first PCM is pulled is a millisecond of silence. Rendering it
+       after that slice has been handed over costs nothing audible. */
+    __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
     /* Both outcomes matter: success publishes the fresh duration, failure zeroes
        the progress that belonged to the track just closed. */
     publish_audio_progress();
@@ -331,8 +350,8 @@ static bool open_audio_index(int index)
 static void audio_slice(void)
 {
     if (audio_state != 1) return;
-    if (!audio && !open_audio_index(audio_index)) {
-        __atomic_store_n(&audio_state, 0, __ATOMIC_RELEASE);
+    if (!audio && !open_audio_index(audio_index, true)) {
+        set_audio_state(0);
         return;
     }
     static int16_t pcm[1152 * 2];
@@ -350,11 +369,13 @@ static void audio_slice(void)
             snprintf(audio_detail, sizeof(audio_detail), "Cannot decode %d/%d", audio_index + 1, counts[KIND_AUDIO]);
             ESP_LOGW(TAG, "audio %d/%d stalled (%s)", audio_index + 1, counts[KIND_AUDIO],
                      list_of(KIND_AUDIO)[audio_index].path);
-            __atomic_store_n(&audio_state, 0, __ATOMIC_RELEASE);
+            set_audio_state(0);
             return;
         }
+        /* Natural end of a track: the next one is appended behind the audio still
+           queued for this one, so the playlist is seamless and no output is dropped. */
         int next = counts[KIND_AUDIO] ? (audio_index + 1) % counts[KIND_AUDIO] : 0;
-        if (!open_audio_index(next)) __atomic_store_n(&audio_state, 0, __ATOMIC_RELEASE);
+        if (!open_audio_index(next, false)) set_audio_state(0);
     }
 }
 
@@ -406,18 +427,20 @@ static void take_audio_cmd(void)
     if (cmd == 2 || cmd == 3) {
         int delta = cmd == 2 ? 1 : counts[KIND_AUDIO] - 1;
         bool was_playing = audio_state == 1;
-        open_audio_index((audio_index + delta) % counts[KIND_AUDIO]);
-        __atomic_store_n(&audio_state, was_playing && audio ? 1 : 0, __ATOMIC_RELEASE);
+        /* The user asked for this track: drop what is queued for the old one instead
+           of playing it on for another ring's worth. */
+        open_audio_index((audio_index + delta) % counts[KIND_AUDIO], true);
+        set_audio_state(was_playing && audio ? 1 : 0);
         if (!was_playing) snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
     }
     if (audio_state == 1) {
-        __atomic_store_n(&audio_state, 2, __ATOMIC_RELEASE);
+        set_audio_state(2);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
     } else if (audio) {
-        __atomic_store_n(&audio_state, 1, __ATOMIC_RELEASE);
-    } else if (open_audio_index(audio_index)) {
-        __atomic_store_n(&audio_state, 1, __ATOMIC_RELEASE);
+        set_audio_state(1);
+    } else if (open_audio_index(audio_index, true)) {
+        set_audio_state(1);
     }
 }
 
@@ -648,7 +671,7 @@ static void media_task(void *arg)
         }
         if (__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) && want_video && mode == MEDIA_VIEW_VIDEO &&
             counts[KIND_VIDEO] > 0 && frames[0] && frames[1]) {
-            if (audio_state == 1) __atomic_store_n(&audio_state, 2, __ATOMIC_RELEASE);
+            if (audio_state == 1) set_audio_state(2);
             __atomic_store_n(&video_stop, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&video_active, 1, __ATOMIC_RELEASE);
             /* video_active is up before the slots are cleared, so a command the

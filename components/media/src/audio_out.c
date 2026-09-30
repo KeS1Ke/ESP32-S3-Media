@@ -5,9 +5,11 @@
 #include "board.h"
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 
 static const char *TAG = "box3_audio";
@@ -47,6 +49,91 @@ static esp_err_t es_fail_err;
    FSM, which a plain retry would keep tripping over. The success path adds
    nothing. */
 #define ES_I2C_ATTEMPTS 6
+
+/* --- Output buffering ------------------------------------------------------------
+   The I2S DMA ring alone (dma_desc_num * dma_frame_num = 8 * 512 frames, ~93 ms at
+   44.1 kHz) used to be the whole jitter buffer the audio path had, and the decoder
+   fed it synchronously from the media task. That task also reads the SD card, opens
+   the next track and repaints the title, so any of those taking longer than the ring
+   drained it and the peripheral sent silence (auto_clear zeroes every retired buffer)
+   -- heard as a short drop-out in the music. Measured on hardware: a track change
+   blocks the producer for ~132 ms, already 39 ms past the ring.
+
+   So the PCM goes through a ring buffer instead, and a dedicated task of its own
+   does nothing but keep the DMA fed. The ring holds AUDIO_RING_MS of audio, which is
+   what the media task can now be late by without anything being audible; its only
+   other job is to keep that ring topped up, and i2s_channel_write's back-pressure
+   (the task blocks once the ring is full) still paces it against the DAC.
+
+   The ring lives in PSRAM: the I2S DMA cannot read PSRAM, so the output task copies
+   from the ring into an internal staging buffer before handing it to the driver.
+   176 KB/s of memcpy at 44.1 kHz is nothing, and the 64 KB it costs would be a large
+   slice of internal RAM. */
+#define AUDIO_RING_BYTES (64 * 1024)
+/* 2048 stereo frames, i.e. four DMA buffers per write: enough to amortise the
+   driver's per-buffer bookkeeping, small enough to keep the loop responsive. */
+#define AUDIO_STAGE_BYTES 8192
+#define AUDIO_RING_MS ((AUDIO_RING_BYTES / 4) * 1000 / MEDIA_OUT_HZ)
+/* Above the lvgl task (5) so a full-screen redraw cannot starve the DMA feed, and
+   below the timer task: this one only ever blocks on the ring or on the driver. */
+#define AUDIO_OUT_TASK_PRIO 6
+
+static StreamBufferHandle_t pcm_ring;
+static StaticStreamBuffer_t pcm_ring_struct;
+static uint8_t *pcm_ring_storage;
+static TaskHandle_t out_task;
+static void audio_out_task(void *arg);
+/* False while playback is paused or stopped: the output task stops consuming, the
+   DMA ring drains (~93 ms) and the speaker goes quiet, while the PCM ring keeps its
+   contents so resuming continues exactly where it left off. */
+static volatile bool out_active;
+
+/* --- Starvation sentinel ----------------------------------------------------------
+   The DMA ring (8 x 512 frames, ~93 ms) is the last buffer before the DAC and the only
+   place a late feed is audible as such: auto_clear zeroes every buffer the driver
+   retires while nothing has been written. Modelling that ring as a queue -- drained by
+   wall time, refilled by what dma_feed actually wrote -- gives the one number that
+   matters, the milliseconds of silence handed to the DAC, with no epoch to keep: a
+   pause, a flush or a jump simply restarts the model. A healthy path never reaches the
+   warning below; it means the output stage lost the margin the PCM ring bought it, and
+   the numbers say how badly. */
+#define DMA_RING_MS (8 * 512 * 1000 / MEDIA_OUT_HZ)
+static int64_t dma_last_us; /* 0 while the model is not running */
+static int32_t dma_queued_ms;
+
+static void dma_model_restart(void)
+{
+    dma_last_us = 0;
+    dma_queued_ms = 0;
+}
+
+static void note_dma_feed(size_t frames, int64_t done_us)
+{
+    if (dma_last_us) {
+        dma_queued_ms -= (int32_t)((done_us - dma_last_us) / 1000);
+        if (dma_queued_ms < 0) {
+            static int64_t window_us;
+            static int32_t worst_ms;
+            static int32_t events;
+            const int32_t starved = -dma_queued_ms;
+            if (starved > worst_ms) worst_ms = starved;
+            ++events;
+            /* One line per 5 s at most, carrying the worst of the window: a stall that
+               keeps happening must stay visible without flooding the log. */
+            if (!window_us || done_us - window_us >= 5000000) {
+                window_us = done_us;
+                ESP_LOGW(TAG, "output starved: %ld ms of silence fed to the DAC (worst %ld ms, %ld events)",
+                         (long)starved, (long)worst_ms, (long)events);
+                worst_ms = 0;
+                events = 0;
+            }
+            dma_queued_ms = 0;
+        }
+    }
+    dma_last_us = done_us;
+    dma_queued_ms += (int32_t)(frames * 1000 / MEDIA_OUT_HZ);
+    if (dma_queued_ms > DMA_RING_MS) dma_queued_ms = DMA_RING_MS;
+}
 
 static void es_note_failure(const char *device, const char *op, uint8_t reg, esp_err_t err, int64_t elapsed_us,
                             int attempt)
@@ -340,8 +427,30 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     expander = aw;
     i2c_bus = bus;
-    /* Reentrant: media.c retries a failed bring-up, so the ES8311 device is only
-       ever added once. Adding it again on every attempt would leak a handle. */
+    /* Reentrant: media.c retries a failed bring-up, so the ring, the output task and
+       the ES8311 device are only ever created once. Doing it again on every attempt
+       would leak a handle (and a task). */
+    if (!out_task) {
+        /* A retry after a failed bring-up must not allocate a second ring: media.c
+           retries this up to three times, and the 64 KB would leak. */
+        if (!pcm_ring_storage) {
+            pcm_ring_storage = heap_caps_malloc(AUDIO_RING_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!pcm_ring_storage) {
+                ESP_LOGE(TAG, "PCM ring buffer (%d bytes) was not allocated", AUDIO_RING_BYTES);
+                return false;
+            }
+        }
+        pcm_ring = xStreamBufferCreateStatic(AUDIO_RING_BYTES, 1, pcm_ring_storage, &pcm_ring_struct);
+        if (!pcm_ring) {
+            ESP_LOGE(TAG, "PCM ring buffer was not created");
+            return false;
+        }
+        if (xTaskCreate(audio_out_task, "audio_out", 3072, NULL, AUDIO_OUT_TASK_PRIO, &out_task) != pdPASS) {
+            out_task = NULL;
+            ESP_LOGE(TAG, "audio output task was not started");
+            return false;
+        }
+    }
     if (!codec) {
         const i2c_device_config_t config = {
             .dev_addr_length = I2C_ADDR_BIT_LEN_7,
@@ -388,9 +497,14 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         }
     }
     ready = true;
+    /* The sentinel starts counting with the first real feed of the session. */
+    dma_model_restart();
     int16_t silence[128] = {0};
     audio_hw_write(silence, 64, 2, MEDIA_OUT_HZ);
-    ESP_LOGI(TAG, "Speaker ready at %d Hz", MEDIA_OUT_HZ);
+    /* Priming the path is not playing: media.c turns the output on when a track
+       actually starts, so nothing is fed until then. */
+    audio_hw_set_active(false);
+    ESP_LOGI(TAG, "Speaker ready at %d Hz (%d ms output buffer)", MEDIA_OUT_HZ, AUDIO_RING_MS);
     return true;
 }
 
@@ -413,22 +527,53 @@ void audio_hw_reset_stream(void)
     last_l = last_r = 0;
 }
 
-/* Returns false only when nothing reached the DMA ring. A partial write is dropped
-   audio rather than an error, but it used to be reported as a full success. */
-static bool i2s_push(const int16_t *block, int samples)
+/* Hand everything buffered for the speaker over to the bit bucket. Only for an
+   explicit jump -- the user picked another track, or a video is taking the speaker
+   -- where waiting out what is queued would be heard as the old stream playing on.
+   A track that simply ends does NOT come through here: its tail is still the end of
+   that track and must play, so the new file's PCM is appended behind it instead. */
+void audio_hw_flush_output(void)
 {
-    const size_t want = (size_t)samples * sizeof(int16_t);
+    if (pcm_ring) xStreamBufferReset(pcm_ring);
+    /* The DMA ring still holds up to 93 ms of the stream being dropped; without this
+       that drain would read as starvation once feeding resumes. */
+    dma_model_restart();
+}
+
+void audio_hw_set_active(bool on)
+{
+    out_active = on;
+    if (on) {
+        /* The PCM kept in the ring is still good, but the DMA ring drained while the
+           output was off: restart the model instead of counting that gap as lost
+           audio. */
+        dma_model_restart();
+        /* Wake the output task rather than let it find out up to one poll interval
+           later: at a resume the DMA ring is already empty, so that delay would be
+           audible as a few milliseconds of silence. */
+        if (out_task) xTaskNotifyGive(out_task);
+    }
+}
+
+/* One write to the driver. Called only by the output task; returns false when
+   nothing reached the DMA ring. */
+static bool dma_feed(const int16_t *block, size_t bytes)
+{
     size_t wrote = 0;
-    esp_err_t err = i2s_channel_write(tx, block, want, &wrote, 200);
-    if (wrote < want) {
-        size_t lost = want - wrote;
+    const esp_err_t err = i2s_channel_write(tx, block, bytes, &wrote, 1000);
+    /* Only what really reached the ring counts: a short write leaves the drain
+       unaccounted for, so the next feed sees the whole gap. One stereo 16-bit frame
+       is four bytes. */
+    if (wrote) note_dma_feed(wrote / 4, esp_timer_get_time());
+    if (wrote < bytes) {
+        const size_t lost = bytes - wrote;
         TickType_t now = xTaskGetTickCount();
         static TickType_t last_short_write;
         // Wrap-safe elapsed check: stalling playback would otherwise log every few ms.
         if ((TickType_t)(now - last_short_write) >= pdMS_TO_TICKS(1000)) {
             last_short_write = now;
             ESP_LOGW(TAG, "I2S short write %u/%u bytes, ~%u ms audio dropped", (unsigned)wrote,
-                     (unsigned)want, (unsigned)(lost * 1000 / ((uint32_t)MEDIA_OUT_HZ * 4)));
+                     (unsigned)bytes, (unsigned)(lost * 1000 / ((uint32_t)MEDIA_OUT_HZ * 4)));
         }
     }
     if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return false;
@@ -437,10 +582,59 @@ static bool i2s_push(const int16_t *block, int samples)
     return true;
 }
 
-/* Called when i2s_push() moved nothing. The resampler state would otherwise stay
-   mid-frame, so the next call indexes the block from a stale cursor and starts
-   with a wrong last sample: reset it. Callers ignore the return value, so warn
-   at most once a second to make a stalled output visible without flooding. */
+/* Owns the I2S channel. Everything it does is pop from the ring and hand it to the
+   driver, so a media task that is busy with the card, the fonts or a redraw cannot
+   leave the DMA without data any more. */
+static void audio_out_task(void *arg)
+{
+    (void)arg;
+    /* Internal RAM: the I2S DMA cannot read PSRAM. */
+    static int16_t stage[AUDIO_STAGE_BYTES / sizeof(int16_t)];
+    while (true) {
+        if (!out_active || !ready || !tx) {
+            /* Also the idle wait: a start or a resume notifies this task, so the first
+               buffer goes out without waiting for the next poll. */
+            xTaskNotifyWait(0, 0, NULL, pdMS_TO_TICKS(10));
+            continue;
+        }
+        const size_t got = xStreamBufferReceive(pcm_ring, stage, sizeof(stage), pdMS_TO_TICKS(50));
+        /* Nothing buffered: stay quiet. The DMA ring drains into silence (auto_clear)
+           and resumes the moment the producer catches up. */
+        if (got < sizeof(int16_t) * 2) continue;
+        const size_t framed = got & ~(size_t)(sizeof(int16_t) * 2 - 1);
+        dma_feed(stage, framed);
+    }
+}
+
+/* Producer side: append to the ring, blocking when it is full. That blocking is what
+   keeps the media task from running arbitrarily far ahead of the DAC, and it is the
+   only back-pressure the audio path needs now that the DMA feed is not in its way. */
+static bool pcm_push(const int16_t *pcm, size_t bytes)
+{
+    if (!pcm_ring) return false;
+    /* Any producer that hands over PCM means the speaker should be live: this is what
+       turns the output on for the bring-up prime, which has no explicit activation of
+       its own. Pausing goes through audio_hw_set_active(false) and the callers stop
+       producing in the same step, so this cannot resurrect a paused ring. */
+    out_active = true;
+    const size_t sent = xStreamBufferSend(pcm_ring, pcm, bytes, pdMS_TO_TICKS(250));
+    if (sent < bytes) {
+        TickType_t now = xTaskGetTickCount();
+        static TickType_t last_warn;
+        if ((TickType_t)(now - last_warn) >= pdMS_TO_TICKS(1000)) {
+            last_warn = now;
+            ESP_LOGW(TAG, "PCM ring full, %u ms of audio dropped", (unsigned)((bytes - sent) * 1000 /
+                                                                             ((uint32_t)MEDIA_OUT_HZ * 4)));
+        }
+        return false;
+    }
+    return true;
+}
+
+/* Called when nothing could be buffered for the output. The resampler state would
+   otherwise stay mid-frame, so the next call indexes the block from a stale cursor
+   and starts with a wrong last sample: reset it. Callers ignore the return value, so
+   warn at most once a second to make a stalled output visible without flooding. */
 static bool audio_write_lost(void)
 {
     cursor = 0;
@@ -494,7 +688,7 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
         block[filled++] = (int16_t)(r0 + (int)((r1 - r0) * fraction));
         cursor += step;
         if (filled >= 2048) {
-            bool ok = i2s_push(block, filled);
+            bool ok = pcm_push(block, (size_t)filled * sizeof(int16_t));
             filled = 0;
             if (!ok) return audio_write_lost();
         }
@@ -504,5 +698,5 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
     cursor -= (float)frames;
     if (cursor < 0) cursor = 0;
     if (filled <= 0) return true;
-    return i2s_push(block, filled) ? true : audio_write_lost();
+    return pcm_push(block, (size_t)filled * sizeof(int16_t)) ? true : audio_write_lost();
 }
