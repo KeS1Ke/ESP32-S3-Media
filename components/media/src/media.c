@@ -58,6 +58,13 @@ static volatile int volume_dirty;
 static int audio_state;
 static int audio_index;
 static audio_file_t *audio;
+/* A jump (open_audio_index(flush=true)) only arms the drop; audio_slice() consumes it
+   when the replacement stream's first PCM is in hand. Flushing where the jump is
+   requested would throw the old track's buffered PCM away before the SD read and the
+   first decode of the new file are done -- measured on hardware, that window can
+   outlast the DMA ring (180 ms of silence on the first skip after a 30 min run, while
+   every natural change and every other skip was clean). */
+static bool audio_flush_pending;
 /* Progress is published as a snapshot: the UI task must never dereference the
    decoder handle, which the media task frees on the next track change. */
 static volatile int audio_position_ms_snapshot;
@@ -324,7 +331,9 @@ static void set_audio_state(int state)
 static bool open_audio_index(int index, bool flush)
 {
     close_audio();
-    if (flush) audio_hw_flush_output();
+    /* Armed, not done: the buffered PCM keeps playing while the new file is opened and
+       its first frame decoded, which is exactly where a busy card stalls the producer. */
+    if (flush) audio_flush_pending = true;
     audio_hw_reset_stream();
     if (!sd_ready || counts[KIND_AUDIO] <= 0 || !codec_ready) return false;
     if (index < 0) index = counts[KIND_AUDIO] - 1;
@@ -332,10 +341,10 @@ static bool open_audio_index(int index, bool flush)
     __atomic_store_n(&audio_index, index, __ATOMIC_RELEASE);
     audio = audio_file_open(list_of(KIND_AUDIO)[audio_index].path);
     /* The title is rendered by tick_audio_title() on the NEXT pass, not here: this
-       function runs on the same task that feeds the speaker, and after a jump the
-       output buffer has just been flushed, so every millisecond spent drawing the
-       name before the first PCM is pulled is a millisecond of silence. Rendering it
-       after that slice has been handed over costs nothing audible. */
+       function runs on the same task that feeds the speaker, so every millisecond spent
+       drawing the name before the first PCM is pulled is a millisecond the output task
+       has to cover from what is already buffered. Rendering it after that slice has been
+       handed over costs nothing audible. */
     __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
     /* Both outcomes matter: success publishes the fresh duration, failure zeroes
        the progress that belonged to the track just closed. */
@@ -358,6 +367,13 @@ static void audio_slice(void)
     int channels = 0, hz = 0;
     int frames = audio_file_pull(audio, pcm, 1152, &channels, &hz);
     if (frames > 0 && channels > 0 && hz > 0) {
+        /* A jump drops the old track here, with its replacement already in hand, so the
+           switch costs the DMA ring's ~93 ms of headroom instead of the SD time the open
+           and the first decode just took. */
+        if (audio_flush_pending) {
+            audio_flush_pending = false;
+            audio_hw_flush_output();
+        }
         audio_hw_write(pcm, frames, channels, hz);
         snprintf(audio_detail, sizeof(audio_detail), "Playing %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
