@@ -28,7 +28,7 @@ static const char *orientation_name(board_orient_t orientation)
    Page map (ui-v4 / Buckhorn):
    Gallery: K0=back; K1/K2 short=prev/next, long=zoom
    Audio:   K0 short=play/pause, long=back; K1/K2 short=prev/next track, long=volume ±
-   Menu:    K1=focus up, K2=open; Home/Settings: K0=back */
+   Menu:    K2=left, K1=right, K0=open focus; Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
 #define UI_KEY_VOL_STEP 5
 
@@ -101,10 +101,13 @@ static void keys_volume_step(int delta)
 static void keys_short(uint32_t bit)
 {
     if (ui_page == PAGE_MENU) {
-        if (bit == BOARD_KEY_K1) {
-            ui_menu_focus = (ui_menu_focus + 3) % 4;
+        if (bit == BOARD_KEY_K2) {
+            ui_menu_focus = (ui_menu_focus + 3) % 4; /* left */
             menu_focus_apply();
-        } else if (bit == BOARD_KEY_K2) {
+        } else if (bit == BOARD_KEY_K1) {
+            ui_menu_focus = (ui_menu_focus + 1) % 4; /* right */
+            menu_focus_apply();
+        } else if (bit == BOARD_KEY_K0) {
             keys_open_menu_index(ui_menu_focus);
         }
         return;
