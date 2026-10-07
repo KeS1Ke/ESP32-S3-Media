@@ -1,4 +1,42 @@
-# Asset licensing
+# Licensing
+
+This repository's own source code is under the MIT License — see [`../LICENSE`](../LICENSE).
+
+Three other things are **not** covered by that MIT grant and are listed here instead:
+
+- **bundled third-party source** under `components/media/third_party/` — each file keeps its own
+  permissive licence (they are all public-domain or MIT-class, so they are MIT-compatible);
+- **bitmap fonts** shipped with the firmware and on the SD card;
+- **artwork** — one CC BY 3.0 illustration that carries an attribution requirement, plus two sets of
+  generated images that are ours and need no attribution.
+
+Chinese version: [`LICENSING.zh-CN.md`](LICENSING.zh-CN.md).
+
+## Bundled third-party source
+
+Nothing here is modified except where noted. All of these are permissive and compatible with the
+project's MIT licence; the copyright notices are retained in the files themselves.
+
+| File | Licence | Notes |
+| --- | --- | --- |
+| `components/media/third_party/dr_flac.h` | Public domain **or** MIT-0 (author's choice) | FLAC decoder, mackron/dr_libs |
+| `components/media/third_party/minimp3.h` | CC0 / public-domain dedication | MP3 decoder, lieff/minimp3 |
+| `components/media/third_party/pngle/{pngle.c,pngle.h}` | MIT | kikuchan/pngle |
+| `components/media/third_party/pngle/miniz.{c,h}` | Public domain (Unlicense) | miniz 1.15, richgel999/miniz |
+| `components/media/third_party/tjpgd/*` | ChaN's TJpgDec terms: no restriction on use, **redistributions of source must retain the copyright notice** | JPEG decoder, ChaN |
+| `components/media/third_party/font/font8x8_basic.h` | Public domain | IBM VGA 8×8 glyphs |
+
+`pngle` bundles `miniz`, and this project renames `tinfl`/`mz_*` symbols so that pngle binds to the
+copy compiled from source here rather than to a second copy. That rename is the only local edit.
+
+## Bitmap fonts
+
+| File | Licence | Notes |
+| --- | --- | --- |
+| `components/media/third_party/font/jp16.bin` | Public domain | Shinonome Gothic 16 (東雲ゴシック), the Japanese 16×16 bitmap font. Note the file size differs from the SD-card copy below — see `docs/媒体.md`. |
+| `sdcard/SYSTEM/FONT/JP16.BIN` | Public domain | Same font, the copy that goes on the card. `docs/媒体.md` records it as 東雲 Gothic 16, public domain, ~265 KB. |
+| `sdcard/SYSTEM/FONT/UNIGBK.BIN` | Derived from FatFS `cc936.c` (ChaN, permissive) | Exported from FatFS's `uni2oem` / `oem2uni` tables: Unicode ↔ GBK, 174336 bytes. |
+| `GBK16.FON` | **not shipped with this repository** | Required on the SD card for Chinese glyphs; the firmware does not carry it and does not write it. |
 
 ## Anime school background
 
