@@ -6,12 +6,16 @@
 #undef fopen
 #undef fopen_s
 
-#include <windows.h>
+#include "host/host_os.h"
 #include <errno.h>
 #include <string.h>
 
 static char s_root[MAX_PATH];
+#ifdef _WIN32
 static __declspec(thread) char s_buf[MAX_PATH];
+#else
+static __thread char s_buf[MAX_PATH];
+#endif
 
 void sim_vfs_init(const char *root)
 {
@@ -34,12 +38,19 @@ const char *sim_vfs_host_path(const char *path)
         snprintf(s_buf, sizeof(s_buf), "%s", s_root);
         return s_buf;
     }
-    if (_strnicmp(path, prefix, n) == 0 && (path[n] == '\0' || path[n] == '/' || path[n] == '\\')) {
+    if (host_strncasecmp(path, prefix, n) == 0 && (path[n] == '\0' || path[n] == '/' || path[n] == '\\')) {
         snprintf(s_buf, sizeof(s_buf), "%s%s", s_root, path + n);
+#ifdef _WIN32
     } else if (path[0] == '/' || path[0] == '\\') {
-        /* Any other absolute firmware path is still kept inside the sim tree, so
-           a missing font cannot silently escape to another drive's root. */
+        /* Windows host paths are drive-letter based, so a leading slash is still a
+           firmware-style path and stays inside the virtual card. */
         snprintf(s_buf, sizeof(s_buf), "%s%s", s_root, path);
+#else
+    } else if (path[0] == '/') {
+        /* POSIX absolute path (e.g. frame.bin under the simulator dir): leave alone.
+           Force-included fopen remapping must not prepend s_root to host paths. */
+        snprintf(s_buf, sizeof(s_buf), "%s", path);
+#endif
     } else {
         snprintf(s_buf, sizeof(s_buf), "%s", path);
     }

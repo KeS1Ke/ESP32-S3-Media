@@ -156,9 +156,11 @@ class SimController:
             if not os.path.isfile(exe):
                 log("模拟器未启动：找不到 %s" % exe)
                 log("  编译出可执行文件后，点页面上的「重启模拟器」或 POST /restart 即可拉起。")
-                spike = os.path.join(self.simdir, "spike.exe")
-                if os.path.isfile(spike):
-                    log("  提示：该目录里有 spike.exe，想先跑 spike 版本可用 --exe spike.exe")
+                for spike_name in ("spike", "spike.exe"):
+                    spike = os.path.join(self.simdir, spike_name)
+                    if os.path.isfile(spike):
+                        log("  提示：该目录里有 %s，想先跑 spike 版本可用 --exe %s" % (spike_name, spike_name))
+                        break
                 return False
 
             try:
@@ -516,8 +518,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", default=None,
                     help="模拟器目录（frame.bin / events.jsonl / sim.log 所在处）；"
                          "默认是 web/ 的上一级目录，与本脚本放在一起，与当前工作目录无关")
-    ap.add_argument("--exe", default="box3_sim.exe",
-                    help="模拟器可执行文件名（也可给绝对路径），默认 box3_sim.exe")
+    ap.add_argument("--exe", default=("box3_sim.exe" if sys.platform.startswith("win") else "box3_sim"),
+                    help="模拟器可执行文件名（也可给绝对路径）；默认 box3_sim.exe / box3_sim")
     ap.add_argument("--fps", type=int, default=DEFAULT_FPS,
                     help="锁帧值，透传给模拟器的 --fps（屏幕原生帧率，默认 %d；0 = 不锁帧）"
                          % DEFAULT_FPS)
