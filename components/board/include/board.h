@@ -76,8 +76,11 @@ void board_accel_on_changed(board_accel_changed_cb callback);
 #define BOARD_KEY_K2 (1u << 2)
 
 void board_keys_init(void);
-/* Debounced held mask (bit set = pressed). */
+/* Debounced held mask (bit set = pressed). Board never times long-press. */
 uint32_t board_keys_level(void);
-/* Call from the UI loop (~10–100 ms). Returns newly pressed edges after debounce. */
+/* Call from the UI loop (~10–100 ms). Returns newly pressed edges after debounce.
+   Also latches falling edges for board_keys_released(). */
 uint32_t board_keys_poll(void);
+/* Falling edges latched by the most recent board_keys_poll(). Cleared on read. */
+uint32_t board_keys_released(void);
 

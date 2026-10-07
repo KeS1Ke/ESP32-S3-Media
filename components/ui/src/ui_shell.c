@@ -1,5 +1,6 @@
 #include "ui_priv.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -23,7 +24,14 @@ static const char *orientation_name(board_orient_t orientation)
 }
 
 
-/* Physical keys (visual rewrite is separate). K0=Back, K1=Prev/focus-up, K2=Next/confirm. */
+/* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
+   Page map (ui-v4 / Buckhorn):
+   Gallery: K0=back; K1/K2 short=prev/next, long=zoom
+   Audio:   K0 short=play/pause, long=back; K1/K2 short=prev/next track, long=volume ±
+   Menu:    K1=focus up, K2=open; Home/Settings: K0=back */
+#define UI_KEY_LONG_US 400000
+#define UI_KEY_VOL_STEP 5
+
 static void menu_focus_apply(void)
 {
     if (ui_page != PAGE_MENU) return;
@@ -51,38 +59,134 @@ static void keys_open_menu_index(int index)
     ui_rebuild_requested = true;
 }
 
-void ui_keys_tick(void)
+static void keys_go_menu(void)
 {
-    const uint32_t edges = board_keys_poll();
-    if (!edges) return;
+    if (ui_page == PAGE_MENU) return;
+    ui_page = PAGE_MENU;
+    ui_rebuild_requested = true;
+}
 
-    if (edges & BOARD_KEY_K0) {
-        if (ui_page != PAGE_MENU) {
-            ui_page = PAGE_MENU;
-            ui_rebuild_requested = true;
-        }
+static void keys_gallery_zoom(void)
+{
+    const media_view_t mode = media_view_get();
+    if (mode == MEDIA_VIEW_TEXT) {
+        media_view_page(1);
         return;
     }
+    if (mode == MEDIA_VIEW_VIDEO) {
+        media_view_play_toggle();
+        return;
+    }
+    ui_gallery_zoom = !ui_gallery_zoom;
+    if (ui_gallery_zoom_button) {
+        ui_button_set_text(ui_gallery_zoom_button, ui_gallery_zoom ? "Fit" : "Zoom");
+    }
+    ui_gallery_apply_scale();
+}
 
+static void keys_volume_step(int delta)
+{
+    int v = media_audio_volume() + delta;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    ui_audio_volume = v;
+    media_audio_set_volume(v);
+    if (ui_audio_volume_label) {
+        char text[16];
+        snprintf(text, sizeof(text), "%d%%", v);
+        ui_set_text(ui_audio_volume_label, text);
+    }
+}
+
+static void keys_short(uint32_t bit)
+{
     if (ui_page == PAGE_MENU) {
-        if (edges & BOARD_KEY_K1) {
+        if (bit == BOARD_KEY_K1) {
             ui_menu_focus = (ui_menu_focus + 3) % 4;
             menu_focus_apply();
+        } else if (bit == BOARD_KEY_K2) {
+            keys_open_menu_index(ui_menu_focus);
         }
-        if (edges & BOARD_KEY_K2) keys_open_menu_index(ui_menu_focus);
         return;
     }
-
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
+        if (bit == BOARD_KEY_K0) keys_go_menu();
+        return;
+    }
     if (ui_page == PAGE_GALLERY) {
-        if (edges & BOARD_KEY_K1) media_view_step(-1);
-        if (edges & BOARD_KEY_K2) media_view_step(1);
+        if (bit == BOARD_KEY_K0) keys_go_menu();
+        else if (bit == BOARD_KEY_K1) media_view_step(-1);
+        else if (bit == BOARD_KEY_K2) media_view_step(1);
         return;
     }
-
     if (ui_page == PAGE_AUDIO) {
-        if (edges & BOARD_KEY_K1) media_audio_prev();
-        if (edges & BOARD_KEY_K2) media_audio_next();
+        if (bit == BOARD_KEY_K0) media_audio_toggle();
+        else if (bit == BOARD_KEY_K1) media_audio_prev();
+        else if (bit == BOARD_KEY_K2) media_audio_next();
+    }
+}
+
+static void keys_long(uint32_t bit)
+{
+    if (ui_page == PAGE_GALLERY) {
+        if (bit == BOARD_KEY_K1 || bit == BOARD_KEY_K2) keys_gallery_zoom();
         return;
+    }
+    if (ui_page == PAGE_AUDIO) {
+        if (bit == BOARD_KEY_K0) keys_go_menu();
+        else if (bit == BOARD_KEY_K1) keys_volume_step(-UI_KEY_VOL_STEP);
+        else if (bit == BOARD_KEY_K2) keys_volume_step(UI_KEY_VOL_STEP);
+    }
+}
+
+void ui_keys_tick(void)
+{
+    static uint32_t s_armed;
+    static uint32_t s_long_done;
+    static int64_t s_down_us[3];
+
+    const uint32_t down = board_keys_poll();
+    const uint32_t up = board_keys_released();
+    const uint32_t level = board_keys_level();
+    const int64_t now = esp_timer_get_time();
+    const uint32_t bits[3] = {BOARD_KEY_K0, BOARD_KEY_K1, BOARD_KEY_K2};
+
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t bit = bits[i];
+
+        /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
+        if ((down & bit) && bit == BOARD_KEY_K0 &&
+            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS)) {
+            keys_go_menu();
+            s_armed &= ~bit;
+            s_long_done &= ~bit;
+            continue;
+        }
+
+        if (down & bit) {
+            s_armed |= bit;
+            s_long_done &= ~bit;
+            s_down_us[i] = now;
+            /* sim_ctl pulses: press edge with level never held → short click. */
+            if (!(level & bit)) {
+                keys_short(bit);
+                s_armed &= ~bit;
+            }
+            continue;
+        }
+
+        if (!(s_armed & bit)) continue;
+
+        if ((level & bit) && !(s_long_done & bit) && (now - s_down_us[i]) >= UI_KEY_LONG_US) {
+            keys_long(bit);
+            s_long_done |= bit;
+        }
+
+        if ((up & bit) || !(level & bit)) {
+            if (!(s_long_done & bit)) keys_short(bit);
+            s_armed &= ~bit;
+            s_long_done &= ~bit;
+        }
     }
 }
 

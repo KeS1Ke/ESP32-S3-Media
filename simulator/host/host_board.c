@@ -110,13 +110,15 @@ void host_sim_post_key(uint32_t mask)
 
 void board_keys_init(void) {}
 
-uint32_t board_keys_level(void) { return 0; }
+uint32_t board_keys_level(void) { return 0; } /* pulses only; shell treats as short */
 
 uint32_t board_keys_poll(void)
 {
     const LONG edges = InterlockedExchange(&s_key_edges, 0);
     return edges < 0 ? 0u : (uint32_t)edges;
 }
+
+uint32_t board_keys_released(void) { return 0; }
 
 void board_init(void)
 {
