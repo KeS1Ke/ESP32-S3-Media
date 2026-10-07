@@ -1,0 +1,915 @@
+/* host_media.c — the media.h contract on the host, i.e. a fake media task.
+   It reuses the firmware's REAL decoders (picture.c, text_draw.c) against a
+   virtual SD card and mirrors the observable behaviour of media.c: the same
+   asynchronous contract (frame id + pixels + a published title the UI copies),
+   the same command entry points, the same "no card" / "nothing here" /
+   "cannot decode" outcomes. What it deliberately does not do: audio output, AVI
+   playback and the real SD/FatFS stack. Video mode feeds the picture list as
+   MJPEG-ish frames, which is enough to exercise the frame handshake. */
+#include "media.h"
+#include "media_internal.h"
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "sim_vfs.h"
+
+#define SIM_MAX_ITEMS 64
+#define SIM_PATH_LEN 320
+#define SIM_NAME_LEN 128
+#define SIM_TITLE_MAX_W 320
+#define SIM_TITLE_MAX_H 48
+#define SIM_TITLE_VIEW_H 16
+#define SIM_TITLE_VIEW_INSET 8
+#define SIM_TITLE_MIN_W 64
+#define SIM_TITLE_MIN_H 16
+#define SIM_VIDEO_FRAME_US 150000
+
+typedef struct {
+    char vpath[SIM_PATH_LEN]; /* "/sdcard/PICTURE/a.png": the firmware-style path */
+    char name[SIM_NAME_LEN];  /* "a.png" */
+    int size;
+} sim_item_t;
+
+static sim_item_t s_pics[SIM_MAX_ITEMS];
+static sim_item_t s_videos[SIM_MAX_ITEMS];
+static sim_item_t s_texts[SIM_MAX_ITEMS];
+static sim_item_t s_music[SIM_MAX_ITEMS];
+static int s_pic_n;
+static int s_video_n;
+static int s_text_n;
+static int s_music_n;
+
+static CRITICAL_SECTION s_lock;
+static HANDLE s_thread;
+static volatile LONG s_run;
+static volatile LONG s_sd_ready;
+
+/* ---- view state (s_lock) ---- */
+static int s_mode = MEDIA_VIEW_PICTURE;
+static int s_index[3];
+static int s_page;
+static int s_pages;
+static int s_armed;
+static int s_dirty;
+static int s_box_w = 296;
+static int s_box_h = 104;
+static uint16_t *s_buf[2];
+static int s_front = -1;
+static int s_serial[2];
+static int s_serial_next;
+static int s_frame_id;
+static int s_w;
+static int s_h;
+static int s_bound = -1;
+static char s_detail[72];
+static int s_video_paused;
+static uint16_t *s_vtitle[2];
+static int s_vtitle_front = -1;
+static int s_vtitle_id;
+static int s_vtitle_w;
+static int s_vtitle_dirty;
+static volatile LONG s_progress = -1;
+static int s_video_frames;
+
+/* ---- audio state (s_lock) ----
+   What the UI reads is a snapshot, exactly like media.c's atomics: the decoder
+   handle below belongs to media_proc alone and is freed on the next track change,
+   so publishing it would be a use-after-free waiting to happen. */
+static int s_a_index;
+static int s_a_state; /* 0 stopped, 1 playing, 2 paused -- media_audio_info().state */
+static int s_a_position_ms;
+static int s_a_duration_ms;
+static char s_a_detail[64];
+/* The same name the pixel title is drawn from, as text: the firmware publishes
+   one from paint_audio_title() so the UI can use a proportional font. */
+static char s_a_title_text[64];
+static uint16_t *s_atitle[2];
+static int s_atitle_front = -1;
+static int s_atitle_id;
+static int s_atitle_w;
+static int s_atitle_h;
+static int s_atitle_dirty = 1;
+static int s_title_req_w = 220;
+static int s_title_req_h = 48;
+static int s_volume = 25;
+
+/* ---- audio playback: media_proc only, like media.c's media task ---- */
+static audio_file_t *s_audio;
+static int s_a_flush_pending;
+static volatile LONG s_audio_cmd; /* 0 none, 1 toggle, 2 next, 3 prev */
+
+/* ------------------------------------------------------------------ scanning */
+
+static bool ext_is(const char *name, const char *const *exts, int count)
+{
+    const char *dot = strrchr(name, '.');
+    if (!dot) return false;
+    for (int i = 0; i < count; i++) {
+        if (_stricmp(dot, exts[i]) == 0) return true;
+    }
+    return false;
+}
+
+typedef enum { KIND_NONE, KIND_PIC, KIND_VIDEO, KIND_TEXT, KIND_MUSIC } sim_kind_t;
+
+static sim_kind_t classify(const char *name)
+{
+    static const char *const pic[] = { ".png", ".jpg", ".jpeg", ".bmp" };
+    static const char *const video[] = { ".avi", ".mjpg", ".mjpeg" };
+    static const char *const text[] = { ".txt" };
+    static const char *const music[] = { ".mp3", ".flac", ".wav", ".ogg" };
+    if (ext_is(name, pic, 4)) return KIND_PIC;
+    if (ext_is(name, video, 3)) return KIND_VIDEO;
+    if (ext_is(name, text, 1)) return KIND_TEXT;
+    if (ext_is(name, music, 4)) return KIND_MUSIC;
+    return KIND_NONE;
+}
+
+static void add_item(sim_kind_t kind, const char *dir, const char *name, int size)
+{
+    sim_item_t *list = NULL;
+    int *count = NULL;
+    switch (kind) {
+    case KIND_PIC: list = s_pics; count = &s_pic_n; break;
+    case KIND_VIDEO: list = s_videos; count = &s_video_n; break;
+    case KIND_TEXT: list = s_texts; count = &s_text_n; break;
+    case KIND_MUSIC: list = s_music; count = &s_music_n; break;
+    default: return;
+    }
+    if (*count >= SIM_MAX_ITEMS) return;
+    sim_item_t *slot = &list[*count];
+    if (dir && dir[0]) snprintf(slot->vpath, sizeof(slot->vpath), "/sdcard/%s/%s", dir, name);
+    else snprintf(slot->vpath, sizeof(slot->vpath), "/sdcard/%s", name);
+    snprintf(slot->name, sizeof(slot->name), "%s", name);
+    slot->size = size;
+    (*count)++;
+}
+
+static void scan_dir(const char *dir)
+{
+    char search[SIM_PATH_LEN + 8];
+    if (dir && dir[0]) snprintf(search, sizeof(search), "%s\\%s\\*", sim_vfs_root(), dir);
+    else snprintf(search, sizeof(search), "%s\\*", sim_vfs_root());
+
+    WIN32_FIND_DATAA found;
+    HANDLE h = FindFirstFileA(search, &found);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const sim_kind_t kind = classify(found.cFileName);
+        if (kind == KIND_NONE) continue;
+        add_item(kind, dir, found.cFileName, (int)found.nFileSizeLow);
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+}
+
+/* The card is laid out like the real one: media.c walks /sdcard, MUSIC,
+   PICTURE, VIDEO and TEXT. */
+static void rescan(void)
+{
+    const bool present = sim_vfs_card_present();
+    InterlockedExchange(&s_sd_ready, present ? 1 : 0);
+    if (!present) {
+        EnterCriticalSection(&s_lock);
+        s_pic_n = s_video_n = s_text_n = s_music_n = 0;
+        LeaveCriticalSection(&s_lock);
+        return;
+    }
+
+    EnterCriticalSection(&s_lock);
+    s_pic_n = s_video_n = s_text_n = s_music_n = 0;
+    LeaveCriticalSection(&s_lock);
+    scan_dir("");
+    scan_dir("PICTURE");
+    scan_dir("VIDEO");
+    scan_dir("TEXT");
+    scan_dir("MUSIC");
+}
+
+static int count_for_mode(int mode)
+{
+    return mode == MEDIA_VIEW_PICTURE ? s_pic_n : mode == MEDIA_VIEW_VIDEO ? s_video_n : s_text_n;
+}
+
+static const sim_item_t *item_at(int mode, int index)
+{
+    const sim_item_t *list = s_pics;
+    int n = s_pic_n;
+    if (mode == MEDIA_VIEW_VIDEO) {
+        list = s_videos;
+        n = s_video_n;
+    } else if (mode == MEDIA_VIEW_TEXT) {
+        list = s_texts;
+        n = s_text_n;
+    }
+    if (n <= 0) return NULL;
+    int i = index % n;
+    if (i < 0) i += n;
+    return &list[i];
+}
+
+static void strip_extension(char *out, size_t out_size, const char *name)
+{
+    snprintf(out, out_size, "%s", name);
+    char *dot = strrchr(out, '.');
+    if (dot) *dot = '\0';
+}
+
+/* ------------------------------------------------------------ view pipeline */
+
+static void publish_view(int back, int width, int height, const char *detail)
+{
+    EnterCriticalSection(&s_lock);
+    s_front = back;
+    s_serial[back] = ++s_serial_next;
+    s_frame_id = s_serial_next;
+    s_w = width;
+    s_h = height;
+    if (detail) snprintf(s_detail, sizeof(s_detail), "%s", detail);
+    LeaveCriticalSection(&s_lock);
+}
+
+static void paint_view_title(void)
+{
+    EnterCriticalSection(&s_lock);
+    const int mode = s_mode;
+    const int index = s_index[mode];
+    int width = s_box_w - SIM_TITLE_VIEW_INSET;
+    if (width < SIM_TITLE_MIN_W) width = SIM_TITLE_MIN_W;
+    if (width > SIM_TITLE_MAX_W) width = SIM_TITLE_MAX_W;
+    const sim_item_t *item = item_at(mode, index);
+    LeaveCriticalSection(&s_lock);
+
+    const int back = (s_vtitle_front == 0) ? 1 : 0;
+    char text[SIM_NAME_LEN];
+    if (item) strip_extension(text, sizeof(text), item->name);
+    else snprintf(text, sizeof(text), "No SD card");
+
+    text_render_title_block(s_vtitle[back], width, SIM_TITLE_VIEW_H, text);
+
+    EnterCriticalSection(&s_lock);
+    s_vtitle_front = back;
+    s_vtitle_w = width;
+    s_vtitle_id++;
+    s_vtitle_dirty = 0;
+    LeaveCriticalSection(&s_lock);
+}
+
+/* Decodes whatever the current (mode, index, page, box) asks for and publishes
+   it. Runs on the media thread only. */
+static void decode_current(void)
+{
+    EnterCriticalSection(&s_lock);
+    const int mode = s_mode;
+    const int index = s_index[mode];
+    const int page = s_page;
+    const int box_w = s_box_w;
+    const int box_h = s_box_h;
+    const uint16_t *front_pixels = s_front >= 0 ? s_buf[s_front] : NULL;
+    s_dirty = 0;
+    LeaveCriticalSection(&s_lock);
+
+    const int count = count_for_mode(mode);
+    const sim_item_t *item = item_at(mode, index);
+    if (!item) {
+        EnterCriticalSection(&s_lock);
+        snprintf(s_detail, sizeof(s_detail), "%s",
+                 mode == MEDIA_VIEW_PICTURE ? "No pics" : mode == MEDIA_VIEW_VIDEO ? "No video" : "No text");
+        LeaveCriticalSection(&s_lock);
+        return;
+    }
+
+    /* Never draw over the buffer the UI is still showing. A picture file may be
+       the only thing on the card, so when both buffers are bound this pass gives
+       up and the next 200 ms refresh (which rebinds or reports -1) retries. */
+    int back = (s_front == 0) ? 1 : 0;
+    EnterCriticalSection(&s_lock);
+    const int serial_back = s_serial[back];
+    const bool front_bound = front_pixels && s_bound >= 0 && s_serial[s_front] == s_bound;
+    LeaveCriticalSection(&s_lock);
+    if (serial_back == s_bound && front_bound) {
+        EnterCriticalSection(&s_lock);
+        s_dirty = 1;
+        LeaveCriticalSection(&s_lock);
+        return;
+    }
+
+    char info[72] = { 0 };
+    int width = 0;
+    int height = 0;
+    int pages = 1;
+    bool ok = false;
+    InterlockedExchange(&s_progress, 0);
+
+    if (mode == MEDIA_VIEW_TEXT) {
+        ok = text_render_file(item->vpath, page, s_buf[back], box_w, box_h, &pages, info, sizeof(info));
+        width = box_w;
+        height = box_h;
+    } else if (mode == MEDIA_VIEW_VIDEO) {
+        /* No AVI decoder here: the picture list stands in for the MJPEG frames. */
+        const sim_item_t *frame_item = item_at(MEDIA_VIEW_PICTURE, s_video_frames);
+        if (frame_item) {
+            ok = image_decode_file(frame_item->vpath, s_buf[back], box_w, box_h, &width, &height, info, sizeof(info));
+        }
+    } else {
+        ok = image_decode_file(item->vpath, s_buf[back], box_w, box_h, &width, &height, info, sizeof(info));
+    }
+    InterlockedExchange(&s_progress, -1);
+
+    EnterCriticalSection(&s_lock);
+    const bool still_wanted = s_mode == mode;
+    if (mode == MEDIA_VIEW_TEXT && pages > 0) s_pages = pages;
+    LeaveCriticalSection(&s_lock);
+    if (!still_wanted) {
+        /* The mode changed while decoding: publish nothing, the new pass is queued. */
+        EnterCriticalSection(&s_lock);
+        s_dirty = 1;
+        LeaveCriticalSection(&s_lock);
+        return;
+    }
+
+    if (!ok) {
+        EnterCriticalSection(&s_lock);
+        snprintf(s_detail, sizeof(s_detail), "Cannot decode %d/%d", (index % count) + 1, count);
+        LeaveCriticalSection(&s_lock);
+        return;
+    }
+
+    if (mode == MEDIA_VIEW_TEXT) {
+        char detail[72];
+        snprintf(detail, sizeof(detail), "Ready %d/%d p.%d/%d", (index % count) + 1, count, page + 1, pages);
+        publish_view(back, width, height, detail);
+    } else {
+        char detail[72];
+        snprintf(detail, sizeof(detail), "%s %d/%d", mode == MEDIA_VIEW_VIDEO ? "Playing" : "Ready",
+                 (index % count) + 1, count);
+        publish_view(back, width, height, detail);
+    }
+    paint_view_title();
+}
+
+/* ------------------------------------------------------------ audio pipeline */
+
+static void paint_audio_title(void)
+{
+    EnterCriticalSection(&s_lock);
+    const int index = s_a_index;
+    const int width = s_title_req_w;
+    const int height = s_title_req_h;
+    const int music_n = s_music_n;
+    char text[SIM_NAME_LEN];
+    if (music_n > 0) {
+        int i = index % music_n;
+        if (i < 0) i += music_n;
+        strip_extension(text, sizeof(text), s_music[i].name);
+    } else {
+        snprintf(text, sizeof(text), "No SD card");
+    }
+    LeaveCriticalSection(&s_lock);
+
+    const int back = (s_atitle_front == 0) ? 1 : 0;
+    const int used_h = text_render_title_block(s_atitle[back], width, height, text);
+
+    EnterCriticalSection(&s_lock);
+    s_atitle_front = back;
+    s_atitle_w = width;
+    s_atitle_h = used_h > 0 ? used_h : height;
+    s_atitle_id++;
+    snprintf(s_a_title_text, sizeof(s_a_title_text), "%s", text);
+    s_atitle_dirty = 0;
+    LeaveCriticalSection(&s_lock);
+}
+
+/* ------------------------------------------------------- audio playback state
+   The state machine below is media.c's audio path: an index and a 0/1/2 state the
+   UI shows, the decoder's own position and duration as the published progress, and
+   the speaker keyed off the state so a pause stops the feed promptly while the PCM
+   already buffered stays put. The decoder is the firmware's own audio_dec.c
+   (minimp3 / dr_flac / WAV), compiled into the simulator unchanged. */
+
+static void set_audio_detail(const char *format, ...)
+{
+    char text[64];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    EnterCriticalSection(&s_lock);
+    snprintf(s_a_detail, sizeof(s_a_detail), "%s", text);
+    LeaveCriticalSection(&s_lock);
+}
+
+static int audio_count(void)
+{
+    EnterCriticalSection(&s_lock);
+    const int count = s_music_n;
+    LeaveCriticalSection(&s_lock);
+    return count;
+}
+
+static void set_audio_state(int state)
+{
+    EnterCriticalSection(&s_lock);
+    s_a_state = state;
+    LeaveCriticalSection(&s_lock);
+    audio_hw_set_active(state == 1);
+}
+
+/* The decoder handle belongs to media_proc, so the UI-visible numbers travel as a
+   snapshot: refreshed after every command and at the end of every media pass. */
+static void publish_audio_progress(void)
+{
+    const int position = s_audio ? audio_file_position_ms(s_audio) : 0;
+    const int duration = s_audio ? audio_file_duration_ms(s_audio) : 0;
+    EnterCriticalSection(&s_lock);
+    s_a_position_ms = position;
+    s_a_duration_ms = duration;
+    LeaveCriticalSection(&s_lock);
+}
+
+static void close_audio(void)
+{
+    if (s_audio) {
+        audio_file_close(s_audio);
+        s_audio = NULL;
+    }
+    EnterCriticalSection(&s_lock);
+    s_a_position_ms = 0;
+    s_a_duration_ms = 0;
+    LeaveCriticalSection(&s_lock);
+}
+
+/* `flush` says whether the audio already buffered belongs to a stream the user is
+   done with (it does for a track they picked: waiting it out would be heard as the
+   old song playing on) or to the tail of the track that just ended (it does not). */
+static bool open_audio_index(int index, bool flush)
+{
+    close_audio();
+    /* Armed, not done: the buffered PCM keeps playing while the new file is opened
+       and its first frame decoded -- on a slow card that is where the producer
+       stalls, and the device queue has to cover it. */
+    if (flush) s_a_flush_pending = 1;
+    audio_hw_reset_stream();
+
+    char path[SIM_PATH_LEN];
+    int count = 0;
+    EnterCriticalSection(&s_lock);
+    count = s_music_n;
+    if (count > 0) {
+        if (index < 0) index = count - 1;
+        if (index >= count) index = 0;
+        s_a_index = index;
+        snprintf(path, sizeof(path), "%s", s_music[index].vpath);
+        /* The title is drawn by the next media pass, not here: the same thread feeds
+           the speaker, so every millisecond spent drawing before the first PCM is
+           pulled is a millisecond the device queue has to cover. */
+        s_atitle_dirty = 1;
+    }
+    LeaveCriticalSection(&s_lock);
+    if (count <= 0 || !media_sd_ready() || !audio_hw_ok()) return false;
+
+    s_audio = audio_file_open(path);
+    /* Success publishes the fresh duration, failure zeroes the progress that
+       belonged to the track just closed. */
+    publish_audio_progress();
+    if (!s_audio) {
+        set_audio_detail("Cannot open");
+        /* The decoder only says "no"; the mapped host path and errno say why (a
+           missing file, a path the ANSI API cannot express, a decoder that refused
+           the container). */
+        printf("W (box3_media) open_audio_index: cannot open \"%s\" (host \"%s\"): errno=%d\n", path,
+               sim_vfs_host_path(path), errno);
+        return false;
+    }
+    /* The UI's total time now comes from the decoder (frames / rate for WAV and
+       FLAC, the frame bitrate for MP3) instead of the size / 128 kbps guess that
+       made the displayed length wrong. Logged here so it can be checked against an
+       outside measurement without reading pixels off the screen. */
+    printf("I (box3_media) open_audio_index: track %d/%d \"%s\" -> %d ms\n", count > 0 ? (s_a_index % count) + 1 : 0,
+           count, path, audio_file_duration_ms(s_audio));
+    return true;
+}
+
+static void audio_slice(void)
+{
+    if (s_a_state != 1) return;
+    if (!s_audio && !open_audio_index(s_a_index, true)) {
+        set_audio_state(0);
+        return;
+    }
+    static int16_t pcm[1152 * 2];
+    int channels = 0;
+    int hz = 0;
+    const int frames = audio_file_pull(s_audio, pcm, 1152, &channels, &hz);
+    if (frames > 0 && channels > 0 && hz > 0) {
+        static int logged_index = -1;
+        if (logged_index != s_a_index) {
+            logged_index = s_a_index;
+            printf("I (box3_media) audio_slice: %d Hz, %d ch, first pull %d frames\n", hz, channels, frames);
+        }
+        /* A jump drops the old track here, with its replacement already in hand, so
+           the switch costs the device queue's 93 ms instead of the file-open time. */
+        if (s_a_flush_pending) {
+            s_a_flush_pending = 0;
+            audio_hw_flush_output();
+        }
+        audio_hw_write(pcm, frames, channels, hz);
+        const int count = audio_count();
+        if (count > 0) set_audio_detail("Playing %d/%d", (s_a_index % count) + 1, count);
+        return;
+    }
+    if (frames == 0) {
+        const int count = audio_count();
+        if (!audio_file_finished(s_audio)) {
+            /* The decoder stopped before the end of the file: advancing would
+               silently walk through the playlist, so report and stop instead. */
+            set_audio_detail("Cannot decode %d/%d", count > 0 ? (s_a_index % count) + 1 : 0, count);
+            printf("W (box3_media) audio_slice: decoder stopped before the end of the file\n");
+            set_audio_state(0);
+            return;
+        }
+        /* Natural end of a track: the next one is appended behind the audio still
+           queued for this one, so the playlist is seamless and nothing is dropped. */
+        EnterCriticalSection(&s_lock);
+        const int next = s_music_n > 0 ? (s_a_index + 1) % s_music_n : 0;
+        LeaveCriticalSection(&s_lock);
+        if (!open_audio_index(next, false)) set_audio_state(0);
+    }
+}
+
+static void take_audio_cmd(void)
+{
+    const int cmd = (int)InterlockedExchange(&s_audio_cmd, 0);
+    if (cmd == 0) return;
+    if (!media_sd_ready()) {
+        /* Consumed and refused: leaving the command set for a card that shows up
+           later would replay it against a catalog the user never saw. */
+        set_audio_detail("%s", "No SD card");
+        return;
+    }
+    if (!audio_hw_ok()) {
+        set_audio_detail("%s", "Speaker offline");
+        return;
+    }
+    const int count = audio_count();
+    if (count <= 0) {
+        set_audio_detail("%s", "No music");
+        return;
+    }
+    if (cmd == 2 || cmd == 3) {
+        EnterCriticalSection(&s_lock);
+        const int index = s_a_index;
+        LeaveCriticalSection(&s_lock);
+        const int delta = cmd == 2 ? 1 : count - 1;
+        const bool was_playing = s_a_state == 1;
+        /* The user asked for this track: drop what is queued for the old one instead
+           of playing it on for another ring's worth. */
+        open_audio_index((index + delta) % count, true);
+        set_audio_state(was_playing && s_audio ? 1 : 0);
+        if (!was_playing) set_audio_detail("Ready %d/%d", (s_a_index % count) + 1, count);
+        return;
+    }
+    if (s_a_state == 1) {
+        set_audio_state(2);
+        set_audio_detail("Paused %d/%d", (s_a_index % count) + 1, count);
+    } else if (s_audio) {
+        set_audio_state(1);
+    } else if (open_audio_index(s_a_index, true)) {
+        set_audio_state(1);
+    }
+}
+
+/* ------------------------------------------------------------------ thread */
+
+static DWORD WINAPI media_proc(LPVOID param)
+{
+    (void)param;
+    int64_t last = esp_timer_get_time();
+    int64_t last_scan = last;
+    int64_t last_video = last;
+    int last_audio_index = -1;
+    int last_mode = -1;
+
+    while (InterlockedCompareExchange(&s_run, 1, 1)) {
+        const int64_t now = esp_timer_get_time();
+
+        if (now - last_scan >= 1000000) {
+            last_scan = now;
+            rescan();
+        }
+
+        /* Command -> progress -> speaker, in media.c's order: a play request lands
+           before the pass publishes anything, and the decode work below cannot make
+           a command wait for it. */
+        take_audio_cmd();
+        publish_audio_progress();
+
+        EnterCriticalSection(&s_lock);
+        const bool need_decode = s_armed && s_dirty != 0;
+        const bool need_view_title = s_vtitle_dirty != 0;
+        bool need_video_frame = false;
+        if (s_armed && s_mode == MEDIA_VIEW_VIDEO && !s_video_paused && s_pic_n > 0 &&
+            now - last_video >= SIM_VIDEO_FRAME_US) {
+            last_video = now;
+            s_video_frames++;
+            need_video_frame = true;
+        }
+        const bool audio_changed = s_a_index != last_audio_index;
+        if (audio_changed) {
+            last_audio_index = s_a_index;
+            s_atitle_dirty = 1;
+        }
+        const bool need_audio_title = s_atitle_dirty != 0;
+        const bool mode_changed = s_mode != last_mode;
+        const int audio_state = s_a_state;
+        last_mode = s_mode;
+        LeaveCriticalSection(&s_lock);
+
+        if (need_audio_title || mode_changed) paint_audio_title();
+        if (need_view_title) paint_view_title();
+        if (need_decode || need_video_frame) decode_current();
+        if (audio_state == 1) audio_slice();
+
+        /* The board's media task delays 1 ms while audio is playing and 20 ms
+           otherwise; the host's picture decode is far quicker than the board's, so
+           the idle cadence stays at the 15 ms this simulator has always used. */
+        Sleep(audio_state == 1 ? 1 : 15);
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ public */
+
+void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
+{
+    (void)bus;
+    (void)aw;
+    InitializeCriticalSection(&s_lock);
+
+    for (int i = 0; i < 2; i++) {
+        s_buf[i] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, 0);
+        s_vtitle[i] = heap_caps_malloc(SIM_TITLE_MAX_W * SIM_TITLE_VIEW_H * 2, 0);
+        s_atitle[i] = heap_caps_malloc(SIM_TITLE_MAX_W * SIM_TITLE_MAX_H * 2, 0);
+        if (!s_buf[i] || !s_vtitle[i] || !s_atitle[i]) {
+            printf("E (box3_sim) media buffers were not allocated\n");
+            return;
+        }
+    }
+
+    /* The board brings the codec up first and its media task reports "Speaker
+       offline" when that fails; the host opens the default output device the same
+       way, through the same audio_hw_* contract. */
+    const bool speaker_ok = audio_hw_init(NULL, NULL);
+    if (speaker_ok) audio_hw_set_volume(s_volume);
+
+    rescan();
+    paint_audio_title();
+    paint_view_title();
+    /* media.c's order: the card mount publishes Ready / No music after the codec
+       attempt, so "Speaker offline" only survives while there is no card to report. */
+    EnterCriticalSection(&s_lock);
+    const int count = s_music_n;
+    const bool card = s_sd_ready != 0;
+    LeaveCriticalSection(&s_lock);
+    if (!card) set_audio_detail("%s", "No SD card");
+    else if (count > 0) set_audio_detail("Ready %d/%d", 1, count);
+    else set_audio_detail("%s", "No music");
+
+    printf("box3_sim: fake card has %d pics, %d texts, %d videos, %d tracks\n", s_pic_n, s_text_n, s_video_n,
+           s_music_n);
+
+    InterlockedExchange(&s_run, 1);
+    s_thread = CreateThread(NULL, 32768, media_proc, NULL, 0, NULL);
+}
+
+bool media_sd_ready(void) { return InterlockedCompareExchange(&s_sd_ready, 0, 0) != 0; }
+
+/* The speaker is part of "can this play at all", which is what the settings page and
+   the frame header read. */
+bool media_audio_hw_ready(void) { return audio_hw_ok(); }
+
+void media_sd_summary(char *buffer, size_t length)
+{
+    if (!buffer || length == 0) return;
+    if (!media_sd_ready()) {
+        snprintf(buffer, length, "no card");
+        return;
+    }
+    EnterCriticalSection(&s_lock);
+    snprintf(buffer, length, "%da %dp %dv %dt", s_music_n, s_pic_n, s_video_n, s_text_n);
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_audio_info(media_audio_info_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    EnterCriticalSection(&s_lock);
+    out->state = s_a_state;
+    out->index = s_a_index;
+    out->count = s_music_n;
+    /* The decoder handle belongs to media_proc, so these are the snapshots it
+       publishes, never a live read of a file it may already have closed. */
+    out->position_ms = s_a_position_ms;
+    out->duration_ms = s_a_duration_ms;
+    out->title_id = s_atitle_id;
+    out->title_pixels = s_atitle_front >= 0 ? s_atitle[s_atitle_front] : NULL;
+    out->title_w = s_atitle_w;
+    out->title_h = s_atitle_h;
+    snprintf(out->title, sizeof(out->title), "%s", s_a_title_text);
+    snprintf(out->detail, sizeof(out->detail), "%s", s_a_detail[0] ? s_a_detail : "Ready");
+    LeaveCriticalSection(&s_lock);
+}
+
+bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
+{
+    if (!dst) return false;
+    EnterCriticalSection(&s_lock);
+    const int front = s_atitle_front;
+    const int width = s_atitle_w;
+    const int height = s_atitle_h;
+    const int id = s_atitle_id;
+    const bool fits = front >= 0 && width >= 1 && height >= 1 && width <= dst_cap_w && height <= dst_cap_h;
+    if (fits) memcpy(dst, s_atitle[front], (size_t)width * (size_t)height * sizeof(uint16_t));
+    LeaveCriticalSection(&s_lock);
+    if (!fits) return false;
+    if (out_w) *out_w = width;
+    if (out_h) *out_h = height;
+    if (out_id) *out_id = id;
+    return true;
+}
+
+/* Commands are consumed by the media pass, exactly like media.c's cmd_audio: the UI
+   callback must not touch the decoder handle the pass owns. */
+void media_audio_toggle(void) { InterlockedExchange(&s_audio_cmd, 1); }
+void media_audio_next(void) { InterlockedExchange(&s_audio_cmd, 2); }
+void media_audio_prev(void) { InterlockedExchange(&s_audio_cmd, 3); }
+
+void media_audio_set_volume(int percent)
+{
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    EnterCriticalSection(&s_lock);
+    s_volume = percent;
+    LeaveCriticalSection(&s_lock);
+    /* No bus and no driver state to reach on the host: the gain is applied when the
+       PCM is handed to waveOut, so the UI thread may set it directly. It only ever
+       scales this process's samples -- the machine's own volume and mute are not
+       touched. */
+    audio_hw_set_volume(percent);
+}
+
+int media_audio_volume(void) { return s_volume; }
+
+void media_title_area(int width, int height)
+{
+    if (width < SIM_TITLE_MIN_W) width = SIM_TITLE_MIN_W;
+    if (width > SIM_TITLE_MAX_W) width = SIM_TITLE_MAX_W;
+    if (height < SIM_TITLE_MIN_H) height = SIM_TITLE_MIN_H;
+    if (height > SIM_TITLE_MAX_H) height = SIM_TITLE_MAX_H;
+    EnterCriticalSection(&s_lock);
+    s_title_req_w = width;
+    s_title_req_h = height;
+    s_atitle_dirty = 1;
+    LeaveCriticalSection(&s_lock);
+}
+
+media_view_t media_view_get(void)
+{
+    EnterCriticalSection(&s_lock);
+    const int mode = s_mode;
+    LeaveCriticalSection(&s_lock);
+    return (media_view_t)mode;
+}
+
+void media_view_info(media_view_info_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    EnterCriticalSection(&s_lock);
+    out->mode = (media_view_t)s_mode;
+    out->index = s_index[s_mode];
+    out->count = count_for_mode(s_mode);
+    out->page = s_page;
+    out->pages = s_pages;
+    out->playing = s_mode == MEDIA_VIEW_VIDEO && !s_video_paused;
+    out->paused = s_mode == MEDIA_VIEW_VIDEO && s_video_paused;
+    out->frame_id = s_frame_id;
+    out->width = s_w;
+    out->height = s_h;
+    out->pixels = s_front >= 0 ? s_buf[s_front] : NULL;
+    out->title_id = s_vtitle_id;
+    out->title_pixels = s_vtitle_front >= 0 ? s_vtitle[s_vtitle_front] : NULL;
+    out->title_w = s_vtitle_w;
+    out->title_h = SIM_TITLE_VIEW_H;
+    out->progress = InterlockedCompareExchange(&s_progress, 0, 0);
+    snprintf(out->detail, sizeof(out->detail), "%s", s_detail[0] ? s_detail : "Opening SD...");
+    LeaveCriticalSection(&s_lock);
+}
+
+bool media_view_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
+{
+    if (!dst) return false;
+    EnterCriticalSection(&s_lock);
+    const int front = s_vtitle_front;
+    const int width = s_vtitle_w;
+    const int id = s_vtitle_id;
+    const bool fits = front >= 0 && width >= 1 && width <= dst_cap_w && SIM_TITLE_VIEW_H <= dst_cap_h;
+    if (fits) memcpy(dst, s_vtitle[front], (size_t)width * SIM_TITLE_VIEW_H * sizeof(uint16_t));
+    LeaveCriticalSection(&s_lock);
+    if (!fits) return false;
+    if (out_w) *out_w = width;
+    if (out_h) *out_h = SIM_TITLE_VIEW_H;
+    if (out_id) *out_id = id;
+    return true;
+}
+
+void media_view_request(int width, int height)
+{
+    if (width < 16) width = 16;
+    if (height < 16) height = 16;
+    if (width > MEDIA_MAX_W) width = MEDIA_MAX_W;
+    if (height > MEDIA_MAX_H) height = MEDIA_MAX_H;
+    EnterCriticalSection(&s_lock);
+    s_box_w = width;
+    s_box_h = height;
+    s_armed = 1;
+    s_dirty = 1;
+    s_vtitle_dirty = 1;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_view_step(int delta)
+{
+    EnterCriticalSection(&s_lock);
+    const int mode = s_mode;
+    const int count = count_for_mode(mode);
+    if (count > 0) {
+        s_index[mode] += delta >= 0 ? 1 : -1;
+        if (s_index[mode] < 0) s_index[mode] += count;
+        if (s_index[mode] >= count) s_index[mode] -= count;
+    }
+    if (mode == MEDIA_VIEW_TEXT) s_page = 0;
+    s_video_paused = 0;
+    s_dirty = 1;
+    s_vtitle_dirty = 1;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_view_cycle(void)
+{
+    EnterCriticalSection(&s_lock);
+    s_mode = (s_mode + 1) % 3;
+    s_page = 0;
+    s_dirty = 1;
+    s_vtitle_dirty = 1;
+    if (s_mode == MEDIA_VIEW_VIDEO) s_video_paused = 0;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_view_page(int delta)
+{
+    EnterCriticalSection(&s_lock);
+    s_page += delta >= 0 ? 1 : -1;
+    if (s_page < 0) s_page = 0;
+    s_dirty = 1;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_view_play_toggle(void)
+{
+    EnterCriticalSection(&s_lock);
+    if (s_mode == MEDIA_VIEW_VIDEO) s_video_paused = !s_video_paused;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_view_halt(void)
+{
+    EnterCriticalSection(&s_lock);
+    s_armed = 0;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_view_bound(int frame_id)
+{
+    EnterCriticalSection(&s_lock);
+    s_bound = frame_id;
+    LeaveCriticalSection(&s_lock);
+}
+
+/* ---- hooks the real decoders call back into ---- */
+
+void media_decode_progress(int percent) { InterlockedExchange(&s_progress, percent); }
+
+bool media_should_yield(void) { return false; }
+
+void media_idle_slice(void) {}

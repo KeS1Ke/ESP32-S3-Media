@@ -60,6 +60,25 @@ LVGL is pinned in `main/idf_component.yml`. The two campus illustrations are alr
 
 Everything in this repository marked "on hardware" or "measured" was collected in two batches, 2026-09-27…09-30 and 2026-10-07, both with a board attached.
 
+## Run it without hardware
+
+[`simulator/`](simulator/README.md) builds the same UI for the host: it compiles the **real**
+`components/ui` and the real picture/text/audio decoders, replacing only the board layer, the SD
+card and the audio output. It renders into a 320×240 window served over HTTP — the screenshots above
+were produced that way.
+
+```powershell
+cd simulator
+python gen_assets.py            # bitmaps -> host_assets.c
+python seed_sdcard.py           # build a virtual SD card
+cmd /c build_sim.bat            # MSVC; first run ~3 minutes, then seconds
+python web\sim_server.py --port 8731
+```
+
+`simulator/README.md` is explicit about what it can and cannot verify — media-task concurrency,
+AVI playback, SD/FatFS and I²C/SPI timing are on the "cannot" list, those need the board. Its build
+outputs and the sample SD card are gitignored (the sample music is not ours to redistribute).
+
 ## License
 
 The firmware's own source is **MIT** — see [`LICENSE`](LICENSE).

@@ -60,6 +60,24 @@ LVGL 版本钉在 `main/idf_component.yml`。两张校园插画已经放在 `ass
 
 本仓库标"实机／实测"的数据分两批采集：2026-09-27～09-30 与 2026-10-07，两批都有开发板在手。
 
+## 没有硬件也能跑
+
+[`simulator/`](simulator/README.md) 在主机上编出同一套界面：它编译的是**真实的** `components/ui`
+与真实图片/文本/音频解码器，只替换板级、SD 卡与音频输出。它把画面渲染成 320×240 的窗口、用 HTTP 提供，
+上面那些截图就是这么来的。
+
+```powershell
+cd simulator
+python gen_assets.py            # 素材 -> host_assets.c
+python seed_sdcard.py           # 造一张虚拟 SD 卡
+cmd /c build_sim.bat            # MSVC；首次约 3 分钟，之后十几秒
+python web\sim_server.py --port 8731
+```
+
+`simulator/README.md` 明确写了它能验什么、**不能**验什么——media 任务的并发、AVI 播放、SD/FatFS
+与 I²C/SPI 时序都在"不能"那一列，那些必须上板。它的编译产物与示例 SD 卡都不入库
+（里面的示例音乐不属于本项目，不便再分发）。
+
 ## 许可
 
 固件自身源码采用 **MIT**，见 [`LICENSE`](LICENSE)。
