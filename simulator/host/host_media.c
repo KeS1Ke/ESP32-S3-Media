@@ -8,10 +8,7 @@
    MJPEG-ish frames, which is enough to exercise the frame handshake. */
 #include "media.h"
 #include "media_internal.h"
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
+#include "host_os.h"
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -114,7 +111,7 @@ static bool ext_is(const char *name, const char *const *exts, int count)
     const char *dot = strrchr(name, '.');
     if (!dot) return false;
     for (int i = 0; i < count; i++) {
-        if (_stricmp(dot, exts[i]) == 0) return true;
+        if (host_strcasecmp(dot, exts[i]) == 0) return true;
     }
     return false;
 }
@@ -157,8 +154,8 @@ static void add_item(sim_kind_t kind, const char *dir, const char *name, int siz
 static void scan_dir(const char *dir)
 {
     char search[SIM_PATH_LEN + 8];
-    if (dir && dir[0]) snprintf(search, sizeof(search), "%s\\%s\\*", sim_vfs_root(), dir);
-    else snprintf(search, sizeof(search), "%s\\*", sim_vfs_root());
+    if (dir && dir[0]) snprintf(search, sizeof(search), "%s/%s/*", sim_vfs_root(), dir);
+    else snprintf(search, sizeof(search), "%s/*", sim_vfs_root());
 
     WIN32_FIND_DATAA found;
     HANDLE h = FindFirstFileA(search, &found);

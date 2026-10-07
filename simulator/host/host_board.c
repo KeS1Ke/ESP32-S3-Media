@@ -5,10 +5,7 @@
    orientation buttons (host_sim_set_orientation); the rotation debounce stays in
    ui_shell.c, so the simulator exercises the same logic the board runs. */
 #include "board.h"
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
+#include "host_os.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -214,8 +211,8 @@ static void write_frame(const int header[7])
 {
     char tmp[MAX_PATH];
     char final[MAX_PATH];
-    snprintf(tmp, sizeof(tmp), "%s\\frame.bin.tmp", host_sim_dir());
-    snprintf(final, sizeof(final), "%s\\frame.bin", host_sim_dir());
+    snprintf(tmp, sizeof(tmp), "%s/frame.bin.tmp", host_sim_dir());
+    snprintf(final, sizeof(final), "%s/frame.bin", host_sim_dir());
 
     LARGE_INTEGER freq, t0, t1;
     QueryPerformanceFrequency(&freq);
@@ -412,7 +409,7 @@ bool board_lcd_wait_idle(void) { return true; }
 
 void board_lcd_flush_wait(void) {}
 
-void *board_lcd_alloc(size_t size) { return _aligned_malloc(size, 64); }
+void *board_lcd_alloc(size_t size) { return host_aligned_alloc(64, size); }
 
 /* ---- touch ---- */
 

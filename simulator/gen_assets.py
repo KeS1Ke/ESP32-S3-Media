@@ -51,13 +51,15 @@ def main() -> int:
         "   The firmware embeds assets/school-*.rgb565, assets/icons/icon-*.rgb565a8\n"
         "   and assets/vinyl/*.rgb565a8 through IDF EMBED_FILES, which yields\n"
         "   _binary_<name>_start/_end symbols one asset length apart (ui_start()\n"
-        "   asserts that difference). On the host the data goes into one named\n"
-        "   section, declared in order, and __declspec(align(1)) keeps the linker\n"
-        "   from inserting the 16-byte padding it otherwise puts in front of a\n"
-        "   153600-byte array -- without it the second asset's _end lands 15 bytes\n"
-        "   too far away. */\n"
+        "   asserts that difference). On the host the data goes into consecutive\n"
+        "   arrays with align(1) so _end - _start equals the asset length. */\n"
         "#include <stdint.h>\n\n"
-        '#pragma section("bx3assets", read)\n\n'
+        "#ifdef _MSC_VER\n"
+        '#pragma section("bx3assets", read)\n'
+        '#define BX3_ASSET __declspec(allocate("bx3assets")) __declspec(align(1))\n'
+        "#else\n"
+        "#define BX3_ASSET __attribute__((aligned(1)))\n"
+        "#endif\n\n"
     ]
     for symbol, path, expected in PAIRS:
         data = path.read_bytes()
@@ -65,7 +67,7 @@ def main() -> int:
             print(f"ERROR: {path.name} is {len(data)} bytes, expected {expected}", file=sys.stderr)
             return 1
         lines = [
-            f'__declspec(allocate("bx3assets")) __declspec(align(1)) const uint8_t _binary_{symbol}_start[{expected}] = {{'
+            f'BX3_ASSET const uint8_t _binary_{symbol}_start[{expected}] = {{'
         ]
         row = []
         for byte in data:
@@ -76,9 +78,22 @@ def main() -> int:
         if row:
             lines.append("    " + ",".join(row) + ",")
         lines.append("};")
+        # MSVC: place a 1-byte _end in the same section so (_end - _start) == size.
+        # GCC/ELF: symbol sort puts "..._end" before "..._start" in .rodata, so emit
+        # an absolute alias at start+size instead (matches IDF EMBED_FILES).
+        lines.append("#ifdef _MSC_VER")
         lines.append(
-            f'__declspec(allocate("bx3assets")) __declspec(align(1)) const uint8_t _binary_{symbol}_end[1] = {{ 0 }};'
+            f'BX3_ASSET const uint8_t _binary_{symbol}_end[1] = {{ 0 }};'
         )
+        lines.append("#else")
+        # Absolute symbol at start+size (same as IDF EMBED_FILES). One line, no escapes.
+        lines.append(
+            f'__asm__(".globl _binary_{symbol}_end");'
+        )
+        lines.append(
+            f'__asm__("_binary_{symbol}_end = _binary_{symbol}_start + {expected}");'
+        )
+        lines.append("#endif")
         parts.append("\n".join(lines) + "\n\n")
         print(f"{path.name}: {len(data)} bytes -> _binary_{symbol}_start/_end")
 
