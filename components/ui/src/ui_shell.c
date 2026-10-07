@@ -335,6 +335,14 @@ static void lvgl_tick(void *arg)
 
 void ui_start(void)
 {
+    ESP_ERROR_CHECK((size_t)(_binary_menu_bg_320x240_rgb565_end - _binary_menu_bg_320x240_rgb565_start) ==
+                            BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
+                        ? ESP_OK
+                        : ESP_ERR_INVALID_SIZE);
+    ESP_ERROR_CHECK((size_t)(_binary_menu_bg_240x320_rgb565_end - _binary_menu_bg_240x320_rgb565_start) ==
+                            BOARD_LCD_NATIVE_WIDTH * BOARD_LCD_NATIVE_HEIGHT * sizeof(uint16_t)
+                        ? ESP_OK
+                        : ESP_ERR_INVALID_SIZE);
     ESP_ERROR_CHECK((size_t)(_binary_school_320x240_rgb565_end - _binary_school_320x240_rgb565_start) ==
                             BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
                         ? ESP_OK

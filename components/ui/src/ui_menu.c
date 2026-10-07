@@ -68,22 +68,18 @@ void ui_create_menu(void)
     lv_obj_set_style_bg_grad_dir(screen, LV_GRAD_DIR_NONE, 0);
 
     static lv_image_dsc_t background;
+    /* User-supplied wallpaper (assets/menu-bg-*.rgb565); no dark wash — art is
+       already dark space and a wash muddies the accretion-disk glow. Icon tiles
+       stay readable on their own opaque squircle art. */
     ui_bind_rgb565(&background,
-                   (const uint16_t *)(ui_screen_w == BOARD_LCD_WIDTH ? _binary_school_320x240_rgb565_start
-                                                                     : _binary_school_240x320_rgb565_start),
+                   (const uint16_t *)(ui_screen_w == BOARD_LCD_WIDTH ? _binary_menu_bg_320x240_rgb565_start
+                                                                     : _binary_menu_bg_240x320_rgb565_start),
                    ui_screen_w, ui_screen_h);
     lv_obj_t *image = lv_image_create(screen);
     lv_image_set_src(image, &background);
     lv_obj_set_size(image, ui_screen_w, ui_screen_h);
     lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
     lv_obj_move_background(image);
-
-    lv_obj_t *wash = lv_obj_create(screen);
-    lv_obj_remove_style_all(wash);
-    lv_obj_set_size(wash, ui_screen_w, ui_screen_h);
-    lv_obj_set_style_bg_color(wash, lv_color_hex(UI_MENU_WASH), 0);
-    lv_obj_set_style_bg_opa(wash, LV_OPA_20, 0);
-    lv_obj_clear_flag(wash, LV_OBJ_FLAG_CLICKABLE);
 
     static const int x_offsets[4] = {-111, -37, 37, 111};
     const bool portrait = ui_screen_h > ui_screen_w;

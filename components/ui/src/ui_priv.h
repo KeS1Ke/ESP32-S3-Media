@@ -115,6 +115,11 @@ extern lv_obj_t *ui_home_titles[4];
 extern bool ui_rebuild_requested;
 extern int ui_menu_focus; /* 0..3 menu tile under key focus */
 
+extern const uint8_t _binary_menu_bg_320x240_rgb565_start[];
+extern const uint8_t _binary_menu_bg_320x240_rgb565_end[];
+extern const uint8_t _binary_menu_bg_240x320_rgb565_start[];
+extern const uint8_t _binary_menu_bg_240x320_rgb565_end[];
+
 extern const uint8_t _binary_school_320x240_rgb565_start[];
 extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];

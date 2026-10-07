@@ -7,8 +7,9 @@ Three other things are **not** covered by that MIT grant and are listed here ins
 - **bundled third-party source** under `components/media/third_party/` — each file keeps its own
   permissive licence (they are all public-domain or MIT-class, so they are MIT-compatible);
 - **bitmap fonts** shipped with the firmware and on the SD card;
-- **artwork** — one CC BY 3.0 illustration that carries an attribution requirement, plus two sets of
-  generated images that are ours and need no attribution.
+- **artwork** — one CC BY 3.0 illustration (gallery placeholder) that carries an attribution requirement,
+  a user-supplied menu wallpaper that is local-only (not under CC / not redistributable from this repo),
+  plus two sets of generated images that are ours and need no attribution.
 
 Chinese version: [`LICENSING.zh-CN.md`](LICENSING.zh-CN.md).
 
@@ -38,6 +39,19 @@ copy compiled from source here rather than to a second copy. That rename is the 
 | `sdcard/SYSTEM/FONT/UNIGBK.BIN` | Derived from FatFS `cc936.c` (ChaN, permissive) | Exported from FatFS's `uni2oem` / `oem2uni` tables: Unicode ↔ GBK, 174336 bytes. |
 | `GBK16.FON` | **not shipped with this repository** | Required on the SD card for Chinese glyphs; the firmware does not carry it and does not write it. |
 
+
+## Menu wallpaper (user-supplied, local-only)
+
+- Work: `source/menu-bg.png` — user-supplied illustration (mecha standing before a black hole / accretion disk).
+- Source: provided by the device owner for local firmware use; **not** a Creative Commons work and **not**
+  redistributable from this repository as a licensed asset.
+- Changes: denoised / sharpened / lightly CLAHE'd, then cover-cropped and converted to RGB565.
+  Landscape is `menu-bg-320x240.rgb565`. Portrait is `menu-bg-240x320.rgb565`. Both embedded images are
+  153600 bytes. Bound only by `ui_menu.c` (main menu fullscreen background).
+- Do **not** claim CC licensing for this wallpaper. Keep it out of public redistributions unless the
+  owner clears the rights separately. The older `school-*.rgb565` campus art remains embedded for the
+  Gallery placeholder and stays under CC BY 3.0 (see above).
+
 ## Anime school background
 
 - Work: `source/school.png` by Homunculus, “Anime School Background”
@@ -45,7 +59,8 @@ copy compiled from source here rather than to a second copy. That rename is the 
 - License: Creative Commons Attribution 3.0 Unported (CC BY 3.0), https://creativecommons.org/licenses/by/3.0/
 - Changes: resized and converted to RGB565. Landscape is `school-320x240.rgb565`. Portrait is `school-240x320.rgb565`. Both embedded images are 153600 bytes.
 
-The attribution and license above apply to the retained source PNG and both converted RGB565 images. Firmware docs: `docs/构建与素材.md`.
+The attribution and license above apply to the retained source PNG and both converted RGB565 images
+(still embedded for the Gallery demo image; the main menu uses `menu-bg-*` instead). Firmware docs: `docs/构建与素材.md`.
 
 ## Menu icons
 

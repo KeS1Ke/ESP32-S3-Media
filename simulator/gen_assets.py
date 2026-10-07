@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Generate host_assets.c: every bitmap the UI embeds -- the two campus
-illustrations, the four menu icons, and the Audio page's vinyl disc plus its four
+"""Generate host_assets.c: every bitmap the UI embeds -- menu wallpaper,
+campus gallery placeholders, the four menu icons, and the Audio page's vinyl disc plus its four
 transport glyphs -- as plain C arrays. The firmware gets these symbols from IDF's
 EMBED_FILES; on the host they have to exist as real objects,
 and the UI's startup asserts their exact size.
@@ -31,6 +31,8 @@ TRANSPORT_EDGE = 24
 TRANSPORT_ICONS = ("prev", "play", "pause", "next")
 
 PAIRS = [
+    ("menu_bg_320x240_rgb565", ASSETS / "menu-bg-320x240.rgb565", 320 * 240 * 2),
+    ("menu_bg_240x320_rgb565", ASSETS / "menu-bg-240x320.rgb565", 240 * 320 * 2),
     ("school_320x240_rgb565", ASSETS / "school-320x240.rgb565", 320 * 240 * 2),
     ("school_240x320_rgb565", ASSETS / "school-240x320.rgb565", 240 * 320 * 2),
     *[(f"icon_{name}_rgb565a8", ASSETS / "icons" / f"icon-{name}.rgb565a8", ICON_BYTES) for name in ICONS],
