@@ -3,19 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Ink-paper Audio: disc on paper, editorial meta, hairline volume strip.
-   Title uses ASCII label when possible; CJK falls back to media pixel copy. */
-
-enum { TRANSPORT_PREV, TRANSPORT_PLAY, TRANSPORT_PAUSE, TRANSPORT_NEXT };
-
-static const uint8_t *const transport_blob[4] = {
-    _binary_transport_prev_rgb565a8_start,
-    _binary_transport_play_rgb565a8_start,
-    _binary_transport_pause_rgb565a8_start,
-    _binary_transport_next_rgb565a8_start,
-};
-enum { SIDE_PREV, SIDE_NEXT };
-static lv_image_dsc_t side_dsc[2];
+/* Editorial Audio: hero clock, hairline meta, text transport on paper.
+   No vinyl chrome — icons were baked for dark UI and vanish on ink-paper. */
 
 static void slider_style(lv_obj_t *volume, int height)
 {
@@ -67,151 +56,89 @@ static bool ascii_name(const char *text)
     return true;
 }
 
-static void create_disc(int x, int y)
-{
-    ui_audio_progress = lv_arc_create(ui_root);
-    lv_obj_set_size(ui_audio_progress, UI_DISC_EDGE + 16, UI_DISC_EDGE + 16);
-    lv_obj_align(ui_audio_progress, LV_ALIGN_TOP_LEFT, x - 8, y - 8);
-    lv_obj_remove_flag(ui_audio_progress, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_style(ui_audio_progress, NULL, LV_PART_KNOB);
-    lv_arc_set_rotation(ui_audio_progress, 270);
-    lv_arc_set_bg_angles(ui_audio_progress, 0, 360);
-    lv_arc_set_range(ui_audio_progress, 0, 100);
-    lv_arc_set_value(ui_audio_progress, 0);
-    lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(ui_audio_progress, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(ui_audio_progress, 0, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui_audio_progress, 3, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_HAIRLINE), LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(ui_audio_progress, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui_audio_progress, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(ui_audio_progress, true, LV_PART_INDICATOR);
-
-    ui_audio_disc = lv_image_create(ui_root);
-    ui_bind_rgb565a8(&ui_audio_disc_dsc,
-                     ui_accent_cyan ? _binary_disc_132_cyan_rgb565a8_start : _binary_disc_132_rgb565a8_start,
-                     UI_DISC_EDGE, UI_DISC_EDGE);
-    lv_image_set_src(ui_audio_disc, &ui_audio_disc_dsc);
-    lv_obj_align(ui_audio_disc, LV_ALIGN_TOP_LEFT, x, y);
-    ui_entrance(ui_audio_disc, 0, 0);
-    ui_entrance(ui_audio_progress, 0, 0);
-}
-
-static void make_volume_strip(int y, int height)
-{
-    lv_obj_t *strip = ui_card(ui_root, ui_screen_w - 2 * UI_MARGIN, height);
-    lv_obj_set_pos(strip, UI_MARGIN, y);
-    lv_obj_set_style_pad_all(strip, 8, 0);
-
-    lv_obj_t *caption = ui_label(strip, "Vol", 14, UI_TEXT_MUTED);
-    lv_obj_align(caption, LV_ALIGN_LEFT_MID, 0, 0);
-
-    lv_obj_t *volume = lv_slider_create(strip);
-    lv_obj_set_size(volume, ui_screen_w - 2 * UI_MARGIN - 100, 8);
-    lv_obj_align(volume, LV_ALIGN_LEFT_MID, 36, 0);
-    slider_style(volume, 8);
-    lv_obj_add_event_cb(volume, slider_event, LV_EVENT_VALUE_CHANGED, NULL);
-
-    ui_audio_volume_label = ui_label(strip, "", 14, UI_TEXT_DIM);
-    lv_obj_align(ui_audio_volume_label, LV_ALIGN_RIGHT_MID, 0, 0);
-    ui_entrance(strip, 0, 140);
-}
-
 void ui_create_audio(void)
 {
     ui_page_header("Audio");
     ui_audio_volume = media_audio_volume();
     const bool portrait = ui_screen_h > ui_screen_w;
-    const int btn = 44;
-    const int gap = 14;
+    const int margin = UI_MARGIN;
+    const int top = UI_HEADER_H + 6;
+    const int content_w = ui_screen_w - 2 * margin;
 
-    if (portrait) {
-        create_disc((ui_screen_w - UI_DISC_EDGE) / 2, 56);
-        media_title_area(ui_screen_w - 32, 16);
+    /* Quiet progress hairline under masthead — replaces vinyl arc. */
+    ui_audio_progress = lv_bar_create(ui_root);
+    lv_obj_set_size(ui_audio_progress, content_w, 3);
+    lv_obj_set_pos(ui_audio_progress, margin, top);
+    lv_bar_set_range(ui_audio_progress, 0, 100);
+    lv_bar_set_value(ui_audio_progress, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(ui_audio_progress, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(ui_audio_progress, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(ui_audio_progress, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(ui_audio_progress, 1, LV_PART_INDICATOR);
+    ui_audio_disc = NULL;
 
-        ui_audio_title_image = lv_image_create(ui_root);
-        lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_MID, 0, 198);
-        ui_audio_title_label = ui_label(ui_root, "", 14, UI_TEXT);
-        lv_obj_set_width(ui_audio_title_label, ui_screen_w - 32);
-        lv_label_set_long_mode(ui_audio_title_label, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_text_align(ui_audio_title_label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(ui_audio_title_label, LV_ALIGN_TOP_MID, 0, 198);
-        lv_obj_add_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
+    media_title_area(content_w, portrait ? 16 : 32);
 
-        ui_audio_time_label = ui_label(ui_root, "00:00 / 00:00", 14, UI_TEXT_DIM);
-        lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_MID, 0, 218);
-        ui_audio_total_label = NULL;
-        ui_audio_status_label = NULL;
+    const int hero_y = top + 12;
+    ui_audio_time_label = ui_label(ui_root, "0:00", 30, UI_TEXT);
+    lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_LEFT, margin, hero_y);
 
-        const int y = 244;
-        ui_audio_prev_button = ui_icon_button(ui_root, &side_dsc[SIDE_PREV], transport_blob[TRANSPORT_PREV],
-                                              UI_TRANSPORT_ICON_EDGE, btn, false);
-        ui_audio_play_button = ui_icon_button(ui_root, &ui_audio_play_icon_dsc, transport_blob[TRANSPORT_PLAY],
-                                              UI_TRANSPORT_ICON_EDGE, btn, true);
-        ui_audio_next_button = ui_icon_button(ui_root, &side_dsc[SIDE_NEXT], transport_blob[TRANSPORT_NEXT],
-                                              UI_TRANSPORT_ICON_EDGE, btn, false);
-        lv_obj_align(ui_audio_prev_button, LV_ALIGN_TOP_MID, -(btn + gap), y);
-        lv_obj_align(ui_audio_play_button, LV_ALIGN_TOP_MID, 0, y);
-        lv_obj_align(ui_audio_next_button, LV_ALIGN_TOP_MID, btn + gap, y);
-        ui_audio_play_icon = lv_obj_get_child(ui_audio_play_button, 0);
+    ui_audio_total_label = ui_label(ui_root, "/ 0:00", 14, UI_TEXT_MUTED);
+    lv_obj_align(ui_audio_total_label, LV_ALIGN_TOP_LEFT, margin + 90, hero_y + 14);
 
-        make_volume_strip(ui_screen_h - UI_MARGIN - 36, 36);
-    } else {
-        create_disc(UI_MARGIN, 60);
+    const int meta_y = hero_y + (portrait ? 44 : 40);
+    ui_audio_title_image = lv_image_create(ui_root);
+    lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_LEFT, margin, meta_y);
 
-        lv_obj_t *meta = ui_card(ui_root, ui_screen_w - 176, 96);
-        lv_obj_set_pos(meta, 164, 56);
-        lv_obj_set_style_pad_all(meta, 10, 0);
-        ui_entrance(meta, 0, 40);
+    ui_audio_title_label = ui_label(ui_root, "", 14, UI_TEXT);
+    lv_obj_set_width(ui_audio_title_label, content_w);
+    lv_label_set_long_mode(ui_audio_title_label, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui_audio_title_label, LV_ALIGN_TOP_LEFT, margin, meta_y);
+    lv_obj_add_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
 
-        media_title_area(ui_screen_w - 196, 32);
+    ui_audio_status_label = ui_label(ui_root, "Opening SD...", 14, UI_TEXT_MUTED);
+    lv_obj_set_width(ui_audio_status_label, content_w);
+    lv_label_set_long_mode(ui_audio_status_label, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui_audio_status_label, LV_ALIGN_TOP_LEFT, margin, meta_y + 18);
 
-        ui_audio_title_image = lv_image_create(ui_root);
-        lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_LEFT, 174, 66);
-        ui_audio_title_label = ui_label(ui_root, "", 14, UI_TEXT);
-        lv_obj_set_width(ui_audio_title_label, ui_screen_w - 196);
-        lv_label_set_long_mode(ui_audio_title_label, LV_LABEL_LONG_DOT);
-        lv_obj_align(ui_audio_title_label, LV_ALIGN_TOP_LEFT, 174, 66);
-        lv_obj_add_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *div = ui_hairline(ui_root, content_w);
+    lv_obj_set_pos(div, margin, meta_y + 40);
 
-        ui_audio_status_label = ui_label(ui_root, "Opening SD...", 14, UI_TEXT_MUTED);
-        lv_obj_set_width(ui_audio_status_label, ui_screen_w - 196);
-        lv_label_set_long_mode(ui_audio_status_label, LV_LABEL_LONG_DOT);
-        lv_obj_align(ui_audio_status_label, LV_ALIGN_TOP_LEFT, 174, 86);
+    const int bh = portrait ? 36 : 32;
+    const int vy = ui_screen_h - margin - 36;
+    const int ty = portrait ? (meta_y + 50) : (vy - bh - 8);
+    ui_audio_prev_button = ui_button(ui_root, "Prev", 64, bh);
+    ui_audio_play_button = ui_button_primary(ui_root, "Play", 72, bh);
+    ui_audio_next_button = ui_button(ui_root, "Next", 64, bh);
+    lv_obj_set_pos(ui_audio_prev_button, margin, ty);
+    lv_obj_set_pos(ui_audio_play_button, margin + 72, ty);
+    lv_obj_set_pos(ui_audio_next_button, margin + 152, ty);
+    ui_audio_play_icon = NULL;
 
-        ui_audio_time_label = ui_label(ui_root, "0:00", 30, UI_TEXT);
-        lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_LEFT, 174, 100);
-        ui_audio_total_label = ui_label(ui_root, "/ 0:00", 14, UI_TEXT_DIM);
-        lv_obj_align(ui_audio_total_label, LV_ALIGN_TOP_LEFT, 174, 132);
+    /* Volume pinned under transport. */
+    lv_obj_t *vol_cap = ui_label(ui_root, "Volume", 14, UI_TEXT_MUTED);
+    lv_obj_align(vol_cap, LV_ALIGN_TOP_LEFT, margin, vy);
 
-        /* Keep transport inside the meta column — never spill past screen edge. */
-        const int y = 158;
-        const int tbtn = 40;
-        const int tgap = 8;
-        const int tx = 168;
-        ui_audio_prev_button = ui_icon_button(ui_root, &side_dsc[SIDE_PREV], transport_blob[TRANSPORT_PREV],
-                                              UI_TRANSPORT_ICON_EDGE, tbtn, false);
-        ui_audio_play_button = ui_icon_button(ui_root, &ui_audio_play_icon_dsc, transport_blob[TRANSPORT_PLAY],
-                                              UI_TRANSPORT_ICON_EDGE, tbtn, true);
-        ui_audio_next_button = ui_icon_button(ui_root, &side_dsc[SIDE_NEXT], transport_blob[TRANSPORT_NEXT],
-                                              UI_TRANSPORT_ICON_EDGE, tbtn, false);
-        lv_obj_set_pos(ui_audio_prev_button, tx, y);
-        lv_obj_set_pos(ui_audio_play_button, tx + tbtn + tgap, y);
-        lv_obj_set_pos(ui_audio_next_button, tx + 2 * (tbtn + tgap), y);
-        ui_audio_play_icon = lv_obj_get_child(ui_audio_play_button, 0);
+    lv_obj_t *volume = lv_slider_create(ui_root);
+    lv_obj_set_size(volume, content_w - 56, 8);
+    lv_obj_align(volume, LV_ALIGN_TOP_LEFT, margin, vy + 22);
+    slider_style(volume, 8);
+    lv_obj_add_event_cb(volume, slider_event, LV_EVENT_VALUE_CHANGED, NULL);
 
-        make_volume_strip(ui_screen_h - UI_MARGIN - 32, 32);
-    }
+    ui_audio_volume_label = ui_label(ui_root, "", 14, UI_TEXT_DIM);
+    lv_obj_align(ui_audio_volume_label, LV_ALIGN_TOP_RIGHT, -margin, vy);
 
     lv_obj_add_event_cb(ui_audio_prev_button, transport_event, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     lv_obj_add_event_cb(ui_audio_play_button, transport_event, LV_EVENT_CLICKED, (void *)(intptr_t)0);
     lv_obj_add_event_cb(ui_audio_next_button, transport_event, LV_EVENT_CLICKED, (void *)(intptr_t)1);
-    ui_entrance(ui_audio_prev_button, 0, 100);
-    ui_entrance(ui_audio_play_button, 0, 90);
+
+    ui_entrance(ui_audio_time_label, 0, 40);
+    ui_entrance(ui_audio_status_label, 0, 60);
+    ui_entrance(ui_audio_prev_button, 0, 90);
+    ui_entrance(ui_audio_play_button, 0, 100);
     ui_entrance(ui_audio_next_button, 0, 110);
 
     char volume_text[16];
@@ -244,20 +171,12 @@ static bool show_title(lv_obj_t *image, lv_image_dsc_t *desc, uint16_t *buffer, 
     return true;
 }
 
-static void dim_icon(lv_obj_t *button, bool disabled)
-{
-    lv_obj_t *icon = button ? lv_obj_get_child(button, 0) : NULL;
-    if (icon) lv_obj_set_style_opa(icon, disabled ? LV_OPA_40 : LV_OPA_COVER, 0);
-}
-
 static void refresh_transport(const media_audio_info_t *info)
 {
     const bool playing = info->state == 1;
     if (info->state != ui_audio_shown_state) {
         ui_audio_shown_state = info->state;
-        ui_bind_rgb565a8(&ui_audio_play_icon_dsc, transport_blob[playing ? TRANSPORT_PAUSE : TRANSPORT_PLAY],
-                         UI_TRANSPORT_ICON_EDGE, UI_TRANSPORT_ICON_EDGE);
-        if (ui_audio_play_icon) lv_image_set_src(ui_audio_play_icon, &ui_audio_play_icon_dsc);
+        ui_button_set_text(ui_audio_play_button, playing ? "Pause" : "Play");
     }
     const bool idle = info->count <= 0;
     if (idle) {
@@ -269,9 +188,6 @@ static void refresh_transport(const media_audio_info_t *info)
         lv_obj_remove_state(ui_audio_play_button, LV_STATE_DISABLED);
         lv_obj_remove_state(ui_audio_next_button, LV_STATE_DISABLED);
     }
-    dim_icon(ui_audio_prev_button, idle);
-    dim_icon(ui_audio_play_button, idle);
-    dim_icon(ui_audio_next_button, idle);
 }
 
 static void refresh_title(const media_audio_info_t *info)
@@ -296,15 +212,11 @@ static void refresh_title(const media_audio_info_t *info)
 
 static void refresh_audio(const media_audio_info_t *info)
 {
-    const bool portrait = ui_screen_h > ui_screen_w;
     char now[12], total[12], line[32];
     format_clock(now, sizeof(now), info->position_ms);
     format_clock(total, sizeof(total), info->duration_ms);
-    if (portrait) {
-        snprintf(line, sizeof(line), "%s / %s", now, total);
-        ui_set_text(ui_audio_time_label, line);
-    } else {
-        ui_set_text(ui_audio_time_label, now);
+    ui_set_text(ui_audio_time_label, now);
+    if (ui_audio_total_label) {
         snprintf(line, sizeof(line), "/ %s", total);
         ui_set_text(ui_audio_total_label, line);
     }
@@ -314,7 +226,7 @@ static void refresh_audio(const media_audio_info_t *info)
         int percent = (int)((int64_t)info->position_ms * 100 / info->duration_ms);
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
-        if (lv_arc_get_value(ui_audio_progress) != percent) lv_arc_set_value(ui_audio_progress, percent);
+        if (lv_bar_get_value(ui_audio_progress) != percent) lv_bar_set_value(ui_audio_progress, percent, LV_ANIM_OFF);
     }
 
     char volume_text[16];

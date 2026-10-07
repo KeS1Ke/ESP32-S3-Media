@@ -41,48 +41,55 @@ void ui_create_settings(void)
 
     const int margin = UI_MARGIN;
     const int top = UI_HEADER_H + 8;
+    const int content_w = ui_screen_w - 2 * margin;
     const bool sensor = board_accel_ready();
-    const int row_w = ui_screen_w - 2 * margin;
-    const int row_h = 52;
+    const int row_h = 44;
 
-    /* Row 1: Auto rotate — list style, not competing cards. */
-    lv_obj_t *auto_row = ui_card(ui_root, row_w, row_h);
-    lv_obj_set_pos(auto_row, margin, top);
-    lv_obj_set_style_pad_hor(auto_row, 12, 0);
-    lv_obj_set_style_pad_ver(auto_row, 8, 0);
-    lv_obj_t *auto_title = ui_label(auto_row, "Auto rotate", 14, UI_TEXT);
-    lv_obj_align(auto_title, LV_ALIGN_TOP_LEFT, 0, 0);
-    lv_obj_t *auto_note = ui_label(auto_row, sensor ? "Tilt to flip screen" : "Sensor offline", 14,
-                                   sensor ? UI_TEXT_MUTED : UI_TEXT_DIM);
-    lv_obj_align(auto_note, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    ui_settings_auto_switch = lv_switch_create(auto_row);
+    /* Same vocabulary as Home: hairline list rows, no stacked cards. */
+    lv_obj_t *t0 = ui_label(ui_root, "Auto rotate", 14, UI_TEXT);
+    lv_obj_align(t0, LV_ALIGN_TOP_LEFT, margin, top + 10);
+    lv_obj_t *n0 = ui_label(ui_root, sensor ? "Tilt to flip" : "Sensor offline", 14,
+                            sensor ? UI_TEXT_MUTED : UI_TEXT_DIM);
+    lv_obj_align(n0, LV_ALIGN_TOP_LEFT, margin, top + 26);
+
+    ui_settings_auto_switch = lv_switch_create(ui_root);
     lv_obj_set_size(ui_settings_auto_switch, 48, 26);
-    lv_obj_align(ui_settings_auto_switch, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_align(ui_settings_auto_switch, LV_ALIGN_TOP_RIGHT, -margin, top + 12);
     style_switch(ui_settings_auto_switch);
     if (ui_auto_rotate) lv_obj_add_state(ui_settings_auto_switch, LV_STATE_CHECKED);
     if (!sensor) lv_obj_add_state(ui_settings_auto_switch, LV_STATE_DISABLED);
     lv_obj_add_event_cb(ui_settings_auto_switch, switch_event, LV_EVENT_VALUE_CHANGED, NULL);
 
-    /* Row 2: Accent — Warm (terracotta) or Cool (teal). */
-    lv_obj_t *accent_row = ui_card(ui_root, row_w, row_h);
-    lv_obj_set_pos(accent_row, margin, top + row_h + 10);
-    lv_obj_set_style_pad_hor(accent_row, 12, 0);
-    lv_obj_set_style_pad_ver(accent_row, 8, 0);
-    lv_obj_t *accent_title = ui_label(accent_row, "Accent", 14, UI_TEXT);
-    lv_obj_align(accent_title, LV_ALIGN_TOP_LEFT, 0, 0);
-    lv_obj_t *accent_note = ui_label(accent_row, "Ink paper tint", 14, UI_TEXT_MUTED);
-    lv_obj_align(accent_note, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    lv_obj_t *accent_button = ui_button_primary(accent_row, ui_accent_cyan ? "Cool" : "Warm", 68, 32);
-    lv_obj_align(accent_button, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_t *div = ui_hairline(ui_root, content_w);
+    lv_obj_set_pos(div, margin, top + row_h);
+
+    lv_obj_t *t1 = ui_label(ui_root, "Accent", 14, UI_TEXT);
+    lv_obj_align(t1, LV_ALIGN_TOP_LEFT, margin, top + row_h + 10);
+    lv_obj_t *n1 = ui_label(ui_root, "Paper tint", 14, UI_TEXT_MUTED);
+    lv_obj_align(n1, LV_ALIGN_TOP_LEFT, margin, top + row_h + 26);
+
+    lv_obj_t *accent_button = ui_button_primary(ui_root, ui_accent_cyan ? "Cool" : "Warm", 64, 30);
+    lv_obj_align(accent_button, LV_ALIGN_TOP_RIGHT, -margin, top + row_h + 10);
     lv_obj_add_event_cb(accent_button, accent_event, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *rule = ui_hairline(ui_root, row_w);
-    lv_obj_align(rule, LV_ALIGN_BOTTOM_MID, 0, -36);
+    lv_obj_t *div2 = ui_hairline(ui_root, content_w);
+    lv_obj_set_pos(div2, margin, top + 2 * row_h);
 
-    lv_obj_t *device = ui_label(ui_root, "BOX3  ·  ST7789  ·  CHSC5432", 14, UI_TEXT_MUTED);
+    lv_obj_t *keys = ui_label(ui_root, "Keys", 14, UI_TEXT);
+    lv_obj_align(keys, LV_ALIGN_TOP_LEFT, margin, top + 2 * row_h + 10);
+    lv_obj_t *keymap = ui_label(ui_root, "K0 back · K1 prev · K2 next", 14, UI_TEXT_MUTED);
+    lv_obj_align(keymap, LV_ALIGN_TOP_LEFT, margin, top + 2 * row_h + 26);
+
+    lv_obj_t *rule = ui_hairline(ui_root, content_w);
+    lv_obj_align(rule, LV_ALIGN_BOTTOM_MID, 0, -34);
+
+    lv_obj_t *device = ui_label(ui_root, "BOX3 · ST7789 · CHSC5432", 14, UI_TEXT_MUTED);
     lv_obj_align(device, LV_ALIGN_BOTTOM_MID, 0, -14);
 
-    ui_entrance(auto_row, 0, 40);
-    ui_entrance(accent_row, 0, 80);
+    ui_entrance(t0, 0, 40);
+    ui_entrance(ui_settings_auto_switch, 0, 50);
+    ui_entrance(t1, 0, 70);
+    ui_entrance(accent_button, 0, 80);
+    ui_entrance(keys, 0, 100);
     ui_entrance(device, 0, 120);
 }
