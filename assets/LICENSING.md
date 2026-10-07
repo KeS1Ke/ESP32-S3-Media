@@ -33,8 +33,8 @@ copy compiled from source here rather than to a second copy. That rename is the 
 
 | File | Licence | Notes |
 | --- | --- | --- |
-| `components/media/third_party/font/jp16.bin` | Public domain | Shinonome Gothic 16 (東雲ゴシック), the Japanese 16×16 bitmap font. Note the file size differs from the SD-card copy below — see `docs/媒体.md`. |
-| `sdcard/SYSTEM/FONT/JP16.BIN` | Public domain | Same font, the copy that goes on the card. `docs/媒体.md` records it as 東雲 Gothic 16, public domain, ~265 KB. |
+| `components/media/third_party/font/jp16.bin` | Public domain | Shinonome Gothic 16 (東雲ゴシック), the Japanese 16×16 bitmap font — the copy embedded in the firmware. 272420 bytes, byte-identical to the SD-card copy below. |
+| `sdcard/SYSTEM/FONT/JP16.BIN` | Public domain | The same font, the copy that goes on the card: 272420 bytes, byte-identical to the embedded copy above. `docs/媒体.md` describes the font and its lookup order. |
 | `sdcard/SYSTEM/FONT/UNIGBK.BIN` | Derived from FatFS `cc936.c` (ChaN, permissive) | Exported from FatFS's `uni2oem` / `oem2uni` tables: Unicode ↔ GBK, 174336 bytes. |
 | `GBK16.FON` | **not shipped with this repository** | Required on the SD card for Chinese glyphs; the firmware does not carry it and does not write it. |
 

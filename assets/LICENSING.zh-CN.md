@@ -31,8 +31,8 @@
 
 | 文件 | 许可 | 备注 |
 | --- | --- | --- |
-| `components/media/third_party/font/jp16.bin` | 公有领域 | 东云 Gothic 16（東雲ゴシック）日文 16×16 点阵。注意它与下面卡上那份的字节数不同，见 `docs/媒体.md`。 |
-| `sdcard/SYSTEM/FONT/JP16.BIN` | 公有领域 | 同一字体，拷到卡上的那一份。`docs/媒体.md` 记作东云 Gothic 16、公有领域、约 265 KB。 |
+| `components/media/third_party/font/jp16.bin` | 公有领域 | 东云 Gothic 16（東雲ゴシック）日文 16×16 点阵，随固件嵌入的那一份。272420 字节，与下面卡上那份**逐字节相同**。 |
+| `sdcard/SYSTEM/FONT/JP16.BIN` | 公有领域 | 同一字体，拷到卡上的那一份：272420 字节，与上面嵌入的那份**逐字节相同**。字体本身与取字顺序见 `docs/媒体.md`。 |
 | `sdcard/SYSTEM/FONT/UNIGBK.BIN` | 由 FatFS `cc936.c` 导出（ChaN，宽松） | 从 FatFS 的 `uni2oem` / `oem2uni` 两张表导出：Unicode ↔ GBK，174336 字节。 |
 | `GBK16.FON` | **本仓库不附带** | 中文取字需要卡上有它；固件不带、也不写。 |
 
