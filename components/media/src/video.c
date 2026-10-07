@@ -317,6 +317,16 @@ bool video_play_file(const char *path, video_target_t *target)
             if (!read_full(fp, type, 4)) break;
             if (memcmp(type, "hdrl", 4) == 0) parse_header_list(fp, next, &info, 0);
             else if (memcmp(type, "movi", 4) == 0) {
+                /* WAV/FLAC clamp to 1–2 before audio_hw_write; AVI used to feed
+                   pcm[i * channels] with whatever strf claimed. A bad header
+                   (0, 3+, or garbage) skews the frame step — drop the track. */
+                if (info.aud_channels < 1 || info.aud_channels > 2) {
+                    if (info.aud_channels != 0) {
+                        ESP_LOGW(TAG, "AVI audio channels %d invalid; dropping audio", info.aud_channels);
+                    }
+                    info.aud_channels = 0;
+                    info.aud_format = 0;
+                }
                 snprintf(target->info, target->info_len, "MJPEG");
                 play_movi(fp, next, &info, target, 0);
                 played = true;
