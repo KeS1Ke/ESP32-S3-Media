@@ -67,3 +67,17 @@ bool board_accel_poll(board_orient_t *candidate);
 bool board_accel_recover(void);
 typedef void (*board_accel_changed_cb)(void);
 void board_accel_on_changed(board_accel_changed_cb callback);
+
+/* Physical keys on ESP32-S3-BOX3 / ATK_DNESP32S3B3:
+   K0 = SW1 on GPIO0 (strapping, active-low); K1/K2 = AW9523 P0_0 / P0_1
+   (schematic text; older notes disagree — see board_keys.c). */
+#define BOARD_KEY_K0 (1u << 0)
+#define BOARD_KEY_K1 (1u << 1)
+#define BOARD_KEY_K2 (1u << 2)
+
+void board_keys_init(void);
+/* Debounced held mask (bit set = pressed). */
+uint32_t board_keys_level(void);
+/* Call from the UI loop (~10–100 ms). Returns newly pressed edges after debounce. */
+uint32_t board_keys_poll(void);
+

@@ -22,6 +22,70 @@ static const char *orientation_name(board_orient_t orientation)
     return "unknown";
 }
 
+
+/* Physical keys (visual rewrite is separate). K0=Back, K1=Prev/focus-up, K2=Next/confirm. */
+static void menu_focus_apply(void)
+{
+    if (ui_page != PAGE_MENU) return;
+    if (ui_menu_focus < 0) ui_menu_focus = 0;
+    if (ui_menu_focus > 3) ui_menu_focus = 3;
+    for (int i = 0; i < 4; ++i) {
+        lv_obj_t *btn = ui_menu_buttons[i];
+        if (!btn) continue;
+        if (i == ui_menu_focus) {
+            lv_obj_set_style_outline_width(btn, 2, 0);
+            lv_obj_set_style_outline_color(btn, lv_color_hex(UI_ACCENT), 0);
+            lv_obj_set_style_outline_opa(btn, LV_OPA_80, 0);
+            lv_obj_set_style_outline_pad(btn, 2, 0);
+        } else {
+            lv_obj_set_style_outline_width(btn, 0, 0);
+        }
+    }
+}
+
+static void keys_open_menu_index(int index)
+{
+    static const ui_page_t pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+    if (index < 0 || index > 3) return;
+    ui_page = pages[index];
+    ui_rebuild_requested = true;
+}
+
+void ui_keys_tick(void)
+{
+    const uint32_t edges = board_keys_poll();
+    if (!edges) return;
+
+    if (edges & BOARD_KEY_K0) {
+        if (ui_page != PAGE_MENU) {
+            ui_page = PAGE_MENU;
+            ui_rebuild_requested = true;
+        }
+        return;
+    }
+
+    if (ui_page == PAGE_MENU) {
+        if (edges & BOARD_KEY_K1) {
+            ui_menu_focus = (ui_menu_focus + 3) % 4;
+            menu_focus_apply();
+        }
+        if (edges & BOARD_KEY_K2) keys_open_menu_index(ui_menu_focus);
+        return;
+    }
+
+    if (ui_page == PAGE_GALLERY) {
+        if (edges & BOARD_KEY_K1) media_view_step(-1);
+        if (edges & BOARD_KEY_K2) media_view_step(1);
+        return;
+    }
+
+    if (ui_page == PAGE_AUDIO) {
+        if (edges & BOARD_KEY_K1) media_audio_prev();
+        if (edges & BOARD_KEY_K2) media_audio_next();
+        return;
+    }
+}
+
 void ui_show_page(void)
 {
     lv_indev_reset(NULL, NULL);
@@ -50,6 +114,7 @@ void ui_show_page(void)
     lv_obj_clear_flag(ui_root, LV_OBJ_FLAG_SCROLLABLE);
     if (ui_page == PAGE_MENU) {
         ui_create_menu();
+        menu_focus_apply();
         return;
     }
     /* All four button pages share one backdrop: a near-black navy at the top
@@ -119,6 +184,7 @@ static void lvgl_task(void *arg)
     while (true) {
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
+        ui_keys_tick();
         apply_pending();
 
         const int64_t now = esp_timer_get_time();
