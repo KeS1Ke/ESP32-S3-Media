@@ -72,14 +72,6 @@ void ui_create_settings(void)
     lv_obj_align(accent_button, LV_ALIGN_TOP_RIGHT, -margin, top + row_h + 10);
     lv_obj_add_event_cb(accent_button, accent_event, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *div2 = ui_hairline(ui_root, content_w);
-    lv_obj_set_pos(div2, margin, top + 2 * row_h);
-
-    lv_obj_t *keys = ui_label(ui_root, "Keys", 14, UI_TEXT);
-    lv_obj_align(keys, LV_ALIGN_TOP_LEFT, margin, top + 2 * row_h + 10);
-    lv_obj_t *keymap = ui_label(ui_root, "K0 back · K1 prev · K2 next", 14, UI_TEXT_MUTED);
-    lv_obj_align(keymap, LV_ALIGN_TOP_LEFT, margin, top + 2 * row_h + 26);
-
     lv_obj_t *rule = ui_hairline(ui_root, content_w);
     lv_obj_align(rule, LV_ALIGN_BOTTOM_MID, 0, -34);
 
@@ -90,6 +82,5 @@ void ui_create_settings(void)
     ui_entrance(ui_settings_auto_switch, 0, 50);
     ui_entrance(t1, 0, 70);
     ui_entrance(accent_button, 0, 80);
-    ui_entrance(keys, 0, 100);
     ui_entrance(device, 0, 120);
 }

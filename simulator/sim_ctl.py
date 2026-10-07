@@ -10,7 +10,7 @@ Usage:
   python sim_ctl.py click <x> <y>         # tap at device coordinates
   python sim_ctl.py drag <x1> <y1> <x2> <y2>
   python sim_ctl.py orient <0-3>          # 0 landscape 1 portrait 2 landscape-inv 3 portrait-inv
-  python sim_ctl.py key esc|k0|k1|k2      # physical keys (esc/k0=back, k1=prev, k2=next)
+  python sim_ctl.py key esc|k0|k1|k2      # raw key pulse (short); page map in ui_shell / PR #3
   python sim_ctl.py state                 # decode the frame header
   python sim_ctl.py quit                  # stop the simulator
 """

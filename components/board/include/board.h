@@ -80,5 +80,10 @@ typedef enum {
 #define BOARD_KEY_MASK(k) (1u << (unsigned)(k))
 
 void board_keys_init(void);
+/* Debounced held mask (bit set = pressed). */
 uint32_t board_keys_level(void);
+/* Call from the UI loop (~10–100 ms). Returns newly pressed edges after debounce.
+   Also latches falling edges for board_keys_released(). */
 uint32_t board_keys_poll(void);
+/* Falling edges latched by the most recent board_keys_poll(). Cleared on read. */
+uint32_t board_keys_released(void);

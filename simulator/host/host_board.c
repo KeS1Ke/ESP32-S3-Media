@@ -95,7 +95,9 @@ void board_accel_on_changed(board_accel_changed_cb callback) { (void)callback; }
 static uint32_t host_tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 
-/* ---- physical keys: browser / sim_ctl pulse edges into board_keys_poll ---- */
+/* ---- physical keys: browser / sim_ctl pulse edges into board_keys_poll ----
+   Raw press pulse only — board_keys_level stays 0 so ui_keys_tick treats it as short.
+   No long-press helper in the simulator. */
 static volatile LONG s_key_edges;
 
 void host_sim_post_key(uint32_t mask)
@@ -110,13 +112,15 @@ void host_sim_post_key(uint32_t mask)
 
 void board_keys_init(void) { /* host has no GPIO / AW9523 */ }
 
-uint32_t board_keys_level(void) { return 0; }
+uint32_t board_keys_level(void) { return 0; } /* pulses only; shell treats as short */
 
 uint32_t board_keys_poll(void)
 {
     const LONG edges = InterlockedExchange(&s_key_edges, 0);
     return edges < 0 ? 0u : (uint32_t)edges;
 }
+
+uint32_t board_keys_released(void) { return 0; }
 
 void board_init(void)
 {

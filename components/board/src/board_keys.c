@@ -24,6 +24,7 @@ static const char *TAG = "box3_keys";
 static bool s_ready;
 static uint32_t s_stable;      /* debounced pressed mask */
 static uint32_t s_raw_candidate;
+static uint32_t s_release_edges; /* falling edges latched by poll */
 static int64_t s_changed_us;
 
 static esp_err_t aw_reg_read(uint8_t reg, uint8_t *value)
@@ -119,5 +120,14 @@ uint32_t board_keys_poll(void)
 
     const uint32_t prev = s_stable;
     s_stable = raw;
+    /* Latch falling edges for board_keys_released(); OR so a skipped read still sees them. */
+    s_release_edges |= (uint32_t)(prev & ~s_stable);
     return (uint32_t)(s_stable & ~prev); /* rising edges = newly pressed */
+}
+
+uint32_t board_keys_released(void)
+{
+    const uint32_t edges = s_release_edges;
+    s_release_edges = 0;
+    return edges;
 }

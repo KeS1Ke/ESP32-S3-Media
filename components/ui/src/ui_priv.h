@@ -44,11 +44,13 @@ typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } u
 #define UI_DIVIDER 0xD4CBB8
 #define UI_HAIRLINE 0xD4CBB8
 #define UI_SHADOW 0x000000
-#define UI_MENU_BG 0xF2EDE4
-#define UI_MENU_TILE 0xFFFCF7
-#define UI_MENU_TILE_FOCUS 0xFFF8EF
 #define UI_MARGIN 16
 #define UI_HEADER_H 52
+/* Menu-only neutrals for the school-photo icon dock (glass-era restore). */
+#define UI_MENU_FALLBACK 0x263b58
+#define UI_MENU_WASH 0x10203b
+#define UI_MENU_DOCK_BG 0x101d35
+#define UI_MENU_DOCK_BORDER UI_ACCENT
 
 /* The largest title the media task publishes, and therefore the size of the
    UI-owned copy of it: 320 is MEDIA_MAX_W, 48 is TITLE_MAX_H and 16 is
@@ -111,7 +113,7 @@ extern lv_timer_t *ui_home_timer;
 extern lv_obj_t *ui_home_labels[4];
 extern lv_obj_t *ui_home_titles[4];
 extern bool ui_rebuild_requested;
-extern int ui_menu_focus; /* 0..3 menu row under key focus */
+extern int ui_menu_focus; /* 0..3 menu tile under key focus */
 
 extern const uint8_t _binary_school_320x240_rgb565_start[];
 extern const uint8_t _binary_school_320x240_rgb565_end[];
@@ -188,7 +190,6 @@ void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int
    by the alpha plane at stride width, which is the order LVGL reads RGB565A8 in. */
 void ui_bind_rgb565a8(lv_image_dsc_t *desc, const uint8_t *blob, int width, int height);
 
-void ui_on_key(board_key_t key, bool pressed);
 void ui_keys_tick(void);
 void ui_menu_focus_apply(void);
 void ui_create_menu(void);

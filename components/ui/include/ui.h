@@ -1,8 +1,6 @@
 #pragma once
 
-#include "board.h"
-
 void ui_start(void);
 
-void ui_on_key(board_key_t key, bool pressed);
+/* Poll board_keys; page-aware short/long (~400 ms) dispatch. See ui_shell.c. */
 void ui_keys_tick(void);
