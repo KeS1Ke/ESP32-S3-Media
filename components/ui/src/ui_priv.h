@@ -7,7 +7,7 @@
 #include "lvgl.h"
 #include "media.h"
 
-/* LVGL 9.2 only ships decade OPA macros; the modernized UI needs a few in-between. */
+/* LVGL 9.2 only ships decade OPA macros; a few in-between help soft rules. */
 #ifndef LV_OPA_12
 #define LV_OPA_12 31
 #endif
@@ -26,27 +26,29 @@
 
 typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } ui_page_t;
 
-/* Design tokens — calm neutrals, one accent, no glass chrome.
-   Flat panels, soft radius, generous spacing. Inner pages inherit these. */
-#define UI_ACCENT (ui_accent_cyan ? 0x5EB8C8 : 0xE090B0)
-#define UI_ACCENT_DEEP (ui_accent_cyan ? 0x2A7A8C : 0xB06080)
-#define UI_BG 0x0E1116
-#define UI_BG_TOP 0x0E1116
-#define UI_BG_BOTTOM 0x161B24
-#define UI_PANEL 0x1C222C
-#define UI_PANEL_DEEP 0x141820
-#define UI_TEXT 0xF0F2F5
-#define UI_TEXT_DIM 0xA8B0BC
-#define UI_TEXT_MUTED 0x6B7380
-#define UI_INK 0x0E1116
-#define UI_CARD_RADIUS 12
-#define UI_BUTTON_RADIUS 10
-#define UI_DIVIDER 0x2A313C
-#define UI_HAIRLINE UI_DIVIDER
+/* Design tokens — ink paper + one warm accent (editorial, not glass / not navy flat).
+   Near-white panels, charcoal type, terracotta accent (or cool teal via Settings). */
+#define UI_ACCENT (ui_accent_cyan ? 0x1F7A8C : 0xC45C26)
+#define UI_ACCENT_DEEP (ui_accent_cyan ? 0x155A68 : 0x9A4418)
+#define UI_BG 0xF2EDE4
+#define UI_BG_TOP 0xF2EDE4
+#define UI_BG_BOTTOM 0xE8E2D6
+#define UI_PANEL 0xFFFCF7
+#define UI_PANEL_DEEP 0xE4DDD0
+#define UI_TEXT 0x1C1915
+#define UI_TEXT_DIM 0x4A453C
+#define UI_TEXT_MUTED 0x8A8478
+#define UI_INK 0xFFFCF7
+#define UI_CARD_RADIUS 4
+#define UI_BUTTON_RADIUS 4
+#define UI_DIVIDER 0xD4CBB8
+#define UI_HAIRLINE 0xD4CBB8
 #define UI_SHADOW 0x000000
-#define UI_MENU_BG 0x12161C
-#define UI_MENU_TILE 0x1C222C
-#define UI_MENU_TILE_FOCUS 0x243040
+#define UI_MENU_BG 0xF2EDE4
+#define UI_MENU_TILE 0xFFFCF7
+#define UI_MENU_TILE_FOCUS 0xFFF8EF
+#define UI_MARGIN 16
+#define UI_HEADER_H 52
 
 /* The largest title the media task publishes, and therefore the size of the
    UI-owned copy of it: 320 is MEDIA_MAX_W, 48 is TITLE_MAX_H and 16 is
@@ -109,7 +111,7 @@ extern lv_timer_t *ui_home_timer;
 extern lv_obj_t *ui_home_labels[4];
 extern lv_obj_t *ui_home_titles[4];
 extern bool ui_rebuild_requested;
-extern int ui_menu_focus; /* 0..3 menu tile under key focus */
+extern int ui_menu_focus; /* 0..3 menu row under key focus */
 
 extern const uint8_t _binary_school_320x240_rgb565_start[];
 extern const uint8_t _binary_school_320x240_rgb565_end[];
@@ -164,21 +166,22 @@ lv_obj_t *ui_label(lv_obj_t *parent, const char *text, uint32_t size, uint32_t c
 lv_obj_t *ui_button(lv_obj_t *parent, const char *text, int width, int height);
 /* Solid accent fill for the main action. */
 lv_obj_t *ui_button_primary(lv_obj_t *parent, const char *text, int width, int height);
-/* Flat rounded panel: solid fill, soft radius, no glass outline stack. */
+/* Flat paper panel: soft fill, sharp editorial radius, thin hairline. */
 lv_obj_t *ui_card(lv_obj_t *parent, int width, int height);
 /* Round icon button built from a make_vinyl.py / make_icons.py blob. `dsc` is the
    caller's storage and must outlive the button; the icon image is the button's
    only child, so lv_obj_get_child(button, 0) is the glyph to rebind later (the
-   play/pause pair swaps it). `primary` fills the disc with the accent gradient
-   instead of a hairline ghost ring. */
+   play/pause pair swaps it). `primary` fills the disc with the accent instead of
+   a paper ghost ring. */
 lv_obj_t *ui_icon_button(lv_obj_t *parent, lv_image_dsc_t *dsc, const uint8_t *blob, int edge, int size,
                          bool primary);
 void ui_button_set_text(lv_obj_t *button, const char *text);
 /* Sets the text only when it differs from what the label already shows. */
 void ui_set_text(lv_obj_t *label, const char *text);
 void ui_page_header(const char *title);
-/* One-shot entrance motion: fade in while rising `dist` px, after `delay` ms.
-   Uses style opacity/translate, so layouts are never disturbed. */
+/* Thin horizontal rule used as editorial divider. */
+lv_obj_t *ui_hairline(lv_obj_t *parent, int width);
+/* One-shot entrance motion: fade in after `delay` ms. */
 void ui_entrance(lv_obj_t *obj, int dist, int delay);
 void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int height);
 /* Binds a make_icons.py blob: the RGB565 colour plane at stride width*2 followed

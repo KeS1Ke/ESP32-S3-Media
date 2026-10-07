@@ -4,12 +4,12 @@
 
 static const char *TAG = "box3_menu";
 
-/* Flat rewrite: large viewport, one spaced control row, no glass dock stack. */
-#define GALLERY_MARGIN 16
-#define GALLERY_TOP 56
-#define GALLERY_CTRL_H 40
-#define GALLERY_CTRL_GAP 10
-#define GALLERY_STATUS_GAP 8
+/* Ink-paper Gallery: recessed viewport, spaced control row, editorial header. */
+#define GALLERY_MARGIN UI_MARGIN
+#define GALLERY_TOP (UI_HEADER_H + 4)
+#define GALLERY_CTRL_H 36
+#define GALLERY_CTRL_GAP 8
+#define GALLERY_STATUS_GAP 6
 
 static int gallery_box_w(void)
 {
@@ -18,8 +18,7 @@ static int gallery_box_w(void)
 
 static int gallery_box_h(void)
 {
-    /* header top -> status line -> control row -> bottom margin */
-    const int bottom = GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP + 18;
+    const int bottom = GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP + 16;
     return ui_screen_h - GALLERY_TOP - bottom;
 }
 
@@ -89,7 +88,7 @@ void ui_create_gallery(void)
     const int box_h = gallery_box_h();
     const bool portrait = ui_screen_h > ui_screen_w;
 
-    ui_gallery_mode_button = ui_button(ui_root, "Pics", 64, 32);
+    ui_gallery_mode_button = ui_button_primary(ui_root, "Pics", 56, 28);
     lv_obj_align(ui_gallery_mode_button, LV_ALIGN_TOP_RIGHT, -GALLERY_MARGIN, 12);
     lv_obj_add_event_cb(ui_gallery_mode_button, mode_event, LV_EVENT_CLICKED, NULL);
 
@@ -98,13 +97,17 @@ void ui_create_gallery(void)
                    portrait ? BOARD_LCD_NATIVE_WIDTH : BOARD_LCD_WIDTH,
                    portrait ? BOARD_LCD_NATIVE_HEIGHT : BOARD_LCD_HEIGHT);
 
+    /* Recessed ink well for media — charcoal inset on paper. */
     lv_obj_t *box = lv_obj_create(ui_root);
     lv_obj_remove_style_all(box);
     lv_obj_set_size(box, box_w, box_h);
     lv_obj_set_pos(box, GALLERY_MARGIN, GALLERY_TOP);
     lv_obj_set_style_radius(box, UI_CARD_RADIUS, 0);
-    lv_obj_set_style_bg_color(box, lv_color_hex(UI_PANEL_DEEP), 0);
+    lv_obj_set_style_bg_color(box, lv_color_hex(0x2A2620), 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(box, 1, 0);
+    lv_obj_set_style_border_color(box, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_border_opa(box, LV_OPA_COVER, 0);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     ui_gallery_image = lv_image_create(box);
@@ -120,10 +123,9 @@ void ui_create_gallery(void)
 
     ui_gallery_info_label = ui_label(ui_root, "Homunculus | CC BY 3.0", 14, UI_TEXT_MUTED);
     lv_obj_align(ui_gallery_info_label, LV_ALIGN_BOTTOM_MID, 0,
-                 -(GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP + 18));
+                 -(GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP + 16));
     if (!ui_gallery_info) lv_obj_add_flag(ui_gallery_info_label, LV_OBJ_FLAG_HIDDEN);
 
-    /* Four equal buttons with real gaps — never overlapping. */
     const int n = 4;
     const int row_w = ui_screen_w - 2 * GALLERY_MARGIN;
     const int btn_w = (row_w - (n - 1) * GALLERY_CTRL_GAP) / n;

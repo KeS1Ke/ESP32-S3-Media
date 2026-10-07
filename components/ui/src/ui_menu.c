@@ -9,14 +9,7 @@ _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_butt
                "menu_pages must match the button count");
 
 static const char *const menu_labels[4] = {"Home", "Gallery", "Audio", "Settings"};
-
-static const uint8_t *const menu_icon_blobs[4] = {
-    _binary_icon_home_rgb565a8_start,
-    _binary_icon_gallery_rgb565a8_start,
-    _binary_icon_audio_rgb565a8_start,
-    _binary_icon_settings_rgb565a8_start,
-};
-static lv_image_dsc_t menu_icon_dsc[4];
+static const char *const menu_index[4] = {"01", "02", "03", "04"};
 
 static const lv_style_prop_t menu_press_props[] = {LV_STYLE_BG_OPA, LV_STYLE_PROP_INV};
 static lv_style_transition_dsc_t menu_press_transition = {menu_press_props, NULL, lv_anim_path_ease_out, 100, 0};
@@ -39,15 +32,15 @@ void ui_menu_focus_apply(void)
     for (int i = 0; i < 4; ++i) {
         lv_obj_t *btn = ui_menu_buttons[i];
         if (!btn) continue;
-        if (i == ui_menu_focus) {
-            lv_obj_set_style_bg_color(btn, lv_color_hex(UI_MENU_TILE_FOCUS), 0);
-            lv_obj_set_style_border_width(btn, 2, 0);
-            lv_obj_set_style_border_color(btn, lv_color_hex(UI_ACCENT), 0);
-            lv_obj_set_style_border_opa(btn, LV_OPA_COVER, 0);
-        } else {
-            lv_obj_set_style_bg_color(btn, lv_color_hex(UI_MENU_TILE), 0);
-            lv_obj_set_style_border_width(btn, 0, 0);
-        }
+        const bool focused = (i == ui_menu_focus);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(focused ? UI_MENU_TILE_FOCUS : UI_MENU_TILE), 0);
+        /* Child 0 = left accent bar; 1 = index; 2 = title. */
+        lv_obj_t *bar = lv_obj_get_child(btn, 0);
+        if (bar) lv_obj_set_style_bg_opa(bar, focused ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_t *idx = lv_obj_get_child(btn, 1);
+        if (idx) lv_obj_set_style_text_color(idx, lv_color_hex(focused ? UI_ACCENT : UI_TEXT_MUTED), 0);
+        lv_obj_t *title = lv_obj_get_child(btn, 2);
+        if (title) lv_obj_set_style_text_color(title, lv_color_hex(focused ? UI_TEXT : UI_TEXT_DIM), 0);
     }
 }
 
@@ -59,30 +52,43 @@ void ui_create_menu(void)
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_dir(screen, LV_GRAD_DIR_NONE, 0);
 
+    /* Masthead — magazine issue head, not icon dock. */
     lv_obj_t *brand = ui_label(screen, "BOX3", 30, UI_TEXT);
-    lv_obj_align(brand, LV_ALIGN_TOP_MID, 0, 8);
-    lv_obj_t *sub = ui_label(screen, "Choose a page", 14, UI_TEXT_MUTED);
-    lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 42);
+    lv_obj_align(brand, LV_ALIGN_TOP_LEFT, UI_MARGIN, 6);
+    lv_obj_t *issue = ui_label(screen, "Pages", 14, UI_TEXT_MUTED);
+    lv_obj_align(issue, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, 16);
+
+    lv_obj_t *rule = ui_hairline(screen, ui_screen_w - 2 * UI_MARGIN);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, UI_MARGIN, 44);
+    lv_obj_t *tick = lv_obj_create(screen);
+    lv_obj_remove_style_all(tick);
+    lv_obj_set_size(tick, 40, 2);
+    lv_obj_align(tick, LV_ALIGN_TOP_LEFT, UI_MARGIN, 43);
+    lv_obj_set_style_bg_color(tick, lv_color_hex(UI_ACCENT), 0);
+    lv_obj_set_style_bg_opa(tick, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(tick, LV_OBJ_FLAG_CLICKABLE);
 
     const bool portrait = ui_screen_h > ui_screen_w;
-    const int gap = 14;
-    const int tile_w = portrait ? 92 : 128;
-    const int tile_h = portrait ? 100 : 72;
-    const int grid_w = tile_w * 2 + gap;
-    const int origin_x = (ui_screen_w - grid_w) / 2;
-    const int origin_y = portrait ? 78 : 64;
+    const int row_w = ui_screen_w - 2 * UI_MARGIN;
+    const int gap = portrait ? 8 : 4;
+    const int origin_y = 52;
+    const int avail = ui_screen_h - origin_y - UI_MARGIN;
+    int row_h = (avail - 3 * gap) / 4;
+    if (row_h > 56) row_h = 56;
+    if (row_h < 36) row_h = 36;
 
     for (int i = 0; i < 4; ++i) {
-        const int col = i % 2;
-        const int row = i / 2;
         lv_obj_t *button = lv_button_create(screen);
         ui_menu_buttons[i] = button;
-        lv_obj_set_size(button, tile_w, tile_h);
-        lv_obj_set_pos(button, origin_x + col * (tile_w + gap), origin_y + row * (tile_h + gap));
+        ui_menu_icons[i] = NULL;
+        lv_obj_set_size(button, row_w, row_h);
+        lv_obj_set_pos(button, UI_MARGIN, origin_y + i * (row_h + gap));
         lv_obj_set_style_radius(button, UI_CARD_RADIUS, 0);
         lv_obj_set_style_bg_color(button, lv_color_hex(UI_MENU_TILE), 0);
         lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(button, 0, 0);
+        lv_obj_set_style_border_width(button, 1, 0);
+        lv_obj_set_style_border_color(button, lv_color_hex(UI_HAIRLINE), 0);
+        lv_obj_set_style_border_opa(button, LV_OPA_COVER, 0);
         lv_obj_set_style_shadow_width(button, 0, 0);
         lv_obj_set_style_outline_width(button, 0, 0);
         lv_obj_set_style_pad_all(button, 0, 0);
@@ -92,19 +98,29 @@ void ui_create_menu(void)
         lv_obj_set_style_transition(button, &menu_press_transition, LV_STATE_DEFAULT);
         lv_obj_add_event_cb(button, menu_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
 
-        ui_bind_rgb565a8(&menu_icon_dsc[i], menu_icon_blobs[i], UI_ICON_EDGE, UI_ICON_EDGE);
-        lv_obj_t *icon = lv_image_create(button);
-        ui_menu_icons[i] = icon;
-        lv_image_set_src(icon, &menu_icon_dsc[i]);
-        if (!portrait) lv_image_set_scale(icon, 200);
-        lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, portrait ? 8 : 2);
+        lv_obj_t *bar = lv_obj_create(button);
+        lv_obj_remove_style_all(bar);
+        lv_obj_set_size(bar, 3, row_h - 10);
+        lv_obj_align(bar, LV_ALIGN_LEFT_MID, 3, 0);
+        lv_obj_set_style_radius(bar, 1, 0);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(UI_ACCENT), 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_TRANSP, 0);
+        lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t *caption = ui_label(button, menu_labels[i], 14, UI_TEXT_DIM);
-        lv_obj_align(caption, LV_ALIGN_BOTTOM_MID, 0, portrait ? -8 : -6);
+        /* Large index + name — editorial list, not 2×2 tiles. */
+        lv_obj_t *idx = ui_label(button, menu_index[i], 30, UI_TEXT_MUTED);
+        lv_obj_align(idx, LV_ALIGN_LEFT_MID, 14, 0);
 
-        ui_entrance(button, 0, 30 + i * 40);
+        lv_obj_t *title = ui_label(button, menu_labels[i], 14, UI_TEXT_DIM);
+        lv_obj_align(title, LV_ALIGN_LEFT_MID, 70, 0);
+
+        lv_obj_t *chev = ui_label(button, LV_SYMBOL_RIGHT, 14, UI_TEXT_MUTED);
+        lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -12, 0);
+
+        ui_entrance(button, 0, 30 + i * 35);
     }
     ui_entrance(brand, 0, 0);
-    ui_entrance(sub, 0, 15);
+    ui_entrance(issue, 0, 10);
+    ui_entrance(rule, 0, 20);
     ui_menu_focus_apply();
 }

@@ -42,7 +42,9 @@ lv_obj_t *ui_button(lv_obj_t *parent, const char *text, int width, int height)
     lv_obj_set_style_radius(button, UI_BUTTON_RADIUS, 0);
     lv_obj_set_style_bg_color(button, lv_color_hex(UI_PANEL), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(button, 0, 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_border_color(button, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_border_opa(button, LV_OPA_COVER, 0);
     lv_obj_set_style_shadow_width(button, 0, 0);
     lv_obj_set_style_outline_width(button, 0, 0);
     lv_obj_set_style_text_color(button, lv_color_hex(UI_TEXT), 0);
@@ -61,6 +63,7 @@ lv_obj_t *ui_button_primary(lv_obj_t *parent, const char *text, int width, int h
     lv_obj_t *button = ui_button(parent, text, width, height);
     lv_obj_set_style_bg_color(button, lv_color_hex(UI_ACCENT), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(button, 0, 0);
     lv_obj_set_style_text_color(button, lv_color_hex(UI_INK), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_80, LV_STATE_PRESSED);
     lv_obj_t *label = lv_obj_get_child(button, 0);
@@ -79,7 +82,9 @@ lv_obj_t *ui_icon_button(lv_obj_t *parent, lv_image_dsc_t *dsc, const uint8_t *b
     lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_all(button, 0, 0);
     lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_border_width(button, 0, 0);
+    lv_obj_set_style_border_width(button, primary ? 0 : 1, 0);
+    lv_obj_set_style_border_color(button, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_border_opa(button, LV_OPA_COVER, 0);
     lv_obj_set_style_shadow_width(button, 0, 0);
     lv_obj_set_style_outline_width(button, 0, 0);
     lv_obj_set_style_bg_color(button, lv_color_hex(primary ? UI_ACCENT : UI_PANEL), 0);
@@ -103,12 +108,25 @@ lv_obj_t *ui_card(lv_obj_t *parent, int width, int height)
     lv_obj_set_style_radius(card, UI_CARD_RADIUS, 0);
     lv_obj_set_style_bg_color(card, lv_color_hex(UI_PANEL), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_border_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_outline_width(card, 0, 0);
     lv_obj_set_style_shadow_width(card, 0, 0);
     lv_obj_set_style_pad_all(card, 12, 0);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     return card;
+}
+
+lv_obj_t *ui_hairline(lv_obj_t *parent, int width)
+{
+    lv_obj_t *line = lv_obj_create(parent);
+    lv_obj_remove_style_all(line);
+    lv_obj_set_size(line, width, 1);
+    lv_obj_set_style_bg_color(line, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    return line;
 }
 
 static void entrance_opa_cb(void *obj, int32_t value)
@@ -125,7 +143,7 @@ void ui_entrance(lv_obj_t *obj, int dist, int delay)
     lv_anim_init(&anim);
     lv_anim_set_var(&anim, obj);
     lv_anim_set_path_cb(&anim, lv_anim_path_ease_out);
-    lv_anim_set_duration(&anim, 180);
+    lv_anim_set_duration(&anim, 160);
     lv_anim_set_delay(&anim, (uint32_t)delay);
     lv_anim_set_values(&anim, 0, 255);
     lv_anim_set_exec_cb(&anim, entrance_opa_cb);
@@ -142,21 +160,28 @@ static void back_event(lv_event_t *event)
 
 void ui_page_header(const char *title)
 {
+    /* Editorial masthead: back chip, large title, warm accent rule under. */
     lv_obj_t *back = ui_button(ui_root, LV_SYMBOL_LEFT, 36, 36);
-    lv_obj_align(back, LV_ALIGN_TOP_LEFT, 12, 10);
+    lv_obj_align(back, LV_ALIGN_TOP_LEFT, UI_MARGIN, 10);
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, NULL);
+
     lv_obj_t *heading = ui_label(ui_root, title, 30, UI_TEXT);
-    lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 56, 12);
+    lv_obj_align(heading, LV_ALIGN_TOP_LEFT, UI_MARGIN + 44, 10);
+
+    lv_obj_t *rule = ui_hairline(ui_root, ui_screen_w - 2 * UI_MARGIN);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, UI_MARGIN, 50);
+    /* Accent tick overlapping the left of the hairline. */
     lv_obj_t *tick = lv_obj_create(ui_root);
     lv_obj_remove_style_all(tick);
-    lv_obj_set_size(tick, 28, 2);
-    lv_obj_align(tick, LV_ALIGN_TOP_LEFT, 58, 48);
-    lv_obj_set_style_radius(tick, 1, 0);
+    lv_obj_set_size(tick, 36, 2);
+    lv_obj_align(tick, LV_ALIGN_TOP_LEFT, UI_MARGIN, 49);
     lv_obj_set_style_bg_color(tick, lv_color_hex(UI_ACCENT), 0);
     lv_obj_set_style_bg_opa(tick, LV_OPA_COVER, 0);
     lv_obj_clear_flag(tick, LV_OBJ_FLAG_CLICKABLE);
+
     ui_entrance(back, 0, 0);
     ui_entrance(heading, 0, 20);
+    ui_entrance(rule, 0, 40);
     ui_entrance(tick, 0, 40);
 }
 

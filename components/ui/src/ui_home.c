@@ -32,10 +32,10 @@ static void home_refresh(lv_timer_t *timer)
     char summary[24];
     media_sd_summary(summary, sizeof(summary));
     snprintf(text[0], sizeof(text[0]), "Display\n%s", orientation_name());
-    snprintf(text[1], sizeof(text[1]), "SC7A20H\n%s", board_accel_ready() ? "Online" : "Offline");
-    snprintf(text[2], sizeof(text[2]), "Uptime\n%llu min %llu sec",
+    snprintf(text[1], sizeof(text[1]), "Sensor\n%s", board_accel_ready() ? "Online" : "Offline");
+    snprintf(text[2], sizeof(text[2]), "Uptime\n%llu m %llu s",
              (unsigned long long)(uptime / 60), (unsigned long long)(uptime % 60));
-    snprintf(text[3], sizeof(text[3]), "SD %s\nMem %u KB", summary,
+    snprintf(text[3], sizeof(text[3]), "Storage\nSD %s · %u KB", summary,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) / 1024));
     for (int i = 0; i < 4; ++i) {
         char *newline = strchr(text[i], '\n');
@@ -57,26 +57,50 @@ void ui_create_home(void)
         ui_home_timer = NULL;
     }
     ui_page_header("Home");
+
+    const int margin = UI_MARGIN;
+    const int top = UI_HEADER_H + 4;
+    const int content_w = ui_screen_w - 2 * margin;
     const bool portrait = ui_screen_h > ui_screen_w;
-    /* Generous gaps; four flat status panels, no pip / outline / shadow stack. */
-    const int margin = 16;
-    const int gap = 12;
-    const int top = 56;
-    const int card_w = portrait ? ui_screen_w - 2 * margin : (ui_screen_w - 2 * margin - gap) / 2;
-    const int avail_h = ui_screen_h - top - margin;
-    const int rows = portrait ? 4 : 2;
-    const int card_h = (avail_h - (rows - 1) * gap) / rows;
-    for (int i = 0; i < 4; ++i) {
-        const int col = portrait ? 0 : i % 2;
-        const int row = portrait ? i : i / 2;
-        lv_obj_t *card = ui_card(ui_root, card_w, card_h);
-        lv_obj_set_pos(card, margin + col * (card_w + gap), top + row * (card_h + gap));
-        ui_home_titles[i] = ui_label(card, "...", 14, UI_TEXT_MUTED);
-        lv_obj_align(ui_home_titles[i], LV_ALIGN_TOP_LEFT, 0, 0);
-        ui_home_labels[i] = ui_label(card, "...", 14, UI_TEXT);
-        lv_obj_align(ui_home_labels[i], LV_ALIGN_BOTTOM_LEFT, 0, 0);
-        ui_entrance(card, 0, 40 + i * 35);
+
+    /* Hero: one dominant status (display orientation), not four equal cards. */
+    const int hero_h = portrait ? 72 : 64;
+    lv_obj_t *hero = ui_card(ui_root, content_w, hero_h);
+    lv_obj_set_pos(hero, margin, top);
+    lv_obj_set_style_pad_all(hero, 10, 0);
+
+    ui_home_titles[0] = ui_label(hero, "Display", 14, UI_TEXT_MUTED);
+    lv_obj_align(ui_home_titles[0], LV_ALIGN_TOP_LEFT, 0, 0);
+    ui_home_labels[0] = ui_label(hero, "...", 30, UI_TEXT);
+    lv_obj_align(ui_home_labels[0], LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    ui_entrance(hero, 0, 40);
+
+    /* Compact list of remaining stats with hairline dividers. */
+    const int list_top = top + hero_h + 10;
+    const int row_h = portrait ? 40 : 36;
+    const char *placeholders[3] = {"Sensor", "Uptime", "Storage"};
+    for (int i = 0; i < 3; ++i) {
+        const int idx = i + 1;
+        const int y = list_top + i * row_h;
+
+        if (i > 0) {
+            lv_obj_t *div = ui_hairline(ui_root, content_w);
+            lv_obj_set_pos(div, margin, y);
+        }
+
+        ui_home_titles[idx] = ui_label(ui_root, placeholders[i], 14, UI_TEXT_MUTED);
+        lv_obj_align(ui_home_titles[idx], LV_ALIGN_TOP_LEFT, margin, y + 8);
+
+        ui_home_labels[idx] = ui_label(ui_root, "...", 14, UI_TEXT);
+        lv_obj_set_width(ui_home_labels[idx], content_w * 3 / 5);
+        lv_label_set_long_mode(ui_home_labels[idx], LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(ui_home_labels[idx], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_align(ui_home_labels[idx], LV_ALIGN_TOP_RIGHT, -margin, y + 8);
+
+        ui_entrance(ui_home_titles[idx], 0, 60 + i * 30);
+        ui_entrance(ui_home_labels[idx], 0, 70 + i * 30);
     }
+
     home_refresh(NULL);
     ui_home_timer = lv_timer_create(home_refresh, 1000, NULL);
     if (!ui_home_timer) ESP_LOGW(TAG, "home refresh timer not created");

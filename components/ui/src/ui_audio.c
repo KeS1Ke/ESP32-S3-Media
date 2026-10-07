@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Calm flat Audio page: disc hero, spaced transport, solid volume strip.
+/* Ink-paper Audio: disc on paper, editorial meta, hairline volume strip.
    Title uses ASCII label when possible; CJK falls back to media pixel copy. */
 
 enum { TRANSPORT_PREV, TRANSPORT_PLAY, TRANSPORT_PAUSE, TRANSPORT_NEXT };
@@ -81,11 +81,11 @@ static void create_disc(int x, int y)
     lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(ui_audio_progress, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(ui_audio_progress, 0, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui_audio_progress, 4, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_TEXT_MUTED), LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(ui_audio_progress, LV_OPA_45, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ui_audio_progress, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_HAIRLINE), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(ui_audio_progress, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui_audio_progress, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(ui_audio_progress, 3, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(ui_audio_progress, true, LV_PART_INDICATOR);
 
@@ -101,17 +101,17 @@ static void create_disc(int x, int y)
 
 static void make_volume_strip(int y, int height)
 {
-    lv_obj_t *strip = ui_card(ui_root, ui_screen_w - 32, height);
-    lv_obj_set_pos(strip, 16, y);
+    lv_obj_t *strip = ui_card(ui_root, ui_screen_w - 2 * UI_MARGIN, height);
+    lv_obj_set_pos(strip, UI_MARGIN, y);
     lv_obj_set_style_pad_all(strip, 8, 0);
 
     lv_obj_t *caption = ui_label(strip, "Vol", 14, UI_TEXT_MUTED);
     lv_obj_align(caption, LV_ALIGN_LEFT_MID, 0, 0);
 
     lv_obj_t *volume = lv_slider_create(strip);
-    lv_obj_set_size(volume, ui_screen_w - 120, 10);
+    lv_obj_set_size(volume, ui_screen_w - 2 * UI_MARGIN - 100, 8);
     lv_obj_align(volume, LV_ALIGN_LEFT_MID, 36, 0);
-    slider_style(volume, 10);
+    slider_style(volume, 8);
     lv_obj_add_event_cb(volume, slider_event, LV_EVENT_VALUE_CHANGED, NULL);
 
     ui_audio_volume_label = ui_label(strip, "", 14, UI_TEXT_DIM);
@@ -128,25 +128,25 @@ void ui_create_audio(void)
     const int gap = 14;
 
     if (portrait) {
-        create_disc((ui_screen_w - UI_DISC_EDGE) / 2, 54);
+        create_disc((ui_screen_w - UI_DISC_EDGE) / 2, 56);
         media_title_area(ui_screen_w - 32, 16);
 
         ui_audio_title_image = lv_image_create(ui_root);
         lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_MID, 0, 196);
+        lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_MID, 0, 198);
         ui_audio_title_label = ui_label(ui_root, "", 14, UI_TEXT);
         lv_obj_set_width(ui_audio_title_label, ui_screen_w - 32);
         lv_label_set_long_mode(ui_audio_title_label, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(ui_audio_title_label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(ui_audio_title_label, LV_ALIGN_TOP_MID, 0, 196);
+        lv_obj_align(ui_audio_title_label, LV_ALIGN_TOP_MID, 0, 198);
         lv_obj_add_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
 
         ui_audio_time_label = ui_label(ui_root, "00:00 / 00:00", 14, UI_TEXT_DIM);
-        lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_MID, 0, 216);
+        lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_MID, 0, 218);
         ui_audio_total_label = NULL;
         ui_audio_status_label = NULL;
 
-        const int y = 242;
+        const int y = 244;
         ui_audio_prev_button = ui_icon_button(ui_root, &side_dsc[SIDE_PREV], transport_blob[TRANSPORT_PREV],
                                               UI_TRANSPORT_ICON_EDGE, btn, false);
         ui_audio_play_button = ui_icon_button(ui_root, &ui_audio_play_icon_dsc, transport_blob[TRANSPORT_PLAY],
@@ -158,11 +158,11 @@ void ui_create_audio(void)
         lv_obj_align(ui_audio_next_button, LV_ALIGN_TOP_MID, btn + gap, y);
         ui_audio_play_icon = lv_obj_get_child(ui_audio_play_button, 0);
 
-        make_volume_strip(ui_screen_h - 16 - 36, 36);
+        make_volume_strip(ui_screen_h - UI_MARGIN - 36, 36);
     } else {
-        create_disc(16, 64);
+        create_disc(UI_MARGIN, 60);
 
-        lv_obj_t *meta = ui_card(ui_root, ui_screen_w - 176, 118);
+        lv_obj_t *meta = ui_card(ui_root, ui_screen_w - 176, 96);
         lv_obj_set_pos(meta, 164, 56);
         lv_obj_set_style_pad_all(meta, 10, 0);
         ui_entrance(meta, 0, 40);
@@ -184,23 +184,27 @@ void ui_create_audio(void)
         lv_obj_align(ui_audio_status_label, LV_ALIGN_TOP_LEFT, 174, 86);
 
         ui_audio_time_label = ui_label(ui_root, "0:00", 30, UI_TEXT);
-        lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_LEFT, 174, 108);
+        lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_LEFT, 174, 100);
         ui_audio_total_label = ui_label(ui_root, "/ 0:00", 14, UI_TEXT_DIM);
-        lv_obj_align(ui_audio_total_label, LV_ALIGN_TOP_LEFT, 174, 142);
+        lv_obj_align(ui_audio_total_label, LV_ALIGN_TOP_LEFT, 174, 132);
 
-        const int y = 168;
+        /* Keep transport inside the meta column — never spill past screen edge. */
+        const int y = 158;
+        const int tbtn = 40;
+        const int tgap = 8;
+        const int tx = 168;
         ui_audio_prev_button = ui_icon_button(ui_root, &side_dsc[SIDE_PREV], transport_blob[TRANSPORT_PREV],
-                                              UI_TRANSPORT_ICON_EDGE, btn, false);
+                                              UI_TRANSPORT_ICON_EDGE, tbtn, false);
         ui_audio_play_button = ui_icon_button(ui_root, &ui_audio_play_icon_dsc, transport_blob[TRANSPORT_PLAY],
-                                              UI_TRANSPORT_ICON_EDGE, btn, true);
+                                              UI_TRANSPORT_ICON_EDGE, tbtn, true);
         ui_audio_next_button = ui_icon_button(ui_root, &side_dsc[SIDE_NEXT], transport_blob[TRANSPORT_NEXT],
-                                              UI_TRANSPORT_ICON_EDGE, btn, false);
-        lv_obj_set_pos(ui_audio_prev_button, 174, y);
-        lv_obj_set_pos(ui_audio_play_button, 174 + btn + gap, y);
-        lv_obj_set_pos(ui_audio_next_button, 174 + 2 * (btn + gap), y);
+                                              UI_TRANSPORT_ICON_EDGE, tbtn, false);
+        lv_obj_set_pos(ui_audio_prev_button, tx, y);
+        lv_obj_set_pos(ui_audio_play_button, tx + tbtn + tgap, y);
+        lv_obj_set_pos(ui_audio_next_button, tx + 2 * (tbtn + tgap), y);
         ui_audio_play_icon = lv_obj_get_child(ui_audio_play_button, 0);
 
-        make_volume_strip(ui_screen_h - 16 - 32, 32);
+        make_volume_strip(ui_screen_h - UI_MARGIN - 32, 32);
     }
 
     lv_obj_add_event_cb(ui_audio_prev_button, transport_event, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
@@ -225,13 +229,6 @@ static void format_clock(char *text, size_t length, int milliseconds)
     snprintf(text, length, "%d:%02d", seconds / 60, seconds % 60);
 }
 
-/* Copy a published title into the UI's own buffer and bind that copy. The media
-   task keeps redrawing its title buffers, so binding them directly means the
-   panel can fetch pixels that are being overwritten. The copy's own width and
-   height are used for the bind, never a newer request for the box. Returns true
-   only when a new id reached the screen. A failed copy leaves the previous title
-   alone and leaves *shown_id untouched, so the next refresh tries again instead
-   of remembering an id whose pixels never made it. */
 static bool show_title(lv_obj_t *image, lv_image_dsc_t *desc, uint16_t *buffer, int cap_w, int cap_h,
                        bool (*copy)(uint16_t *, int, int, int *, int *, int *), int *shown_id)
 {
@@ -247,9 +244,6 @@ static bool show_title(lv_obj_t *image, lv_image_dsc_t *desc, uint16_t *buffer, 
     return true;
 }
 
-/* Dim a transport glyph by hand: LVGL does not push LV_STATE_DISABLED down to a
-   child, so the button's own disabled style would leave the icon at full
-   brightness. */
 static void dim_icon(lv_obj_t *button, bool disabled)
 {
     lv_obj_t *icon = button ? lv_obj_get_child(button, 0) : NULL;
@@ -283,27 +277,19 @@ static void refresh_transport(const media_audio_info_t *info)
 static void refresh_title(const media_audio_info_t *info)
 {
     const bool text_title = ascii_name(info->title);
-    /* Landscape only: a 32 px bitmap title and the status line cannot both sit
-       between the header and the clock. Portrait has no status line at all. */
     if (ui_audio_status_label) {
         if (text_title) lv_obj_remove_flag(ui_audio_status_label, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(ui_audio_status_label, LV_OBJ_FLAG_HIDDEN);
     }
     if (text_title) {
-        /* The proportional path: no pixel copy, no rebind, and the label is
-           hidden again the moment a CJK name arrives. */
         ui_set_text(ui_audio_title_label, info->title);
         lv_obj_remove_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
-        /* Forget the pixel id so switching back to a bitmap name rebinds even
-           when the media task has not published a new one since. */
         ui_audio_shown_title = -1;
         return;
     }
     lv_obj_add_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
-    /* lv_obj_align() is re-applied by the layout pass when the image is resized
-       with the new title, so the two paths need no re-alignment here. */
     show_title(ui_audio_title_image, &ui_audio_title_dsc, ui_audio_title_buf, UI_TITLE_BUF_W,
                UI_AUDIO_TITLE_BUF_H, media_audio_title_copy, &ui_audio_shown_title);
 }
@@ -324,9 +310,6 @@ static void refresh_audio(const media_audio_info_t *info)
     }
     if (ui_audio_status_label) ui_set_text(ui_audio_status_label, info->detail);
 
-    /* The ring is the track position. A duration of zero is a stream the decoder
-       has not measured yet: leave the ring where it is instead of parking it at
-       the start on every 200 ms pass. */
     if (ui_audio_progress && info->duration_ms > 0) {
         int percent = (int)((int64_t)info->position_ms * 100 / info->duration_ms);
         if (percent < 0) percent = 0;
@@ -353,10 +336,6 @@ void ui_refresh_media(lv_timer_t *timer)
     if (ui_page == PAGE_GALLERY && ui_gallery_image && ui_gallery_status) {
         media_view_info_t info;
         media_view_info(&info);
-        /* A picture decode takes seconds on a card-sized image, so say so instead
-           of leaving the status line on the previous file: a screen that looks
-           frozen is what makes people press Next, and every press aborts the
-           decode that was about to finish. */
         if (info.progress >= 0) {
             char progress[24];
             snprintf(progress, sizeof(progress), "Decoding %d%%", info.progress);
@@ -371,7 +350,6 @@ void ui_refresh_media(lv_timer_t *timer)
             else if (info.mode == MEDIA_VIEW_VIDEO) ui_button_set_text(ui_gallery_zoom_button, info.playing && !info.paused ? "Pause" : "Play");
             else ui_button_set_text(ui_gallery_zoom_button, ui_gallery_zoom ? "Fit" : "Zoom");
             ui_gallery_button_mode = (int)info.mode;
-            /* The Pics zoom scale must not leak into the new mode. */
             ui_gallery_apply_scale();
         } else if (info.mode == MEDIA_VIEW_VIDEO) {
             ui_button_set_text(ui_gallery_zoom_button, info.playing && !info.paused ? "Pause" : "Play");
@@ -385,8 +363,6 @@ void ui_refresh_media(lv_timer_t *timer)
             lv_obj_set_size(ui_gallery_image, info.width, info.height);
             ui_gallery_apply_scale();
             ui_gallery_shown_frame = info.frame_id;
-            /* Report the frame on screen so neither a video frame nor a picture
-               is decoded over this buffer before the next rebind. */
             media_view_bound(info.frame_id);
         }
         if (info.title_id != ui_gallery_shown_title) {
