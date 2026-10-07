@@ -1,0 +1,248 @@
+/* sim_main.c — the simulator's entry point.
+   Boot order matches main/main.c on the board: board_init(), media_start(),
+   ui_start(). After that the real UI runs on its own LVGL thread and this thread
+   only pumps the browser's input/host commands out of events.jsonl and answers
+   host_sim_status() for the frame writer. */
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include <mmsystem.h>
+#include <dbghelp.h>
+
+#pragma comment(lib, "dbghelp.lib")
+
+#include "board.h"
+#include "media.h"
+#include "sim_vfs.h"
+#include "host_sim.h"
+#include "ui.h"      /* ui_start(): without this it is implicitly declared as int */
+#include "ui_priv.h"
+
+static char s_dir[MAX_PATH];
+static volatile LONG s_quit;
+static long long s_events_offset = -1; /* -1 = 还没读过一次，见 pump_events() */
+
+void host_sim_set_dir(const char *dir) { snprintf(s_dir, sizeof(s_dir), "%s", dir ? dir : "."); }
+const char *host_sim_dir(void) { return s_dir; }
+
+void host_sim_request_quit(void) { InterlockedExchange(&s_quit, 1); }
+bool host_sim_should_quit(void) { return InterlockedCompareExchange(&s_quit, 0, 0) != 0; }
+
+/* The frame header carries UI state the board would not know about; reading the
+   UI's own globals here keeps that knowledge out of host_board.c. */
+void host_sim_status(int *page, int *orientation, int *mode, int *flags)
+{
+    if (page) *page = (int)ui_page;
+    if (orientation) *orientation = (int)ui_orientation;
+    if (mode) *mode = (int)media_view_get();
+    if (flags) {
+        int bits = 0;
+        if (media_sd_ready()) bits |= 1;
+        if (media_audio_hw_ready()) bits |= 2;
+        *flags = bits;
+    }
+}
+
+/* A crash inside firmware code must not leave the browser window showing a stale
+   frame with no explanation: resolve the faulting address against the PDB the
+   link writes next to the exe (/DEBUG) and print function plus source line. */
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *info)
+{
+    const DWORD64 address = (DWORD64)info->ExceptionRecord->ExceptionAddress;
+    const char *name = "?";
+    char symbol_buf[sizeof(SYMBOL_INFO) + 256];
+    SYMBOL_INFO *symbol = (SYMBOL_INFO *)symbol_buf;
+    DWORD64 displacement = 0;
+
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+    if (SymInitialize(GetCurrentProcess(), NULL, TRUE)) {
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = 255;
+        if (SymFromAddr(GetCurrentProcess(), address, &displacement, symbol)) name = symbol->Name;
+    }
+    fprintf(stderr, "box3_sim CRASH code=0x%08lx address=%p rva=0x%llx %s+0x%llx",
+            (unsigned long)info->ExceptionRecord->ExceptionCode, info->ExceptionRecord->ExceptionAddress,
+            (unsigned long long)address - (unsigned long long)GetModuleHandleA(NULL), name,
+            (unsigned long long)displacement);
+
+    IMAGEHLP_LINE64 line = { 0 };
+    line.SizeOfStruct = sizeof(line);
+    DWORD line_displacement = 0;
+    if (SymGetLineFromAddr64(GetCurrentProcess(), address, &line_displacement, &line)) {
+        fprintf(stderr, " at %s:%lu", line.FileName, (unsigned long)line.LineNumber);
+    }
+    fprintf(stderr, "\n");
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void clamp_touch(int *x, int *y){
+    const int w = ui_screen_w > 0 ? ui_screen_w : BOARD_LCD_WIDTH;
+    const int h = ui_screen_h > 0 ? ui_screen_h : BOARD_LCD_HEIGHT;
+    if (*x < 0) *x = 0;
+    if (*y < 0) *y = 0;
+    if (*x > w - 1) *x = w - 1;
+    if (*y > h - 1) *y = h - 1;
+}
+
+static void handle_command(char *line)
+{
+    for (char *p = line; *p; p++) {
+        if (*p == '\r' || *p == '\n') *p = '\0';
+    }
+    if (line[0] == '\0' || line[0] == '#') return;
+
+    char verb[16] = { 0 };
+    int a = 0;
+    int b = 0;
+    if (sscanf(line, "%15s %d %d", verb, &a, &b) < 1) return;
+
+    if (strcmp(verb, "down") == 0 || strcmp(verb, "move") == 0) {
+        clamp_touch(&a, &b);
+        host_sim_post_touch(a, b, true);
+    } else if (strcmp(verb, "up") == 0) {
+        host_sim_post_touch(0, 0, false);
+    } else if (strcmp(verb, "orient") == 0) {
+        host_sim_set_orientation(a);
+    } else if (strcmp(verb, "key") == 0) {
+        char name[16] = { 0 };
+        if (sscanf(line, "%*s %15s", name) == 1 && strcmp(name, "esc") == 0) {
+            /* Shortcut for driving the shell without hunting for the back button. */
+            ui_page = PAGE_MENU;
+            ui_rebuild_requested = true;
+        }
+    } else if (strcmp(verb, "quit") == 0) {
+        host_sim_request_quit();
+    }
+}
+
+static void pump_events(void)
+{
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s\\events.jsonl", s_dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+
+    _fseeki64(f, 0, SEEK_END);
+    const long long size = _ftelli64(f);
+    /* First pass: a command written before this process started was addressed to the
+       previous instance (the browser appends only while one is running), so start at
+       the end instead of replaying history -- a stale `quit` would otherwise kill a
+       freshly started simulator on its first pass. */
+    if (s_events_offset < 0) s_events_offset = size;
+    if (size < s_events_offset) s_events_offset = 0; /* the server truncated it */
+    if (size == s_events_offset) {
+        fclose(f);
+        return;
+    }
+    _fseeki64(f, s_events_offset, SEEK_SET);
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        /* A line without its terminator may still be mid-write: leave it for the
+           next pass instead of acting on half a command. */
+        if (!strchr(line, '\n')) break;
+        handle_command(line);
+    }
+    s_events_offset = _ftelli64(f);
+    fclose(f);
+}
+
+int main(int argc, char **argv)
+{
+    char exe_dir[MAX_PATH];
+    GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
+    char *slash = strrchr(exe_dir, '\\');
+    if (slash) *slash = '\0';
+    host_sim_set_dir(exe_dir);
+
+    char sdcard[MAX_PATH];
+    snprintf(sdcard, sizeof(sdcard), "%s\\sdcard", s_dir);
+
+    int fps_lock = 60;
+    bool fps_probe = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) {
+            host_sim_set_dir(argv[++i]);
+        } else if (strcmp(argv[i], "--sdcard") == 0 && i + 1 < argc) {
+            snprintf(sdcard, sizeof(sdcard), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
+            fps_lock = atoi(argv[++i]); /* 0 = unpaced */
+            if (fps_lock < 0) fps_lock = 0;
+        } else if (strcmp(argv[i], "--fps-probe") == 0) {
+            fps_probe = true;
+        } else if (strcmp(argv[i], "--help") == 0) {
+            printf("usage: box3_sim [--dir <frame+events dir>] [--sdcard <virtual card dir>] [--fps <n>]\n"
+                   "                 [--fps-probe]\n"
+                   "  --fps <n>    locked presentation rate, default 60 (0 = publish every refresh)\n"
+                   "  --fps-probe  test mode: keep publishing even when nothing changed and stamp a\n"
+                   "               running counter in the corner, so the lock itself can be measured\n");
+            return 0;
+        }
+    }
+
+    /* 1 ms Sleep granularity: the LVGL tick runs every 2 ms and the media thread
+       sleeps 15 ms, both of which look very different at the default 15.6 ms.
+       stdout is fully unbuffered: the simulator must not lose its trail if a
+       thread in the firmware code trips a fail-fast. */
+    timeBeginPeriod(1);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
+    /* timeBeginPeriod alone is not enough on Windows 11: a process with no foreground
+       window has its timer resolution throttled again after a few seconds, which was
+       measurable here as the 2 ms LVGL tick falling from ~500/s to ~120/s and the UI
+       loop from ~96/s to ~61/s -- i.e. the frame rate collapsed a few seconds after
+       start with nobody touching the window. This process swaps the panel for a browser
+       tab, so it is never "foreground"; opt out of that policy explicitly. */
+#ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+#define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x00000004 /* Windows 11 SDK */
+#endif
+    {
+        PROCESS_POWER_THROTTLING_STATE power = { 0 };
+        power.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+        power.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+        power.StateMask = 0;
+        if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &power, sizeof(power))) {
+            fprintf(stderr, "box3_sim: SetProcessInformation(ProcessPowerThrottling) failed, "
+                            "timer resolution stays subject to throttling\n");
+        }
+    }
+
+    sim_vfs_init(sdcard);
+
+    char frame[MAX_PATH];
+    snprintf(frame, sizeof(frame), "%s\\frame.bin", s_dir);
+    DeleteFileA(frame);
+
+    char fps_text[16];
+    if (fps_lock > 0) snprintf(fps_text, sizeof(fps_text), "%d", fps_lock);
+    else snprintf(fps_text, sizeof(fps_text), "unlocked");
+    printf("box3_sim: dir=%s sdcard=%s card=%s fps=%s probe=%s\n", s_dir, sdcard,
+           sim_vfs_card_present() ? "present" : "absent", fps_text, fps_probe ? "on" : "off");
+
+    SetUnhandledExceptionFilter(crash_filter);
+    printf("box3_sim: board_init\n");
+    board_init();
+    printf("box3_sim: media_start\n");
+    media_start(NULL, NULL);
+    printf("box3_sim: ui_start\n");
+    host_sim_set_fps(fps_lock); /* before ui_start(): the presenter starts with the display */
+    host_sim_set_fps_probe(fps_probe);
+    ui_start();
+    printf("box3_sim: running\n");
+
+    while (!host_sim_should_quit()) {
+        pump_events();
+        Sleep(10);
+    }
+
+    printf("box3_sim: quit\n");
+    host_audio_shutdown();
+    timeEndPeriod(1);
+    return 0;
+}
