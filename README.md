@@ -2,6 +2,22 @@
 
 ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，四个图标分别打开 Home、Gallery、Audio、Settings。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
 
+| Audio（CD 唱片播放器） | 主菜单 | Gallery |
+| --- | --- | --- |
+| ![Audio 页](docs/images/audio-landscape.png) | ![主菜单](docs/images/menu-landscape.png) | ![Gallery 页](docs/images/gallery-landscape.png) |
+
+| Home | Settings |
+| --- | --- |
+| ![Home 页](docs/images/home-landscape.png) | ![Settings 页](docs/images/settings-landscape.png) |
+
+竖屏（240×320，唱片在上、元信息在下）：
+
+| 主菜单 | Audio |
+| --- | --- |
+| ![竖屏主菜单](docs/images/menu-portrait.png) | ![竖屏 Audio](docs/images/audio-portrait.png) |
+
+> 截图由宿主模拟器（`simulator/`）产出：它编译的是**真实的** `components/ui` 与真实解码器，只把板级、SD 与音频输出换成主机实现，所以画面与实机一致。原图 320×240 与 240×320，这里按 **2 倍最近邻**放大，像素未被插值。
+
 `main/main.c` 只做启动：`board_init()`、`media_start()`、`ui_start()`。
 
 ```mermaid
