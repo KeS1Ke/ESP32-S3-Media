@@ -335,6 +335,9 @@ bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_
     memset(&decoder, 0, sizeof(decoder));
     JRESULT result = jd_prepare(&decoder, jpeg_read, pool, 32 * 1024, &job);
     if (result != JDR_OK || decoder.width == 0 || decoder.height == 0) return false;
+    /* Same source-size gate as BMP: map_x/map_y are sized to the (scaled) source,
+       and a multi-megapixel header would still allocate before the scale loop. */
+    if (decoder.width > MEDIA_SRC_MAX || decoder.height > MEDIA_SRC_MAX) return false;
     uint8_t scale = 0;
     /* 1/8 (scale == 3) is off limits: tjpgd skips the YCbCr->RGB conversion for
        that ratio (jd_mcu_output guards it with "not for 1/8 scaling") and packs
@@ -388,6 +391,7 @@ typedef struct {
     bool abort;
     bool done;
     bool nomem;
+    bool oversized;
 } png_job_t;
 
 static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
@@ -395,6 +399,12 @@ static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
     png_job_t *job = pngle_get_user_data(pngle);
     job->src_w = (int)width;
     job->src_h = (int)height;
+    /* Same source-size gate as BMP/JPEG: refuse before map_x/map_y allocate. */
+    if (width < 1 || height < 1 || width > MEDIA_SRC_MAX || height > MEDIA_SRC_MAX) {
+        job->oversized = true;
+        job->abort = true;
+        return;
+    }
     fit_box(job->src_w, job->src_h, job->box_w, job->box_h, &job->out_w, &job->out_h);
     if (job->src_w < 1 || job->src_h < 1 || !map_build(job->src_w, job->src_h, job->out_w, job->out_h)) {
         /* Nothing to draw into: the decode fails below rather than running the
@@ -484,6 +494,8 @@ static bool decode_png(FILE *fp, long file_len, uint16_t *dst, int box_w, int bo
         *out_w = job.out_w;
         *out_h = job.out_h;
         snprintf(info, info_len, "PNG %dx%d", job.src_w, job.src_h);
+    } else if (job.oversized) {
+        snprintf(info, info_len, "PNG too large");
     } else if (job.nomem) {
         snprintf(info, info_len, "No memory");
     } else if (!ok) {
@@ -514,7 +526,7 @@ static bool decode_bmp(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
     bool bottom_up = height > 0;
     if (height == INT32_MIN) return false; /* -INT32_MIN is signed-overflow UB */
     if (height < 0) height = -height;
-    if (width < 1 || height < 1 || width > 8000 || height > 8000 || compression != 0) return false;
+    if (width < 1 || height < 1 || width > MEDIA_SRC_MAX || height > MEDIA_SRC_MAX || compression != 0) return false;
     if (bits != 16 && bits != 24 && bits != 32) return false;
     /* The pixel-offset field is a free-running uint32 from the file. The seek target
        is computed in 64 bits and checked against the real file length and LONG_MAX

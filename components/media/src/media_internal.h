@@ -9,6 +9,9 @@
 
 #define MEDIA_MAX_W 320
 #define MEDIA_MAX_H 240
+/* Source picture/video frame side length above which map_x/map_y (and BMP
+   row buffers) are refused. Matches the long-standing BMP gate. */
+#define MEDIA_SRC_MAX 8000
 #define MEDIA_OUT_HZ 44100
 
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
