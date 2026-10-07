@@ -13,17 +13,26 @@ typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } u
    accent pair keeps the Settings toggle's two personalities: a cyan and a pink
    identity, each with a matching deep stop for gradients. Everything else is
    one shared neutral ramp so the four pages read as one product. */
-#define UI_ACCENT (ui_accent_cyan ? 0x5ee8f2 : 0xffa8cb)
-#define UI_ACCENT_DEEP (ui_accent_cyan ? 0x2f8fdd : 0xd96a9e)
-#define UI_BG_TOP 0x0a0e1f
-#define UI_BG_BOTTOM 0x101a38
-#define UI_PANEL 0x1a2140
-#define UI_PANEL_DEEP 0x131a33
-#define UI_TEXT 0xf5f7ff
-#define UI_TEXT_DIM 0xa6b0d6
-#define UI_TEXT_MUTED 0x6b7494
-#define UI_CARD_RADIUS 16
+#define UI_ACCENT (ui_accent_cyan ? 0x6ef0f8 : 0xffb0d0)
+#define UI_ACCENT_DEEP (ui_accent_cyan ? 0x2a86d4 : 0xd45f96)
+#define UI_BG_TOP 0x070b18
+#define UI_BG_BOTTOM 0x121c3c
+#define UI_PANEL 0x1e274c /* a touch lighter than the backdrop for glass cards */
+#define UI_PANEL_DEEP 0x121933
+#define UI_TEXT 0xf7f9ff
+#define UI_TEXT_DIM 0xb0badc
+#define UI_TEXT_MUTED 0x7380a4
+#define UI_INK 0x0b1020 /* primary-button label on the bright accent fill */
+#define UI_CARD_RADIUS 20
 #define UI_BUTTON_RADIUS 21 /* pill on the 42 px control height */
+#define UI_HAIRLINE 0xffffff /* white hairline for glass edges */
+#define UI_SHADOW 0x000000
+/* Menu-only neutrals: the school photo stays the backdrop; these wash/dock
+   colours sit on top of it without competing with the four button pages. */
+#define UI_MENU_FALLBACK 0x263b58 /* screen fill before the photo binds */
+#define UI_MENU_WASH 0x10203b
+#define UI_MENU_DOCK_BG 0x101d35
+#define UI_MENU_DOCK_BORDER UI_ACCENT /* follows the Settings accent toggle */
 
 /* The largest title the media task publishes, and therefore the size of the
    UI-owned copy of it: 320 is MEDIA_MAX_W, 48 is TITLE_MAX_H and 16 is

@@ -82,14 +82,14 @@ lv_obj_t *ui_button_primary(lv_obj_t *parent, const char *text, int width, int h
     lv_obj_set_style_shadow_color(button, lv_color_hex(UI_ACCENT_DEEP), 0);
     lv_obj_set_style_shadow_opa(button, LV_OPA_30, 0);
     lv_obj_set_style_shadow_ofs_y(button, 4, 0);
-    lv_obj_set_style_text_color(button, lv_color_hex(0x0b1020), 0);
-    lv_obj_set_style_text_color(button, lv_color_hex(0x0b1020), LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(button, lv_color_hex(UI_INK), 0);
+    lv_obj_set_style_text_color(button, lv_color_hex(UI_INK), LV_STATE_PRESSED);
     lv_obj_set_style_transform_scale(button, 243, LV_STATE_PRESSED);
     lv_obj_set_style_shadow_width(button, 8, LV_STATE_PRESSED);
     lv_obj_t *label = lv_obj_get_child(button, 0);
     if (label) {
-        lv_obj_set_style_text_color(label, lv_color_hex(0x0b1020), 0);
-        lv_obj_set_style_text_color(label, lv_color_hex(0x0b1020), LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(label, lv_color_hex(UI_INK), 0);
+        lv_obj_set_style_text_color(label, lv_color_hex(UI_INK), LV_STATE_PRESSED);
     }
     return button;
 }
@@ -141,14 +141,19 @@ lv_obj_t *ui_card(lv_obj_t *parent, int width, int height)
     lv_obj_set_style_bg_color(card, lv_color_hex(UI_PANEL), 0);
     lv_obj_set_style_bg_grad_color(card, lv_color_hex(UI_PANEL_DEEP), 0);
     lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_90, 0);
-    lv_obj_set_style_border_color(card, lv_color_hex(UI_ACCENT), 0);
-    lv_obj_set_style_border_opa(card, LV_OPA_20, 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_85, 0);
+    /* Soft white hairline on top of the accent tint: reads as glass on the navy. */
+    lv_obj_set_style_border_color(card, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_border_opa(card, LV_OPA_10, 0);
     lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_shadow_width(card, 18, 0);
-    lv_obj_set_style_shadow_color(card, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(card, LV_OPA_20, 0);
-    lv_obj_set_style_shadow_ofs_y(card, 5, 0);
+    lv_obj_set_style_outline_width(card, 1, 0);
+    lv_obj_set_style_outline_color(card, lv_color_hex(UI_ACCENT), 0);
+    lv_obj_set_style_outline_opa(card, LV_OPA_20, 0);
+    lv_obj_set_style_outline_pad(card, 0, 0);
+    lv_obj_set_style_shadow_width(card, 22, 0);
+    lv_obj_set_style_shadow_color(card, lv_color_hex(UI_SHADOW), 0);
+    lv_obj_set_style_shadow_opa(card, LV_OPA_30, 0);
+    lv_obj_set_style_shadow_ofs_y(card, 6, 0);
     lv_obj_set_style_pad_all(card, 10, 0);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     return card;
@@ -201,17 +206,18 @@ static void back_event(lv_event_t *event)
 
 void ui_page_header(const char *title)
 {
-    lv_obj_t *back = ui_button(ui_root, "<", 42, 42);
-    lv_obj_align(back, LV_ALIGN_TOP_LEFT, 8, 6);
+    /* Round back control: matches the transport glyphs' circular language. */
+    lv_obj_t *back = ui_button(ui_root, LV_SYMBOL_LEFT, 40, 40);
+    lv_obj_set_style_radius(back, LV_RADIUS_CIRCLE, 0);
+    lv_obj_align(back, LV_ALIGN_TOP_LEFT, 8, 7);
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, NULL);
     lv_obj_t *heading = ui_label(ui_root, title, 30, UI_TEXT);
-    lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 60, 10);
-    /* The accent tick under the heading: a small gradient bar, same identity
-       the cards and the primary button carry. */
+    lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 58, 10);
+    /* Longer accent tick under the heading: reads as a section underline. */
     lv_obj_t *tick = lv_obj_create(ui_root);
     lv_obj_remove_style_all(tick);
-    lv_obj_set_size(tick, 26, 3);
-    lv_obj_align(tick, LV_ALIGN_TOP_LEFT, 62, 46);
+    lv_obj_set_size(tick, 40, 3);
+    lv_obj_align(tick, LV_ALIGN_TOP_LEFT, 60, 46);
     lv_obj_set_style_radius(tick, 2, 0);
     lv_obj_set_style_bg_color(tick, lv_color_hex(UI_ACCENT_DEEP), 0);
     lv_obj_set_style_bg_grad_color(tick, lv_color_hex(UI_ACCENT), 0);

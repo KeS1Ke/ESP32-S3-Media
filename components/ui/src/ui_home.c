@@ -80,7 +80,7 @@ void ui_create_home(void)
            width from the text. */
         lv_obj_t *pip = lv_obj_create(card);
         lv_obj_remove_style_all(pip);
-        lv_obj_set_size(pip, 3, card_h - 28);
+        lv_obj_set_size(pip, 4, card_h - 28);
         lv_obj_align(pip, LV_ALIGN_LEFT_MID, 2, 0);
         lv_obj_set_style_radius(pip, 2, 0);
         lv_obj_set_style_bg_color(pip, lv_color_hex(UI_ACCENT_DEEP), 0);

@@ -25,6 +25,11 @@ static const uint8_t *const menu_icon_blobs[4] = {
 };
 static lv_image_dsc_t menu_icon_dsc[4];
 
+/* Icon tiles stay transparent; press only sinks them a little. */
+static const lv_style_prop_t menu_press_props[] = {LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y,
+                                                    LV_STYLE_PROP_INV};
+static lv_style_transition_dsc_t menu_press_transition = {menu_press_props, NULL, lv_anim_path_ease_out, 120, 0};
+
 static void menu_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
@@ -38,7 +43,7 @@ void ui_create_menu(void)
 {
     lv_obj_t *screen = lv_screen_active();
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0x263b58), 0);
+    lv_obj_set_style_bg_color(screen, lv_color_hex(UI_MENU_FALLBACK), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
     static lv_image_dsc_t background;
@@ -55,7 +60,7 @@ void ui_create_menu(void)
     lv_obj_t *wash = lv_obj_create(screen);
     lv_obj_remove_style_all(wash);
     lv_obj_set_size(wash, ui_screen_w, ui_screen_h);
-    lv_obj_set_style_bg_color(wash, lv_color_hex(0x10203b), 0);
+    lv_obj_set_style_bg_color(wash, lv_color_hex(UI_MENU_WASH), 0);
     lv_obj_set_style_bg_opa(wash, LV_OPA_20, 0);
     lv_obj_clear_flag(wash, LV_OBJ_FLAG_CLICKABLE);
 
@@ -67,9 +72,9 @@ void ui_create_menu(void)
         lv_obj_set_size(dock, 196, 160);
         lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -8);
         lv_obj_set_style_radius(dock, 24, 0);
-        lv_obj_set_style_bg_color(dock, lv_color_hex(0x101d35), 0);
+        lv_obj_set_style_bg_color(dock, lv_color_hex(UI_MENU_DOCK_BG), 0);
         lv_obj_set_style_bg_opa(dock, LV_OPA_40, 0);
-        lv_obj_set_style_border_color(dock, lv_color_hex(0xf5c1d5), 0);
+        lv_obj_set_style_border_color(dock, lv_color_hex(UI_MENU_DOCK_BORDER), 0);
         lv_obj_set_style_border_opa(dock, LV_OPA_40, 0);
         lv_obj_set_style_border_width(dock, 1, 0);
         lv_obj_set_style_pad_all(dock, 0, 0);
@@ -90,6 +95,10 @@ void ui_create_menu(void)
         lv_obj_set_style_shadow_width(button, 0, 0);
         lv_obj_set_style_pad_all(button, 0, 0);
         lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLLABLE);
+        /* Press: sink ~4% with the same ease the page buttons use. */
+        lv_obj_set_style_transform_scale(button, 245, LV_STATE_PRESSED);
+        lv_obj_set_style_transition(button, &menu_press_transition, LV_STATE_PRESSED);
+        lv_obj_set_style_transition(button, &menu_press_transition, LV_STATE_DEFAULT);
         lv_obj_add_event_cb(button, menu_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         /* lv_image is not clickable by default, so taps still reach the button. */
         ui_bind_rgb565a8(&menu_icon_dsc[i], menu_icon_blobs[i], UI_ICON_EDGE, UI_ICON_EDGE);
@@ -97,5 +106,6 @@ void ui_create_menu(void)
         ui_menu_icons[i] = icon;
         lv_image_set_src(icon, &menu_icon_dsc[i]);
         lv_obj_center(icon);
+        ui_entrance(button, 8, 40 + i * 55);
     }
 }
