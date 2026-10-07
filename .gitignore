@@ -8,3 +8,7 @@ managed_components/
 
 # Local scratch space for agent/tool artifacts.
 .artifacts/
+
+# Graphify's own index of this tree (cache/, graph.json, graph.html...). Tool
+# output that is rebuilt from the sources, so it never belongs in a commit.
+graphify-out/
