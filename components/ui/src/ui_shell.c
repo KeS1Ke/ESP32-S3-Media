@@ -25,10 +25,10 @@ static const char *orientation_name(board_orient_t orientation)
 
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
-   Stacked on Sanya PR #3 / cae2f66 dispatch. Page map (ui-v4):
+   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
    Gallery: K0=back; K1/K2 short=prev/next, long=zoom out/in
    Audio:   K0 short=play/pause, long=back; K1/K2 short=prev/next, long=vol ±
-   Menu:    K1=focus up, K2=open; Home/Settings: K0=back */
+   Menu:    K2=left, K1=right, K0=open focus; Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
 #define UI_KEY_VOL_STEP 5
 
@@ -80,10 +80,13 @@ static void keys_volume_step(int delta)
 static void keys_short(board_key_t key)
 {
     if (ui_page == PAGE_MENU) {
-        if (key == BOARD_KEY_K1) {
-            ui_menu_focus = (ui_menu_focus + 3) % 4;
+        if (key == BOARD_KEY_K2) {
+            ui_menu_focus = (ui_menu_focus + 3) % 4; /* left */
             ui_menu_focus_apply();
-        } else if (key == BOARD_KEY_K2) {
+        } else if (key == BOARD_KEY_K1) {
+            ui_menu_focus = (ui_menu_focus + 1) % 4; /* right */
+            ui_menu_focus_apply();
+        } else if (key == BOARD_KEY_K0) {
             keys_open_menu_index(ui_menu_focus);
         }
         return;
