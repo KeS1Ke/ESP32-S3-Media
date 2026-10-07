@@ -16,6 +16,8 @@ static esp_lcd_panel_handle_t panel;
 static esp_lcd_panel_io_handle_t panel_io;
 static lv_display_t *bound_display;
 static int pending_flushes;
+/* Task to wake when the last queued transfer retires (see color_done). */
+static TaskHandle_t flush_waiter;
 
 static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event, void *ctx)
 {
@@ -28,8 +30,15 @@ static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data
        flush_ready has run, otherwise the wait can return while LVGL still has work left.
        The release below pairs with the acquire loads in both waiters. */
     if (bound_display) lv_display_flush_ready(bound_display);
-    __atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE);
-    return false;
+    BaseType_t woken = pdFALSE;
+    if (__atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE) == 0 && flush_waiter) {
+        /* Waking the waiter here rather than letting it poll is worth the handle: a
+           poll can only sleep whole ticks, and a tick is 10 ms at CONFIG_FREERTOS_HZ=100,
+           so every 32-line chunk of a repaint used to cost up to a tick of dead time
+           after its own transfer had already finished. */
+        vTaskNotifyGiveFromISR(flush_waiter, &woken);
+    }
+    return woken == pdTRUE;
 }
 
 esp_lcd_panel_handle_t board_lcd_panel(void) { return panel; }
@@ -121,11 +130,12 @@ void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
 
 bool board_lcd_wait_idle(void)
 {
+    /* Only the LVGL task waits here, and only around an orientation change. */
+    flush_waiter = xTaskGetCurrentTaskHandle();
     const int64_t deadline = esp_timer_get_time() + 50000;
     while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
-        /* Deadline check first, sleep second: a delay started just before the deadline
-           still sleeps a whole tick, so the bound is ~50 ms plus up to one 10 ms tick
-           at 100 Hz. */
+        /* Deadline check first, wait second: a wakeup that never comes would
+           otherwise outlast the bound by its own timeout. */
         const int64_t now = esp_timer_get_time();
         if (now >= deadline) {
             static int64_t last_warn;
@@ -135,7 +145,7 @@ bool board_lcd_wait_idle(void)
             }
             return false;
         }
-        vTaskDelay(1);
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
     }
     return true;
 }
@@ -147,11 +157,18 @@ void board_lcd_flush_wait(void)
        swap a buffer the DMA is still reading. Yielding rather than spinning is what
        keeps the lower-priority media and audio tasks running in the meantime.
 
+       The transfer's own completion wakes this task (color_done), so a chunk whose
+       DMA has finished is handed back to LVGL immediately instead of at the next
+       tick; at CONFIG_FREERTOS_HZ=100 a tick is 10 ms, and the old loop could only
+       sleep in whole ticks. The timeout is a net for a wakeup that was missed: the
+       loop re-checks the counter either way.
+
        The trade-off: a transfer that never retires now yields instead of spinning, so
        the idle task keeps feeding the task watchdog and the board no longer reboots
        its way out. The screen stays frozen and this logs once a second. If that turns
        out to matter in practice, the watchdog subscription for this task is the knob,
        not a timeout here. */
+    flush_waiter = xTaskGetCurrentTaskHandle();
     const int64_t started = esp_timer_get_time();
     while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
         if (esp_timer_get_time() - started > 500000) {
@@ -162,7 +179,7 @@ void board_lcd_flush_wait(void)
                 ESP_LOGW(TAG, "LCD flush still pending after 500 ms; waiting on the panel");
             }
         }
-        vTaskDelay(1);
+        ulTaskNotifyTake(pdTRUE, 1);
     }
 }
 
