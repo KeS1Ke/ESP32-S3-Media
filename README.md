@@ -1,59 +1,61 @@
-# BOX3 菜单固件
+# BOX3 Menu Firmware
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，四个图标分别打开 Home、Gallery、Audio、Settings。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+**English** · [中文](README.zh-CN.md)
 
-| Audio（CD 唱片播放器） | 主菜单 | Gallery |
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+
+| Audio (CD-player page) | Main menu | Gallery |
 | --- | --- | --- |
-| ![Audio 页](docs/images/audio-landscape.png) | ![主菜单](docs/images/menu-landscape.png) | ![Gallery 页](docs/images/gallery-landscape.png) |
+| ![Audio page](docs/images/audio-landscape.png) | ![Main menu](docs/images/menu-landscape.png) | ![Gallery page](docs/images/gallery-landscape.png) |
 
 | Home | Settings |
 | --- | --- |
-| ![Home 页](docs/images/home-landscape.png) | ![Settings 页](docs/images/settings-landscape.png) |
+| ![Home page](docs/images/home-landscape.png) | ![Settings page](docs/images/settings-landscape.png) |
 
-竖屏（240×320，唱片在上、元信息在下）：
+Portrait (240×320 — the disc sits on top, the metadata below it):
 
-| 主菜单 | Audio |
+| Main menu | Audio |
 | --- | --- |
-| ![竖屏主菜单](docs/images/menu-portrait.png) | ![竖屏 Audio](docs/images/audio-portrait.png) |
+| ![Portrait main menu](docs/images/menu-portrait.png) | ![Portrait Audio](docs/images/audio-portrait.png) |
 
-> 截图由宿主模拟器（`simulator/`）产出：它编译的是**真实的** `components/ui` 与真实解码器，只把板级、SD 与音频输出换成主机实现，所以画面与实机一致。原图 320×240 与 240×320，这里按 **2 倍最近邻**放大，像素未被插值。
+> The screenshots come from the host simulator (`simulator/`), which compiles the **real** `components/ui` and the real decoders, replacing only the board layer, the SD card and the audio output — so the picture matches the device. Originals are 320×240 and 240×320; what you see here is **2× nearest-neighbour** scaling, with no interpolated pixels.
 
-`main/main.c` 只做启动：`board_init()`、`media_start()`、`ui_start()`。
+`main/main.c` only starts things up: `board_init()`, `media_start()`, `ui_start()`.
 
 ```mermaid
 flowchart LR
-  app["app_main"] --> board["board：I2C、AW9523、LCD"]
-  board --> media["media 任务：SD、解码、喇叭"]
-  media --> ui["lvgl 任务：页面、触摸、转屏"]
+  app["app_main"] --> board["board: I2C, AW9523, LCD"]
+  board --> media["media task: SD, decode, speaker"]
+  media --> ui["lvgl task: pages, touch, rotation"]
 ```
 
-## 文档
+## Documentation
 
-一级是本页，说明固件做什么、从哪份文档读、怎样编译烧录。二级按功能分册，每册只讲一件事。
+This page is the first level: what the firmware does, which document to read next, how to build and flash. The second level is one handbook per area. **The handbooks are written in Chinese, file names included** — the links below label each one in both languages.
 
-| 级别 | 文档 | 内容 |
+| Level | Document | Covers |
 | --- | --- | --- |
-| 一级 | 本页 | 启动链、文档地图、编译烧录 |
-| 二级 | [框架](docs/框架.md) | 分层、模块归属、接口契约、新增功能块步骤 |
-| 二级 | [板级](docs/板级.md) | I²C、AW9523、引脚、上电顺序 |
-| 二级 | [显示与旋转](docs/显示与旋转.md) | ST7789、触摸映射、重力方向 |
-| 二级 | [界面](docs/界面.md) | 主菜单和四个页面的布局与操作 |
-| 二级 | [媒体](docs/媒体.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
-| 二级 | [器件](docs/器件.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |
-| 二级 | [构建与素材](docs/构建与素材.md) | 芯片配置、分区、嵌入图片、许可、验收 |
-| 二级 | [烧录与验收](docs/烧录与验收.md) | 首次烧录 / 擦除重烧 / 失败恢复 / 上电验收清单与记录模板（已实机验证 2026-10-07） |
+| 1 | This page | Boot chain, document map, build and flash |
+| 2 | [框架 — Framework](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
+| 2 | [板级 — Board](docs/板级.md) | I²C, AW9523, pin map, power-up order |
+| 2 | [显示与旋转 — Display & rotation](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
+| 2 | [界面 — UI](docs/界面.md) | Layout and interaction of the menu and the four pages |
+| 2 | [媒体 — Media](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
+| 2 | [器件 — Components](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
+| 2 | [构建与素材 — Build & assets](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
+| 2 | [烧录与验收 — Flashing & acceptance](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-芯片和板卡手册放在本地工作区的 `instruction/`，属于参考资料，不随本仓库提交；其要点已整理进 [器件](docs/器件.md)。摄像头 GC0308 与麦克风 ES7210 的资料也在那里；当前启动链包含显示、触摸、加速度、存储卡和喇叭。
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera and the ES7210 microphone, neither of which is in the current boot chain. The chain covers the display, touch, accelerometer, SD card and speaker.
 
-## 编译和烧录
+## Build and flash
 
-开发板的串口是 COM11（有板期间记下的口）。在 ESP-IDF 5.5.5 的 PowerShell 环境里进入本目录：
+The board enumerates as COM11 (the port recorded while it was attached). From this directory, in a PowerShell session with ESP-IDF 5.5.5 active:
 
 ```powershell
 idf.py --no-ccache build
 idf.py --no-ccache -p COM11 flash monitor
 ```
 
-LVGL 版本钉在 `main/idf_component.yml`。两张校园插画已经放在 `assets/`，构建时不用重新下载。第一次构建会安装 LVGL 组件。目标芯片、分区和烧录后要看的日志见 [构建与素材](docs/构建与素材.md)；首次烧录、擦除重烧和失败恢复见 [烧录与验收](docs/烧录与验收.md)。
+LVGL is pinned in `main/idf_component.yml`. The two campus illustrations are already in `assets/`, so the build does not have to download them. The first build installs the LVGL component. For the target chip, the partitions and the log lines to look for after flashing, see [构建与素材 — Build & assets](docs/构建与素材.md); for the first flash, erase and reflash, and failure recovery, see [烧录与验收 — Flashing & acceptance](docs/烧录与验收.md).
 
-本仓库标"实机／实测"的数据分两批采集：2026-09-27～09-30 与 2026-10-07，都有开发板在手；根目录两份工单文档里"本机无开发板"指的是 2026-10-02／10-06 那两天。
+Everything in this repository marked "on hardware" or "measured" was collected in two batches, 2026-09-27…09-30 and 2026-10-07, both with a board attached.
