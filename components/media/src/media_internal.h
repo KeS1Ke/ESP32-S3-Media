@@ -49,7 +49,17 @@ int64_t mp3_stream_bytes_consumed(mp3_stream_t *stream);
 
 bool image_decode_file(const char *path, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h,
                        char *info, size_t info_len);
-bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h);
+/* average == true accumulates and area-averages the downscale (still pictures);
+   false samples straight into dst and never touches the shared accumulator
+   (every MJPEG frame: the zeroing and the per-pixel summing are not affordable
+   at video rates). */
+bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h,
+                      bool average);
+/* How far the picture decode in progress has got, 0..99. The Gallery shows it
+   instead of the status line while it works: a 1672x941 PNG is several seconds
+   of work on this chip, and a screen that looks frozen is what makes people
+   hammer Next (which aborts the decode) and conclude the card cannot be read. */
+void media_decode_progress(int percent);
 
 bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages,
                       char *info, size_t info_len);

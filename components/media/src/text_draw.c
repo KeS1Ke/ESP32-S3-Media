@@ -13,13 +13,14 @@
 #define TITLE_BG (uint16_t)(((0x0C & 0xF8) << 8) | ((0x17 & 0xFC) << 3) | (0x29 >> 3))
 #define TITLE_FG (uint16_t)(((0xF4 & 0xF8) << 8) | ((0xF6 & 0xFC) << 3) | (0xFF >> 3))
 
-/* Public-domain Shinonome glyphs, read from the SD card. ASCII stays in firmware. */
+/* Public-domain Shinonome glyphs, read from the SD card. ASCII stays in firmware.
+   The firmware only ever reads this file: it is not embedded (no EMBED_FILES) and
+   jp_init() must not create or overwrite it. A missing or malformed file just
+   fails the lookup and is retried after a 2 s backoff, exactly like a missing
+   GBK16.FON. */
 #define JP_FONT_PATH "/sdcard/SYSTEM/FONT/JP16.BIN"
 #define GBK_FONT_PATH "/sdcard/SYSTEM/FONT/GBK16.FON"
 #define UNIGBK_FONT_PATH "/sdcard/SYSTEM/FONT/UNIGBK.BIN"
-
-extern const uint8_t jp16_bin_start[] asm("_binary_jp16_bin_start");
-extern const uint8_t jp16_bin_end[] asm("_binary_jp16_bin_end");
 
 static uint8_t *jp_blob;
 static const uint16_t *jp_sjis;
@@ -53,45 +54,16 @@ static void jp_clear(void)
     jp_ok = false;
 }
 
-static void jp_install(void)
-{
-    const size_t expect = (size_t)(jp16_bin_end - jp16_bin_start);
-    if (expect < 18 || expect > 512 * 1024) return;
-    FILE *fp = fopen(JP_FONT_PATH, "rb");
-    if (fp) {
-        long have = -1;
-        if (fseek(fp, 0, SEEK_END) == 0) have = ftell(fp);
-        fclose(fp);
-        if (have == (long)expect) return;
-    }
-    fp = fopen(JP_FONT_PATH, "wb");
-    if (!fp) {
-        ESP_LOGW("box3_font", "JP16 not written");
-        return;
-    }
-    size_t wrote = 0;
-    while (wrote < expect) {
-        size_t chunk = expect - wrote;
-        if (chunk > 4096) chunk = 4096;
-        size_t n = fwrite(jp16_bin_start + wrote, 1, chunk, fp);
-        if (n != chunk) break;
-        wrote += n;
-    }
-    fclose(fp);
-    ESP_LOGI("box3_font", "JP16 wrote %u/%u", (unsigned)wrote, (unsigned)expect);
-}
-
 static void jp_init(void)
 {
     if (jp_ok) return;
     int64_t now = esp_timer_get_time();
     if (jp_fail_us && now - jp_fail_us < 2000000) return;
     if (!media_sd_ready()) return;
-    jp_install();
     FILE *fp = fopen(JP_FONT_PATH, "rb");
     if (!fp) {
-        /* Re-stamp on every failure: the entry time is taken before jp_install(),
-           whose 272 KB write can take longer than the 2 s backoff itself. */
+        /* Re-stamp on every failure: the backoff starts when the card was last
+           seen without the font, not when this attempt began. */
         jp_fail_us = esp_timer_get_time();
         return;
     }
@@ -135,8 +107,8 @@ static void jp_init(void)
     }
     if (!header_ok) {
         heap_caps_free(buf);
-        /* Re-read the clock: jp_install() may have spent seconds writing the
-           272 KB blob, so a stamp taken before it would already look expired. */
+        /* Re-read the clock instead of reusing `now`: the full-file read above
+           takes time, and a stamp from the entry would already look expired. */
         jp_fail_us = esp_timer_get_time();
         return;
     }
@@ -788,6 +760,10 @@ int text_render_title_block(uint16_t *dst, int width, int max_height, const char
     return y + size <= max_height ? y + size : max_height;
 }
 
+/* Shift-JIS single-byte halfwidth katakana (JIS X 0201): 0xA1..0xDF. They need
+   no trail byte and they count as kana here, otherwise a paragraph of halfwidth
+   katakana -- or kanji followed by halfwidth katakana with no hiragana -- looks
+   like GBK to prefer_sjis(). */
 static bool valid_sjis(const uint8_t *data, size_t length, int *kana_pairs)
 {
     *kana_pairs = 0;
@@ -799,6 +775,7 @@ static bool valid_sjis(const uint8_t *data, size_t length, int *kana_pairs)
             continue;
         }
         if (lead >= 0xA1 && lead <= 0xDF) {
+            (*kana_pairs)++;
             i++;
             continue;
         }
@@ -811,7 +788,10 @@ static bool valid_sjis(const uint8_t *data, size_t length, int *kana_pairs)
     return true;
 }
 
-/* GBK text uses lead bytes that Shift-JIS keeps for single-byte kana or does not use. */
+/* GBK text uses lead bytes that Shift-JIS keeps for single-byte kana or does not
+   use at all. 0xA1..0xDF is not one of them: Shift-JIS reads those as halfwidth
+   katakana on their own, so a run of them must not be pushed back onto the GBK
+   path. 0xA0 and 0xFD..0xFE stay GBK-only leads. */
 static bool has_gbk_only_lead(const uint8_t *data, size_t length)
 {
     size_t i = 0;
@@ -824,12 +804,29 @@ static bool has_gbk_only_lead(const uint8_t *data, size_t length)
         if (i + 1 >= length) return false;
         uint8_t trail = data[i + 1];
         if (trail < 0x40 || trail == 0x7F || trail > 0xFE) return false;
-        if (lead == 0xA0 || lead >= 0xFD || (lead >= 0xA1 && lead <= 0xDF)) return true;
+        if (lead == 0xA0 || lead >= 0xFD) return true;
         i += 2;
     }
     return false;
 }
 
+/* The four cases the review asks to work through by hand, next to the functions
+   that decide them:
+     1. A4 alone (halfwidth katakana): converted. valid_sjis() counts the single
+        byte as kana, so prefer_sjis() short-circuits on kana > 0; promote_sjis()
+        maps 0xA1..0xDF to U+FF61 + (byte - 0xA1), so A4 becomes U+FF64. (The
+        review's table writes U+FF72 for this row; that offset belongs to B2,
+        the conversion decision is the same.)
+     2. A legal double-byte kanji followed by A4 and no hiragana: converted --
+        the trailing A4 alone already gives kana > 0, so has_gbk_only_lead() is
+        never consulted. (This row does need JP16.BIN on the card: sjis_pair()
+        returns 0 while the font is missing, so valid_sjis() rejects the kanji
+        pair instead. Row 1 never calls sjis_pair() and converts either way.)
+     3. ASCII: not converted -- prefer_sjis() returns false on !high.
+     4. GBK that valid_sjis() rejects: not converted -- prefer_sjis() returns
+        false before the kana / GBK-lead test.
+   Known trade-off: a GBK punctuation byte that is also a legal halfwidth
+   katakana byte is converted as katakana (docs/媒体.md keeps that). */
 static bool prefer_sjis(const uint8_t *data, size_t length)
 {
     int kana = 0;

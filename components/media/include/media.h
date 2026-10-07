@@ -22,10 +22,25 @@ typedef struct {
     const uint16_t *title_pixels;
     int title_w;
     int title_h;
+    /* The track name as text, so a UI with proportional glyphs can draw it
+       instead of binding the pixel copy. Published under a seqlock: it is empty
+       when the media task was mid-copy, and never half a name. Names holding
+       bytes outside printable ASCII (CJK, JP) stay unrenderable by LVGL's Latin
+       fonts, so those still have to go through media_audio_title_copy(). */
+    char title[64];
     char detail[64];
 } media_audio_info_t;
 
 void media_audio_info(media_audio_info_t *out);
+/* Copy the published track title into a buffer the caller owns. The media task
+   keeps redrawing its own title buffers, so binding those directly means the
+   panel can fetch pixels that are being overwritten. Returns false when nothing
+   usable is published, when the published geometry does not fit the caller's
+   buffer, or when the media task published another title while the copy ran
+   (three attempts at most). On success *out_w / *out_h / *out_id describe the
+   pixels that were copied: the box the draw used, never a request that has not
+   been rendered yet. */
+bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
 void media_audio_toggle(void);
 void media_audio_next(void);
 void media_audio_prev(void);
@@ -53,11 +68,15 @@ typedef struct {
     const uint16_t *title_pixels;
     int title_w;
     int title_h;
+    /* 0..99 while a picture is being decoded, -1 when nothing is running. */
+    int progress;
     char detail[72];
 } media_view_info_t;
 
 media_view_t media_view_get(void);
 void media_view_info(media_view_info_t *out);
+/* Same contract as media_audio_title_copy(), for the Gallery's title bar. */
+bool media_view_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
 void media_view_request(int box_w, int box_h);
 void media_view_step(int delta);
 void media_view_cycle(void);

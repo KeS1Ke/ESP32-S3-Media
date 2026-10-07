@@ -140,7 +140,12 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                     int box_w = __atomic_load_n(target->box_w, __ATOMIC_ACQUIRE);
                     int box_h = __atomic_load_n(target->box_h, __ATOMIC_ACQUIRE);
                     int out_w = 0, out_h = 0;
-                    bool decoded = jpeg_decode_span(fp, start + (long)size, target->bufs[back], box_w, box_h, &out_w, &out_h);
+                    /* average == false: the frame is sampled straight into the display
+                       buffer. Accumulating would mean zeroing and then summing a ~1 MB
+                       buffer for every one of these frames, which the video's frame
+                       interval cannot absorb, and it is also what used to leave the
+                       previous still picture's sums on screen. */
+                    bool decoded = jpeg_decode_span(fp, start + (long)size, target->bufs[back], box_w, box_h, &out_w, &out_h, false);
                     if (__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) break;
                     if (decoded) {
                         __atomic_store_n(target->width, out_w, __ATOMIC_RELEASE);

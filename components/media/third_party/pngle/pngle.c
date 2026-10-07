@@ -37,8 +37,13 @@
 
 static void *pngle_caps_calloc(size_t count, size_t size)
 {
-	void *block = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-	if (!block) block = heap_caps_calloc(count, size, MALLOC_CAP_8BIT);
+	/* Internal RAM first: the allocation holds tinfl's 32 KB dictionary plus the
+	   decompressor state, which the inflate touches byte by byte for every match.
+	   PSRAM costs several times more per access for exactly that pattern, and the
+	   block is small enough that the internal heap can usually take it. Falling
+	   back to PSRAM keeps the decoder working on a busy board. */
+	void *block = heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	if (!block) block = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 	return block;
 }
 
@@ -259,10 +264,22 @@ static int is_trans_color(pngle_t *pngle, uint16_t *value, size_t n)
 	return 1; // true
 }
 
+/* The unfilter loop walks the scanline ring buffer one byte at a time, and the
+   index wrap sits in that loop. scanline_ringbuf_size is always more than twice
+   bytes_per_pixel, and no index ever moves by more than one byte or by
+   bytes_per_pixel, so a compare-and-subtract is exactly what the modulo computed.
+   On this chip a run-time division costs tens of cycles and the loop runs once
+   per decoded byte: removing these measured as a large part of a several-second
+   PNG decode. */
+static inline size_t ring_advance(size_t idx, size_t size)
+{
+	return idx >= size ? idx - size : idx;
+}
+
 static inline void scanline_ringbuf_push(pngle_t *pngle, uint8_t value)
 {
 	pngle->scanline_ringbuf[pngle->scanline_ringbuf_cidx] = value;
-	pngle->scanline_ringbuf_cidx = (pngle->scanline_ringbuf_cidx + 1) % pngle->scanline_ringbuf_size;
+	pngle->scanline_ringbuf_cidx = ring_advance(pngle->scanline_ringbuf_cidx + 1, pngle->scanline_ringbuf_size);
 }
 
 static inline uint16_t read_pixel_value(const uint8_t *buf, size_t *ridx, int *bitcount, int depth, size_t buf_size)
@@ -276,7 +293,7 @@ static inline uint16_t read_pixel_value(const uint8_t *buf, size_t *ridx, int *b
 		{
 			if (*bitcount >= 8) {
 				*bitcount = 0;
-				*ridx = (*ridx + 1) % buf_size;
+				*ridx = ring_advance(*ridx + 1, buf_size);
 			}
 			*bitcount += depth;
 			const uint8_t mask = ((1UL << depth) - 1);
@@ -286,15 +303,15 @@ static inline uint16_t read_pixel_value(const uint8_t *buf, size_t *ridx, int *b
 
 	case 8:
 		v = buf[*ridx];
-		*ridx = (*ridx + 1) % buf_size;
+		*ridx = ring_advance(*ridx + 1, buf_size);
 		return v;
 
 	case 16:
 		v = buf[*ridx];
-		*ridx = (*ridx + 1) % buf_size;
+		*ridx = ring_advance(*ridx + 1, buf_size);
 
 		v = v * 0x100 + buf[*ridx];
-		*ridx = (*ridx + 1) % buf_size;
+		*ridx = ring_advance(*ridx + 1, buf_size);
 		return v;
 	}
 
@@ -334,6 +351,22 @@ static const uint8_t *adjust_color(pngle_t *pngle, uint16_t v[4])
 
 		// monochrome
 		v[1] = v[2] = v[0];
+	}
+
+	/* depth 8, and every indexed image, has maxval == 255 -- and then the scaling
+	   below is the identity: (v * 255 + 127) / 255 == v for every v in 0..255.
+	   This callback runs once per decoded pixel, so four divisions per pixel are
+	   worth skipping, provided no gamma table stands between v and rgba. */
+	if (maxval == 255
+#ifndef PNGLE_NO_GAMMA_CORRECTION
+	    && pngle->gamma_table == NULL
+#endif
+	) {
+		rgba[0] = (uint8_t)v[0];
+		rgba[1] = (uint8_t)v[1];
+		rgba[2] = (uint8_t)v[2];
+		rgba[3] = (uint8_t)v[3];
+		return rgba;
 	}
 
 	rgba[0] = (v[0] * 255 + maxval / 2) / maxval;
@@ -485,8 +518,13 @@ static int pngle_on_data(pngle_t *pngle, const uint8_t *p, int len)
 		}
 
 		size_t cidx =  pngle->scanline_ringbuf_cidx;
-		size_t bidx = (pngle->scanline_ringbuf_cidx                                + bytes_per_pixel) % pngle->scanline_ringbuf_size;
-		size_t aidx = (pngle->scanline_ringbuf_cidx + pngle->scanline_ringbuf_size - bytes_per_pixel) % pngle->scanline_ringbuf_size;
+		/* Both offsets stay inside one ring length: size > 2 * bytes_per_pixel,
+		   so a single compare-and-subtract wraps either direction. */
+		size_t bidx = cidx + bytes_per_pixel >= pngle->scanline_ringbuf_size
+		                  ? cidx + bytes_per_pixel - pngle->scanline_ringbuf_size
+		                  : cidx + bytes_per_pixel;
+		size_t aidx = cidx >= bytes_per_pixel ? cidx - bytes_per_pixel
+		                                      : cidx + pngle->scanline_ringbuf_size - bytes_per_pixel;
 		// debug_printf("[pngle] cidx = %zd, bidx = %zd, aidx = %zd\n", cidx, bidx, aidx);
 
 		uint8_t c = pngle->scanline_ringbuf[cidx]; // left-up
@@ -508,7 +546,9 @@ static int pngle_on_data(pngle_t *pngle, const uint8_t *p, int len)
 
 		if (pngle->scanline_remain_bytes_to_render < 0) pngle->scanline_remain_bytes_to_render = bytes_per_pixel;
 		if (--pngle->scanline_remain_bytes_to_render == 0) {
-			size_t xidx = (pngle->scanline_ringbuf_cidx + pngle->scanline_ringbuf_size - bytes_per_pixel) % pngle->scanline_ringbuf_size;
+			size_t xidx = pngle->scanline_ringbuf_cidx >= bytes_per_pixel
+			                  ? pngle->scanline_ringbuf_cidx - bytes_per_pixel
+			                  : pngle->scanline_ringbuf_cidx + pngle->scanline_ringbuf_size - bytes_per_pixel;
 
 			if (pngle_draw_pixels(pngle, xidx) < 0) return -1;
 
