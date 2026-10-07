@@ -31,19 +31,19 @@ flowchart LR
 
 ## Documentation
 
-This page is the first level: what the firmware does, which document to read next, how to build and flash. The second level is one handbook per area. **The handbooks are written in Chinese, file names included** — the links below label each one in both languages.
+This page is the first level: what the firmware does, which document to read next, how to build and flash. The second level is one handbook per area. **Every handbook exists in both languages** — the first link is English, the second is the Chinese original it was translated from.
 
 | Level | Document | Covers |
 | --- | --- | --- |
-| 1 | This page | Boot chain, document map, build and flash |
-| 2 | [框架 — Framework](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
-| 2 | [板级 — Board](docs/板级.md) | I²C, AW9523, pin map, power-up order |
-| 2 | [显示与旋转 — Display & rotation](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
-| 2 | [界面 — UI](docs/界面.md) | Layout and interaction of the menu and the four pages |
-| 2 | [媒体 — Media](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
-| 2 | [器件 — Components](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
-| 2 | [构建与素材 — Build & assets](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
-| 2 | [烧录与验收 — Flashing & acceptance](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
+| 1 | This page · [中文](README.zh-CN.md) | Boot chain, document map, build and flash |
+| 2 | [Framework](docs/en/framework.md) · [中文](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
+| 2 | [Board](docs/en/board.md) · [中文](docs/板级.md) | I²C, AW9523, pin map, power-up order |
+| 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
+| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the four pages |
+| 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
+| 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
+| 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
+| 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
 Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera and the ES7210 microphone, neither of which is in the current boot chain. The chain covers the display, touch, accelerometer, SD card and speaker.
 
@@ -59,3 +59,16 @@ idf.py --no-ccache -p COM11 flash monitor
 LVGL is pinned in `main/idf_component.yml`. The two campus illustrations are already in `assets/`, so the build does not have to download them. The first build installs the LVGL component. For the target chip, the partitions and the log lines to look for after flashing, see [构建与素材 — Build & assets](docs/构建与素材.md); for the first flash, erase and reflash, and failure recovery, see [烧录与验收 — Flashing & acceptance](docs/烧录与验收.md).
 
 Everything in this repository marked "on hardware" or "measured" was collected in two batches, 2026-09-27…09-30 and 2026-10-07, both with a board attached.
+
+## License
+
+The firmware's own source is **MIT** — see [`LICENSE`](LICENSE).
+
+Two things are outside that grant and are documented separately in
+[`assets/LICENSING.md`](assets/LICENSING.md):
+
+- the third-party decoders and bitmap fonts bundled under `components/media/third_party/` — each keeps
+  its own permissive licence (public domain or MIT-class, so all MIT-compatible);
+- the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, while
+  the menu icons (Apache-2.0 Material Symbols) and the vinyl disc are produced by scripts under
+  `assets/`.
