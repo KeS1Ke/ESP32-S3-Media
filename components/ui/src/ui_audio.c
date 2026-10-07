@@ -104,15 +104,15 @@ static void create_disc(int x, int y)
     lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(ui_audio_progress, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(ui_audio_progress, 0, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui_audio_progress, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ui_audio_progress, 4, LV_PART_MAIN);
     /* The track has to read against the page's own near-black navy: UI_PANEL at
        OPA_70 lands within a few levels of the backdrop and disappears entirely on
        a real 16-bit panel. A muted-light ring at low opacity keeps it visible
        without competing with the accent indicator on top of it. */
     lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_TEXT_MUTED), LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(ui_audio_progress, LV_OPA_40, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(ui_audio_progress, LV_OPA_45, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(ui_audio_progress, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui_audio_progress, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(ui_audio_progress, 4, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(ui_audio_progress, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(ui_audio_progress, true, LV_PART_INDICATOR);
 
@@ -172,38 +172,56 @@ void ui_create_audio(void)
         lv_obj_align(ui_audio_next_button, LV_ALIGN_TOP_MID, 58, y);
         ui_audio_play_icon = lv_obj_get_child(ui_audio_play_button, 0);
 
-        lv_obj_t *caption = ui_label(ui_root, "Vol", 14, UI_TEXT_MUTED);
-        lv_obj_align(caption, LV_ALIGN_TOP_LEFT, 10, 304);
-        lv_obj_t *volume = lv_slider_create(ui_root);
-        lv_obj_set_size(volume, ui_screen_w - 92, 8);
-        lv_obj_align(volume, LV_ALIGN_TOP_LEFT, 36, 308);
+        lv_obj_t *vol_tray = lv_obj_create(ui_root);
+        lv_obj_remove_style_all(vol_tray);
+        lv_obj_set_size(vol_tray, ui_screen_w - 12, 26);
+        lv_obj_align(vol_tray, LV_ALIGN_TOP_MID, 0, 300);
+        lv_obj_set_style_radius(vol_tray, 13, 0);
+        lv_obj_set_style_bg_color(vol_tray, lv_color_hex(UI_PANEL), 0);
+        lv_obj_set_style_bg_opa(vol_tray, LV_OPA_65, 0);
+        lv_obj_set_style_border_color(vol_tray, lv_color_hex(UI_HAIRLINE), 0);
+        lv_obj_set_style_border_opa(vol_tray, LV_OPA_10, 0);
+        lv_obj_set_style_border_width(vol_tray, 1, 0);
+        lv_obj_clear_flag(vol_tray, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t *caption = ui_label(vol_tray, "Vol", 14, UI_TEXT_MUTED);
+        lv_obj_align(caption, LV_ALIGN_LEFT_MID, 8, 0);
+        lv_obj_t *volume = lv_slider_create(vol_tray);
+        lv_obj_set_size(volume, ui_screen_w - 100, 8);
+        lv_obj_align(volume, LV_ALIGN_LEFT_MID, 36, 0);
         slider_style(volume, 8);
-        ui_audio_volume_label = ui_label(ui_root, "", 14, UI_TEXT_DIM);
-        lv_obj_align(ui_audio_volume_label, LV_ALIGN_TOP_LEFT, ui_screen_w - 46, 304);
-        ui_entrance(volume, 0, 150);
+        ui_audio_volume_label = ui_label(vol_tray, "", 14, UI_TEXT_DIM);
+        lv_obj_align(ui_audio_volume_label, LV_ALIGN_RIGHT_MID, -8, 0);
+        ui_entrance(vol_tray, 0, 150);
         lv_obj_add_event_cb(volume, slider_event, LV_EVENT_VALUE_CHANGED, NULL);
     } else {
         /* 320x240: disc on the left, the track meta stacked beside it. */
         create_disc(10, 76);
+
+        /* Glass plate behind the meta + transport column so Audio matches Home. */
+        lv_obj_t *meta = ui_card(ui_root, ui_screen_w - 156, 130);
+        lv_obj_set_pos(meta, 150, 68);
+        lv_obj_set_style_pad_all(meta, 8, 0);
+        ui_entrance(meta, 8, 40);
 
         /* The pixel fallback wraps at whatever box it is given and shrinks the
            glyphs until the lines fit: at 16 px a CJK name came out as two 8 px
            rows, smaller than the status line next to it. Two full 16 px lines
            need 32 px, which is exactly the gap between the title and the clock,
            so the status line steps aside while a bitmap title is on screen. */
-        media_title_area(ui_screen_w - 166, 32);
+        media_title_area(ui_screen_w - 174, 32);
 
         ui_audio_title_image = lv_image_create(ui_root);
         lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
         lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_LEFT, 158, 74);
         ui_audio_title_label = ui_label(ui_root, "", 14, UI_TEXT);
-        lv_obj_set_width(ui_audio_title_label, ui_screen_w - 166);
+        lv_obj_set_width(ui_audio_title_label, ui_screen_w - 174);
         lv_label_set_long_mode(ui_audio_title_label, LV_LABEL_LONG_DOT);
         lv_obj_align(ui_audio_title_label, LV_ALIGN_TOP_LEFT, 158, 74);
         lv_obj_add_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);
 
         ui_audio_status_label = ui_label(ui_root, "Opening SD...", 14, UI_TEXT_MUTED);
-        lv_obj_set_width(ui_audio_status_label, ui_screen_w - 166);
+        lv_obj_set_width(ui_audio_status_label, ui_screen_w - 174);
         lv_label_set_long_mode(ui_audio_status_label, LV_LABEL_LONG_DOT);
         lv_obj_align(ui_audio_status_label, LV_ALIGN_TOP_LEFT, 158, 94);
 
@@ -224,13 +242,26 @@ void ui_create_audio(void)
         lv_obj_align(ui_audio_next_button, LV_ALIGN_TOP_LEFT, 258, y);
         ui_audio_play_icon = lv_obj_get_child(ui_audio_play_button, 0);
 
-        lv_obj_t *volume = lv_slider_create(ui_root);
-        lv_obj_set_size(volume, ui_screen_w - 108, 10);
-        lv_obj_align(volume, LV_ALIGN_TOP_LEFT, 12, 219);
+        /* Volume sits on its own frosted tray under the disc + meta. */
+        lv_obj_t *vol_tray = lv_obj_create(ui_root);
+        lv_obj_remove_style_all(vol_tray);
+        lv_obj_set_size(vol_tray, ui_screen_w - 16, 28);
+        lv_obj_align(vol_tray, LV_ALIGN_TOP_LEFT, 8, 210);
+        lv_obj_set_style_radius(vol_tray, 14, 0);
+        lv_obj_set_style_bg_color(vol_tray, lv_color_hex(UI_PANEL), 0);
+        lv_obj_set_style_bg_opa(vol_tray, LV_OPA_65, 0);
+        lv_obj_set_style_border_color(vol_tray, lv_color_hex(UI_HAIRLINE), 0);
+        lv_obj_set_style_border_opa(vol_tray, LV_OPA_10, 0);
+        lv_obj_set_style_border_width(vol_tray, 1, 0);
+        lv_obj_clear_flag(vol_tray, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t *volume = lv_slider_create(vol_tray);
+        lv_obj_set_size(volume, ui_screen_w - 100, 10);
+        lv_obj_align(volume, LV_ALIGN_LEFT_MID, 8, 0);
         slider_style(volume, 10);
-        ui_audio_volume_label = ui_label(ui_root, "", 14, UI_TEXT_DIM);
-        lv_obj_align(ui_audio_volume_label, LV_ALIGN_TOP_LEFT, ui_screen_w - 62, 217);
-        ui_entrance(volume, 0, 150);
+        ui_audio_volume_label = ui_label(vol_tray, "", 14, UI_TEXT_DIM);
+        lv_obj_align(ui_audio_volume_label, LV_ALIGN_RIGHT_MID, -8, 0);
+        ui_entrance(vol_tray, 0, 150);
         lv_obj_add_event_cb(volume, slider_event, LV_EVENT_VALUE_CHANGED, NULL);
     }
 
