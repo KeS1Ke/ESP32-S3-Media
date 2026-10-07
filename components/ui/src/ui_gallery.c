@@ -4,35 +4,38 @@
 
 static const char *TAG = "box3_menu";
 
-/* Picture box and vertical placement. The box keeps 24 px of side margin; the
-   height also clears the two 16 px text rows anchored to the bottom (status
-   occupies 50..66 px above the bottom edge, Info 68..84) plus 2 px of
-   clearance, and leaves 2 px under the header (its buttons end at y=48).
-   Landscape: 296x104 box, centre y = 240/2 - 18 = 102, top 50, bottom 154,
-   Info top 156. Portrait: 216x184 box, centre y = 320/2 - 18 = 142, top 50,
-   bottom 234, Info top 236. */
-#define GALLERY_BOX_W (ui_screen_w - 24)
-#define GALLERY_BOX_H (ui_screen_h - 136)
-#define GALLERY_IMAGE_OFF_Y (-18)
+/* Flat rewrite: large viewport, one spaced control row, no glass dock stack. */
+#define GALLERY_MARGIN 16
+#define GALLERY_TOP 56
+#define GALLERY_CTRL_H 40
+#define GALLERY_CTRL_GAP 10
+#define GALLERY_STATUS_GAP 8
+
+static int gallery_box_w(void)
+{
+    return ui_screen_w - 2 * GALLERY_MARGIN;
+}
+
+static int gallery_box_h(void)
+{
+    /* header top -> status line -> control row -> bottom margin */
+    const int bottom = GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP + 18;
+    return ui_screen_h - GALLERY_TOP - bottom;
+}
 
 void ui_gallery_apply_scale(void)
 {
     if (!ui_gallery_image || ui_gallery_image_dsc.header.w == 0 || ui_gallery_image_dsc.header.h == 0) return;
-    const int area_w = GALLERY_BOX_W;
-    const int area_h = GALLERY_BOX_H;
+    const int area_w = gallery_box_w();
+    const int area_h = gallery_box_h();
     uint32_t scale = 256;
     if (media_view_get() == MEDIA_VIEW_PICTURE) {
         const uint32_t sx = (uint32_t)area_w * 256U / ui_gallery_image_dsc.header.w;
         const uint32_t sy = (uint32_t)area_h * 256U / ui_gallery_image_dsc.header.h;
-        /* Zoom is 1.5x the fit ratio of whatever is bound, not 1.5x the size of
-           the placeholder: the old constant 384 pushed an already fitted SD
-           picture to 480 px wide and under the header and the status rows. The
-           box clips the overflow, so the ratio can stay a pure viewport fit. */
         const uint32_t fit = sx < sy ? sx : sy;
         scale = ui_gallery_zoom ? fit * 384U / 256U : fit;
     }
     lv_image_set_scale(ui_gallery_image, scale);
-    /* The image sits in the clip box; the box carries the vertical offset. */
     lv_obj_align(ui_gallery_image, LV_ALIGN_CENTER, 0, 0);
 }
 
@@ -75,86 +78,82 @@ static void mode_event(lv_event_t *event)
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     media_view_cycle();
     ui_gallery_button_mode = -1;
-    /* The next mode may not want the Pics zoom scale, so drop it right away
-       instead of leaving it applied until the first frame is rebound. */
     ui_gallery_apply_scale();
 }
 
 void ui_create_gallery(void)
 {
     ui_page_header("Gallery");
-    ui_gallery_mode_button = ui_button_primary(ui_root, "Pics", 76, 40);
-    lv_obj_align(ui_gallery_mode_button, LV_ALIGN_TOP_RIGHT, -8, 7);
-    lv_obj_add_event_cb(ui_gallery_mode_button, mode_event, LV_EVENT_CLICKED, NULL);
+
+    const int box_w = gallery_box_w();
+    const int box_h = gallery_box_h();
     const bool portrait = ui_screen_h > ui_screen_w;
+
+    ui_gallery_mode_button = ui_button(ui_root, "Pics", 64, 32);
+    lv_obj_align(ui_gallery_mode_button, LV_ALIGN_TOP_RIGHT, -GALLERY_MARGIN, 12);
+    lv_obj_add_event_cb(ui_gallery_mode_button, mode_event, LV_EVENT_CLICKED, NULL);
+
     ui_bind_rgb565(&ui_gallery_image_dsc,
                    (const uint16_t *)(portrait ? _binary_school_240x320_rgb565_start : _binary_school_320x240_rgb565_start),
                    portrait ? BOARD_LCD_NATIVE_WIDTH : BOARD_LCD_WIDTH,
                    portrait ? BOARD_LCD_NATIVE_HEIGHT : BOARD_LCD_HEIGHT);
-    /* The clip box: a child's drawing area is truncated to the parent's coords,
-       not to the parent's extended draw size, unless the parent opts into
-       overflow (lv_refr.c), so a Zoomed image stops at the box instead of
-       covering the header and the two bottom rows. The theme's card style
-       (background, border, padding) would both show through and shift the
-       centring, so it is stripped, then dressed as the viewer frame: a dark
-       inset with a hairline border behind the picture. Created here and only
-       here: ui_gallery_apply_scale() runs again on every zoom toggle and frame
-       rebind and must not rebuild it. */
+
     lv_obj_t *box = lv_obj_create(ui_root);
     lv_obj_remove_style_all(box);
-    lv_obj_set_size(box, GALLERY_BOX_W, GALLERY_BOX_H);
-    lv_obj_align(box, LV_ALIGN_CENTER, 0, GALLERY_IMAGE_OFF_Y);
+    lv_obj_set_size(box, box_w, box_h);
+    lv_obj_set_pos(box, GALLERY_MARGIN, GALLERY_TOP);
     lv_obj_set_style_radius(box, UI_CARD_RADIUS, 0);
     lv_obj_set_style_bg_color(box, lv_color_hex(UI_PANEL_DEEP), 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(box, 0, 0);
-    lv_obj_set_style_outline_width(box, 0, 0);
-    lv_obj_set_style_shadow_width(box, 0, 0);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_move_background(box);
+
     ui_gallery_image = lv_image_create(box);
     lv_image_set_src(ui_gallery_image, &ui_gallery_image_dsc);
     lv_obj_set_size(ui_gallery_image, ui_gallery_image_dsc.header.w, ui_gallery_image_dsc.header.h);
     ui_gallery_apply_scale();
-    ui_gallery_title_image = lv_image_create(ui_root);
-    lv_obj_align(ui_gallery_title_image, LV_ALIGN_TOP_LEFT, 8, 50);
-    ui_gallery_status = ui_label(ui_root, "Opening SD...", 14, UI_TEXT_DIM);
-    lv_obj_align(ui_gallery_status, LV_ALIGN_BOTTOM_MID, 0, -50);
-    ui_gallery_info_label = ui_label(ui_root, "Homunculus | CC BY 3.0", 14, UI_TEXT_MUTED);
-    lv_obj_align(ui_gallery_info_label, LV_ALIGN_BOTTOM_MID, 0, -68);
-    if (!ui_gallery_info) lv_obj_add_flag(ui_gallery_info_label, LV_OBJ_FLAG_HIDDEN);
-    /* Flat control strip (Ella may rebuild this page). */
-    lv_obj_t *dock = lv_obj_create(ui_root);
-    lv_obj_remove_style_all(dock);
-    lv_obj_set_size(dock, ui_screen_w - 16, 48);
-    lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -8);
-    lv_obj_set_style_radius(dock, UI_CARD_RADIUS, 0);
-    lv_obj_set_style_bg_color(dock, lv_color_hex(UI_PANEL), 0);
-    lv_obj_set_style_bg_opa(dock, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(dock, 0, 0);
-    lv_obj_clear_flag(dock, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
-    ui_gallery_prev_button = ui_button(dock, "Prev", 52, 36);
-    ui_gallery_next_button = ui_button(dock, "Next", 52, 36);
-    ui_gallery_zoom_button = ui_button(dock, ui_gallery_zoom ? "Fit" : "Zoom", 58, 36);
-    lv_obj_t *info = ui_button(dock, "Info", 52, 36);
-    lv_obj_align(ui_gallery_prev_button, LV_ALIGN_LEFT_MID, 6, 0);
-    lv_obj_align(ui_gallery_next_button, LV_ALIGN_LEFT_MID, 62, 0);
-    lv_obj_align(ui_gallery_zoom_button, LV_ALIGN_RIGHT_MID, -62, 0);
-    lv_obj_align(info, LV_ALIGN_RIGHT_MID, -6, 0);
+    ui_gallery_title_image = lv_image_create(ui_root);
+    lv_obj_align(ui_gallery_title_image, LV_ALIGN_TOP_LEFT, GALLERY_MARGIN, GALLERY_TOP - 2);
+
+    ui_gallery_status = ui_label(ui_root, "Opening SD...", 14, UI_TEXT_MUTED);
+    lv_obj_align(ui_gallery_status, LV_ALIGN_BOTTOM_MID, 0, -(GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP));
+
+    ui_gallery_info_label = ui_label(ui_root, "Homunculus | CC BY 3.0", 14, UI_TEXT_MUTED);
+    lv_obj_align(ui_gallery_info_label, LV_ALIGN_BOTTOM_MID, 0,
+                 -(GALLERY_MARGIN + GALLERY_CTRL_H + GALLERY_STATUS_GAP + 18));
+    if (!ui_gallery_info) lv_obj_add_flag(ui_gallery_info_label, LV_OBJ_FLAG_HIDDEN);
+
+    /* Four equal buttons with real gaps — never overlapping. */
+    const int n = 4;
+    const int row_w = ui_screen_w - 2 * GALLERY_MARGIN;
+    const int btn_w = (row_w - (n - 1) * GALLERY_CTRL_GAP) / n;
+    const int row_y = ui_screen_h - GALLERY_MARGIN - GALLERY_CTRL_H;
+    const int row_x = GALLERY_MARGIN;
+
+    ui_gallery_prev_button = ui_button(ui_root, "Prev", btn_w, GALLERY_CTRL_H);
+    ui_gallery_next_button = ui_button(ui_root, "Next", btn_w, GALLERY_CTRL_H);
+    ui_gallery_zoom_button = ui_button(ui_root, ui_gallery_zoom ? "Fit" : "Zoom", btn_w, GALLERY_CTRL_H);
+    lv_obj_t *info = ui_button(ui_root, "Info", btn_w, GALLERY_CTRL_H);
+
+    lv_obj_set_pos(ui_gallery_prev_button, row_x, row_y);
+    lv_obj_set_pos(ui_gallery_next_button, row_x + (btn_w + GALLERY_CTRL_GAP), row_y);
+    lv_obj_set_pos(ui_gallery_zoom_button, row_x + 2 * (btn_w + GALLERY_CTRL_GAP), row_y);
+    lv_obj_set_pos(info, row_x + 3 * (btn_w + GALLERY_CTRL_GAP), row_y);
+
     lv_obj_add_event_cb(ui_gallery_prev_button, step_event, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     lv_obj_add_event_cb(ui_gallery_next_button, step_event, LV_EVENT_CLICKED, (void *)(intptr_t)1);
     lv_obj_add_event_cb(ui_gallery_zoom_button, zoom_event, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(info, info_event, LV_EVENT_CLICKED, NULL);
-    ui_entrance(box, 10, 60);
-    ui_entrance(ui_gallery_mode_button, 0, 90);
-    ui_entrance(dock, 8, 110);
-    ui_entrance(ui_gallery_prev_button, 8, 130);
-    ui_entrance(ui_gallery_next_button, 8, 150);
-    ui_entrance(ui_gallery_zoom_button, 8, 170);
-    ui_entrance(info, 8, 190);
+
+    ui_entrance(box, 0, 40);
+    ui_entrance(ui_gallery_mode_button, 0, 60);
+    ui_entrance(ui_gallery_prev_button, 0, 80);
+    ui_entrance(ui_gallery_next_button, 0, 100);
+    ui_entrance(ui_gallery_zoom_button, 0, 120);
+    ui_entrance(info, 0, 140);
+
     ui_gallery_shown_frame = -1;
     ui_gallery_shown_title = -1;
     ui_gallery_button_mode = -1;
-    media_view_request(GALLERY_BOX_W, GALLERY_BOX_H);
+    media_view_request(box_w, box_h);
 }
