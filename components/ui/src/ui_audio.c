@@ -179,9 +179,7 @@ void ui_create_audio(void)
         lv_obj_set_style_radius(vol_tray, 13, 0);
         lv_obj_set_style_bg_color(vol_tray, lv_color_hex(UI_PANEL), 0);
         lv_obj_set_style_bg_opa(vol_tray, LV_OPA_65, 0);
-        lv_obj_set_style_border_color(vol_tray, lv_color_hex(UI_HAIRLINE), 0);
-        lv_obj_set_style_border_opa(vol_tray, LV_OPA_10, 0);
-        lv_obj_set_style_border_width(vol_tray, 1, 0);
+        lv_obj_set_style_border_width(vol_tray, 0, 0);
         lv_obj_clear_flag(vol_tray, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
         lv_obj_t *caption = ui_label(vol_tray, "Vol", 14, UI_TEXT_MUTED);
@@ -250,9 +248,7 @@ void ui_create_audio(void)
         lv_obj_set_style_radius(vol_tray, 14, 0);
         lv_obj_set_style_bg_color(vol_tray, lv_color_hex(UI_PANEL), 0);
         lv_obj_set_style_bg_opa(vol_tray, LV_OPA_65, 0);
-        lv_obj_set_style_border_color(vol_tray, lv_color_hex(UI_HAIRLINE), 0);
-        lv_obj_set_style_border_opa(vol_tray, LV_OPA_10, 0);
-        lv_obj_set_style_border_width(vol_tray, 1, 0);
+        lv_obj_set_style_border_width(vol_tray, 0, 0);
         lv_obj_clear_flag(vol_tray, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
         lv_obj_t *volume = lv_slider_create(vol_tray);

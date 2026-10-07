@@ -22,6 +22,61 @@ static const char *orientation_name(board_orient_t orientation)
     return "unknown";
 }
 
+
+/* Physical keys → page actions. Act on press edges only. */
+static void keys_open_menu_index(int index)
+{
+    static const ui_page_t pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+    if (index < 0 || index > 3) return;
+    ui_menu_focus = index;
+    ui_page = pages[index];
+    ui_rebuild_requested = true;
+}
+
+void ui_on_key(board_key_t key, bool pressed)
+{
+    if (!pressed) return;
+
+    if (key == BOARD_KEY_K0) {
+        if (ui_page != PAGE_MENU) {
+            ui_page = PAGE_MENU;
+            ui_rebuild_requested = true;
+        }
+        return;
+    }
+
+    if (ui_page == PAGE_MENU) {
+        if (key == BOARD_KEY_K1) {
+            ui_menu_focus = (ui_menu_focus + 3) % 4;
+            ui_menu_focus_apply();
+        } else if (key == BOARD_KEY_K2) {
+            keys_open_menu_index(ui_menu_focus);
+        }
+        return;
+    }
+
+    if (ui_page == PAGE_GALLERY) {
+        if (key == BOARD_KEY_K1) media_view_step(-1);
+        else if (key == BOARD_KEY_K2) media_view_step(1);
+        return;
+    }
+
+    if (ui_page == PAGE_AUDIO) {
+        if (key == BOARD_KEY_K1) media_audio_prev();
+        else if (key == BOARD_KEY_K2) media_audio_toggle();
+        return;
+    }
+}
+
+void ui_keys_tick(void)
+{
+    const uint32_t edges = board_keys_poll();
+    if (!edges) return;
+    if (edges & BOARD_KEY_MASK(BOARD_KEY_K0)) ui_on_key(BOARD_KEY_K0, true);
+    if (edges & BOARD_KEY_MASK(BOARD_KEY_K1)) ui_on_key(BOARD_KEY_K1, true);
+    if (edges & BOARD_KEY_MASK(BOARD_KEY_K2)) ui_on_key(BOARD_KEY_K2, true);
+}
+
 void ui_show_page(void)
 {
     lv_indev_reset(NULL, NULL);
@@ -52,8 +107,7 @@ void ui_show_page(void)
         ui_create_menu();
         return;
     }
-    /* All four button pages share one backdrop: a near-black navy at the top
-       easing into a deep indigo at the bottom. */
+    /* Inner pages: calm solid backdrop with a very slight vertical lift. */
     lv_obj_set_style_bg_color(ui_root, lv_color_hex(UI_BG_TOP), 0);
     lv_obj_set_style_bg_grad_color(ui_root, lv_color_hex(UI_BG_BOTTOM), 0);
     lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_VER, 0);
@@ -119,6 +173,7 @@ static void lvgl_task(void *arg)
     while (true) {
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
+        ui_keys_tick();
         apply_pending();
 
         const int64_t now = esp_timer_get_time();

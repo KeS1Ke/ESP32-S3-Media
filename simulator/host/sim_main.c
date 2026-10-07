@@ -112,10 +112,12 @@ static void handle_command(char *line)
         host_sim_set_orientation(a);
     } else if (strcmp(verb, "key") == 0) {
         char name[16] = { 0 };
-        if (sscanf(line, "%*s %15s", name) == 1 && strcmp(name, "esc") == 0) {
-            /* Shortcut for driving the shell without hunting for the back button. */
-            ui_page = PAGE_MENU;
-            ui_rebuild_requested = true;
+        if (sscanf(line, "%*s %15s", name) == 1) {
+            /* Map to BOX3 physical keys so ui_keys_tick() sees the same path as hardware.
+               esc/k0 = K0 (back), k1 = prev/focus-up, k2 = next/confirm. */
+            if (strcmp(name, "esc") == 0 || strcmp(name, "k0") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K0));
+            else if (strcmp(name, "k1") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K1));
+            else if (strcmp(name, "k2") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K2));
         }
     } else if (strcmp(verb, "quit") == 0) {
         host_sim_request_quit();

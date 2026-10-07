@@ -51,3 +51,4 @@ lv_timer_t *ui_home_timer;
 lv_obj_t *ui_home_labels[4];
 lv_obj_t *ui_home_titles[4];
 bool ui_rebuild_requested;
+int ui_menu_focus = 0;

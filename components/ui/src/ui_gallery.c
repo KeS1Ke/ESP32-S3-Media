@@ -106,18 +106,10 @@ void ui_create_gallery(void)
     lv_obj_align(box, LV_ALIGN_CENTER, 0, GALLERY_IMAGE_OFF_Y);
     lv_obj_set_style_radius(box, UI_CARD_RADIUS, 0);
     lv_obj_set_style_bg_color(box, lv_color_hex(UI_PANEL_DEEP), 0);
-    lv_obj_set_style_bg_opa(box, LV_OPA_80, 0);
-    lv_obj_set_style_border_color(box, lv_color_hex(UI_HAIRLINE), 0);
-    lv_obj_set_style_border_opa(box, LV_OPA_12, 0);
-    lv_obj_set_style_border_width(box, 1, 0);
-    lv_obj_set_style_outline_width(box, 1, 0);
-    lv_obj_set_style_outline_color(box, lv_color_hex(UI_ACCENT), 0);
-    lv_obj_set_style_outline_opa(box, LV_OPA_25, 0);
-    lv_obj_set_style_outline_pad(box, 0, 0);
-    lv_obj_set_style_shadow_width(box, 18, 0);
-    lv_obj_set_style_shadow_color(box, lv_color_hex(UI_SHADOW), 0);
-    lv_obj_set_style_shadow_opa(box, LV_OPA_25, 0);
-    lv_obj_set_style_shadow_ofs_y(box, 4, 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(box, 0, 0);
+    lv_obj_set_style_outline_width(box, 0, 0);
+    lv_obj_set_style_shadow_width(box, 0, 0);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_background(box);
     ui_gallery_image = lv_image_create(box);
@@ -131,17 +123,15 @@ void ui_create_gallery(void)
     ui_gallery_info_label = ui_label(ui_root, "Homunculus | CC BY 3.0", 14, UI_TEXT_MUTED);
     lv_obj_align(ui_gallery_info_label, LV_ALIGN_BOTTOM_MID, 0, -68);
     if (!ui_gallery_info) lv_obj_add_flag(ui_gallery_info_label, LV_OBJ_FLAG_HIDDEN);
-    /* Frosted dock under the viewer: keeps the four controls on one glass strip. */
+    /* Flat control strip (Ella may rebuild this page). */
     lv_obj_t *dock = lv_obj_create(ui_root);
     lv_obj_remove_style_all(dock);
-    lv_obj_set_size(dock, ui_screen_w - 12, 48);
-    lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -2);
-    lv_obj_set_style_radius(dock, 16, 0);
+    lv_obj_set_size(dock, ui_screen_w - 16, 48);
+    lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -8);
+    lv_obj_set_style_radius(dock, UI_CARD_RADIUS, 0);
     lv_obj_set_style_bg_color(dock, lv_color_hex(UI_PANEL), 0);
-    lv_obj_set_style_bg_opa(dock, LV_OPA_70, 0);
-    lv_obj_set_style_border_color(dock, lv_color_hex(UI_HAIRLINE), 0);
-    lv_obj_set_style_border_opa(dock, LV_OPA_10, 0);
-    lv_obj_set_style_border_width(dock, 1, 0);
+    lv_obj_set_style_bg_opa(dock, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(dock, 0, 0);
     lv_obj_clear_flag(dock, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     ui_gallery_prev_button = ui_button(dock, "Prev", 52, 36);

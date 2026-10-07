@@ -7,32 +7,46 @@
 #include "lvgl.h"
 #include "media.h"
 
+/* LVGL 9.2 only ships decade OPA macros; the modernized UI needs a few in-between. */
+#ifndef LV_OPA_12
+#define LV_OPA_12 31
+#endif
+#ifndef LV_OPA_25
+#define LV_OPA_25 64
+#endif
+#ifndef LV_OPA_45
+#define LV_OPA_45 115
+#endif
+#ifndef LV_OPA_65
+#define LV_OPA_65 166
+#endif
+#ifndef LV_OPA_85
+#define LV_OPA_85 217
+#endif
+
 typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } ui_page_t;
 
-/* Design tokens for the four button pages (Home/Gallery/Audio/Settings). The
-   accent pair keeps the Settings toggle's two personalities: a cyan and a pink
-   identity, each with a matching deep stop for gradients. Everything else is
-   one shared neutral ramp so the four pages read as one product. */
-#define UI_ACCENT (ui_accent_cyan ? 0x6ef0f8 : 0xffb0d0)
-#define UI_ACCENT_DEEP (ui_accent_cyan ? 0x2a86d4 : 0xd45f96)
-#define UI_BG_TOP 0x070b18
-#define UI_BG_BOTTOM 0x121c3c
-#define UI_PANEL 0x1e274c /* a touch lighter than the backdrop for glass cards */
-#define UI_PANEL_DEEP 0x121933
-#define UI_TEXT 0xf7f9ff
-#define UI_TEXT_DIM 0xb0badc
-#define UI_TEXT_MUTED 0x7380a4
-#define UI_INK 0x0b1020 /* primary-button label on the bright accent fill */
-#define UI_CARD_RADIUS 20
-#define UI_BUTTON_RADIUS 21 /* pill on the 42 px control height */
-#define UI_HAIRLINE 0xffffff /* white hairline for glass edges */
+/* Design tokens — calm neutrals, one accent, no glass chrome.
+   Flat panels, soft radius, generous spacing. Inner pages inherit these. */
+#define UI_ACCENT (ui_accent_cyan ? 0x5EB8C8 : 0xE090B0)
+#define UI_ACCENT_DEEP (ui_accent_cyan ? 0x2A7A8C : 0xB06080)
+#define UI_BG 0x0E1116
+#define UI_BG_TOP 0x0E1116
+#define UI_BG_BOTTOM 0x161B24
+#define UI_PANEL 0x1C222C
+#define UI_PANEL_DEEP 0x141820
+#define UI_TEXT 0xF0F2F5
+#define UI_TEXT_DIM 0xA8B0BC
+#define UI_TEXT_MUTED 0x6B7380
+#define UI_INK 0x0E1116
+#define UI_CARD_RADIUS 12
+#define UI_BUTTON_RADIUS 10
+#define UI_DIVIDER 0x2A313C
+#define UI_HAIRLINE UI_DIVIDER
 #define UI_SHADOW 0x000000
-/* Menu-only neutrals: the school photo stays the backdrop; these wash/dock
-   colours sit on top of it without competing with the four button pages. */
-#define UI_MENU_FALLBACK 0x263b58 /* screen fill before the photo binds */
-#define UI_MENU_WASH 0x10203b
-#define UI_MENU_DOCK_BG 0x101d35
-#define UI_MENU_DOCK_BORDER UI_ACCENT /* follows the Settings accent toggle */
+#define UI_MENU_BG 0x12161C
+#define UI_MENU_TILE 0x1C222C
+#define UI_MENU_TILE_FOCUS 0x243040
 
 /* The largest title the media task publishes, and therefore the size of the
    UI-owned copy of it: 320 is MEDIA_MAX_W, 48 is TITLE_MAX_H and 16 is
@@ -95,6 +109,7 @@ extern lv_timer_t *ui_home_timer;
 extern lv_obj_t *ui_home_labels[4];
 extern lv_obj_t *ui_home_titles[4];
 extern bool ui_rebuild_requested;
+extern int ui_menu_focus; /* 0..3 menu tile under key focus */
 
 extern const uint8_t _binary_school_320x240_rgb565_start[];
 extern const uint8_t _binary_school_320x240_rgb565_end[];
@@ -147,10 +162,9 @@ extern const uint8_t _binary_transport_next_rgb565a8_end[];
    Montserrat 14. No other sizes exist. */
 lv_obj_t *ui_label(lv_obj_t *parent, const char *text, uint32_t size, uint32_t color);
 lv_obj_t *ui_button(lv_obj_t *parent, const char *text, int width, int height);
-/* Same footprint as ui_button, but filled with the accent gradient: the one
-   control per page that carries the main action (Play, gallery mode). */
+/* Solid accent fill for the main action. */
 lv_obj_t *ui_button_primary(lv_obj_t *parent, const char *text, int width, int height);
-/* A rounded card surface: gradient panel, hairline accent border, soft shadow. */
+/* Flat rounded panel: solid fill, soft radius, no glass outline stack. */
 lv_obj_t *ui_card(lv_obj_t *parent, int width, int height);
 /* Round icon button built from a make_vinyl.py / make_icons.py blob. `dsc` is the
    caller's storage and must outlive the button; the icon image is the button's
@@ -171,6 +185,9 @@ void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int
    by the alpha plane at stride width, which is the order LVGL reads RGB565A8 in. */
 void ui_bind_rgb565a8(lv_image_dsc_t *desc, const uint8_t *blob, int width, int height);
 
+void ui_on_key(board_key_t key, bool pressed);
+void ui_keys_tick(void);
+void ui_menu_focus_apply(void);
 void ui_create_menu(void);
 void ui_create_home(void);
 void ui_create_gallery(void);

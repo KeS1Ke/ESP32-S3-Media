@@ -94,10 +94,35 @@ void board_accel_on_changed(board_accel_changed_cb callback) { (void)callback; }
    the no-op it is when a tick callback is set. */
 static uint32_t host_tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+
+/* ---- physical keys: browser / sim_ctl pulse edges into board_keys_poll ---- */
+static volatile LONG s_key_edges;
+
+void host_sim_post_key(uint32_t mask)
+{
+    if (mask == 0) return;
+    for (;;) {
+        const LONG old = InterlockedCompareExchange(&s_key_edges, 0, 0);
+        const LONG neu = old | (LONG)mask;
+        if (InterlockedCompareExchange(&s_key_edges, neu, old) == old) break;
+    }
+}
+
+void board_keys_init(void) { /* host has no GPIO / AW9523 */ }
+
+uint32_t board_keys_level(void) { return 0; }
+
+uint32_t board_keys_poll(void)
+{
+    const LONG edges = InterlockedExchange(&s_key_edges, 0);
+    return edges < 0 ? 0u : (uint32_t)edges;
+}
+
 void board_init(void)
 {
     InitializeCriticalSection(&s_touch_lock);
     lv_tick_set_cb(host_tick_ms);
+    board_keys_init();
 }
 
 i2c_master_bus_handle_t board_i2c_bus(void) { return NULL; }
