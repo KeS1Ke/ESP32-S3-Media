@@ -65,7 +65,16 @@ void board_lcd_init(void)
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_HOST, &io_config, &panel_io));
     const esp_lcd_panel_dev_config_t panel_config = {
         .reset_gpio_num = -1,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
+        /* Every RGB565 source in this project is real RGB565 with red in the high
+           five bits: the embedded school artwork (assets/school-*.rgb565, which
+           matches assets/source/school.png channel for channel) and what
+           picture.c packs from PNG/JPEG/BMP. Telling the panel the data were BGR
+           made it swap red and blue, so the artwork's blue sky came out orange
+           and the documented pink/cyan accents never matched the screen. The byte
+           swap in board_lcd_flush() below is a different thing: it fixes the word
+           order on the SPI wire, and getting *that* wrong garbles the picture
+           instead of swapping two channels. */
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
         .bits_per_pixel = 16,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel));
