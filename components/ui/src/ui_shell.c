@@ -26,9 +26,10 @@ static const char *orientation_name(board_orient_t orientation)
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
    Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
-   Gallery: K0=back; K1/K2 short=prev/next, long=zoom out/in
+   Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0 short=play/pause, long=back; K1/K2 short=prev/next, long=vol ±
-   Menu:    K2=left, K1=right, K0=open focus; Home/Settings: K0=back */
+   Menu:    K2=left, K1=right, K0=open (portrait: L/R wrap within 2×2 row);
+            Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
 #define UI_KEY_VOL_STEP 5
 
@@ -48,7 +49,7 @@ static void keys_go_menu(void)
     ui_rebuild_requested = true;
 }
 
-static void keys_gallery_zoom(bool zoom_in)
+static void keys_gallery_zoom(void)
 {
     const media_view_t mode = media_view_get();
     if (mode == MEDIA_VIEW_TEXT) {
@@ -59,7 +60,7 @@ static void keys_gallery_zoom(bool zoom_in)
         media_view_play_toggle();
         return;
     }
-    ui_gallery_zoom = zoom_in;
+    ui_gallery_zoom = !ui_gallery_zoom;
     ui_gallery_apply_scale();
 }
 
@@ -77,15 +78,33 @@ static void keys_volume_step(int delta)
     }
 }
 
+/* Menu focus: landscape is one row of 4 (linear ±1). Portrait is 2×2
+   (Home|Gallery / Audio|Settings) — K1/K2 move only within the current row
+   and wrap there, so Gallery+right never jumps to Audio below. Row changes
+   are touch-only (commander defined left/right/open, not up/down). */
+static void keys_menu_step(int delta)
+{
+    if (ui_menu_focus < 0) ui_menu_focus = 0;
+    if (ui_menu_focus > 3) ui_menu_focus = 3;
+    if (ui_screen_h > ui_screen_w) {
+        const int row = ui_menu_focus / 2;
+        const int col = ui_menu_focus % 2;
+        /* Width-2 row: left and right both land on the other column (wrap). */
+        (void)delta;
+        ui_menu_focus = row * 2 + (1 - col);
+    } else {
+        ui_menu_focus = (ui_menu_focus + (delta > 0 ? 1 : 3)) % 4;
+    }
+    ui_menu_focus_apply();
+}
+
 static void keys_short(board_key_t key)
 {
     if (ui_page == PAGE_MENU) {
         if (key == BOARD_KEY_K2) {
-            ui_menu_focus = (ui_menu_focus + 3) % 4; /* left */
-            ui_menu_focus_apply();
+            keys_menu_step(-1); /* left */
         } else if (key == BOARD_KEY_K1) {
-            ui_menu_focus = (ui_menu_focus + 1) % 4; /* right */
-            ui_menu_focus_apply();
+            keys_menu_step(1); /* right */
         } else if (key == BOARD_KEY_K0) {
             keys_open_menu_index(ui_menu_focus);
         }
@@ -108,18 +127,33 @@ static void keys_short(board_key_t key)
     }
 }
 
-static void keys_long(board_key_t key)
+/* Returns true only when a long-press action actually ran. Menu / Home /
+   Settings have no long map — must not set s_long_done, or a ≥400 ms hold
+   would swallow the release short (open / focus never fires). */
+static bool keys_long(board_key_t key)
 {
     if (ui_page == PAGE_GALLERY) {
-        if (key == BOARD_KEY_K1) keys_gallery_zoom(false);
-        else if (key == BOARD_KEY_K2) keys_gallery_zoom(true);
-        return;
+        if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
+            keys_gallery_zoom();
+            return true;
+        }
+        return false;
     }
     if (ui_page == PAGE_AUDIO) {
-        if (key == BOARD_KEY_K0) keys_go_menu();
-        else if (key == BOARD_KEY_K1) keys_volume_step(-UI_KEY_VOL_STEP);
-        else if (key == BOARD_KEY_K2) keys_volume_step(UI_KEY_VOL_STEP);
+        if (key == BOARD_KEY_K0) {
+            keys_go_menu();
+            return true;
+        }
+        if (key == BOARD_KEY_K1) {
+            keys_volume_step(-UI_KEY_VOL_STEP);
+            return true;
+        }
+        if (key == BOARD_KEY_K2) {
+            keys_volume_step(UI_KEY_VOL_STEP);
+            return true;
+        }
     }
+    return false;
 }
 
 void ui_keys_tick(void)
@@ -161,8 +195,7 @@ void ui_keys_tick(void)
         if (!(s_armed & bit)) continue;
 
         if ((level & bit) && !(s_long_done & bit) && (now - s_down_us[i]) >= UI_KEY_LONG_US) {
-            keys_long(key);
-            s_long_done |= bit;
+            if (keys_long(key)) s_long_done |= bit;
         }
 
         if ((up & bit) || !(level & bit)) {
@@ -377,37 +410,7 @@ void ui_start(void)
         ESP_ERROR_CHECK(bytes == UI_ICON_BYTES ? ESP_OK : ESP_ERR_INVALID_SIZE);
     }
 
-    /* The same guard for the Audio page's disc and its four transport glyphs
-       (assets/vinyl/make_vinyl.py). A blob shorter than the edge length the page
-       draws it with means LVGL reads past the end of the embedded file. */
-    static const struct {
-        const char *name;
-        const uint8_t *start;
-        const uint8_t *end;
-        int expected;
-    } vinyl_assets[] = {
-        {"disc", _binary_disc_132_rgb565a8_start, _binary_disc_132_rgb565a8_end, UI_DISC_BYTES},
-        {"disc-cyan", _binary_disc_132_cyan_rgb565a8_start, _binary_disc_132_cyan_rgb565a8_end,
-         UI_DISC_BYTES},
-        {"transport-prev", _binary_transport_prev_rgb565a8_start, _binary_transport_prev_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-        {"transport-play", _binary_transport_play_rgb565a8_start, _binary_transport_play_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-        {"transport-pause", _binary_transport_pause_rgb565a8_start, _binary_transport_pause_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-        {"transport-next", _binary_transport_next_rgb565a8_start, _binary_transport_next_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-    };
-    for (size_t i = 0; i < sizeof(vinyl_assets) / sizeof(vinyl_assets[0]); ++i) {
-        const size_t bytes = (size_t)(vinyl_assets[i].end - vinyl_assets[i].start);
-        if (bytes != (size_t)vinyl_assets[i].expected) {
-            ESP_LOGE(TAG, "%s asset is %zu bytes, expected %d", vinyl_assets[i].name, bytes,
-                     vinyl_assets[i].expected);
-        }
-        ESP_ERROR_CHECK(bytes == (size_t)vinyl_assets[i].expected ? ESP_OK : ESP_ERR_INVALID_SIZE);
-    }
-
-    board_accel_on_changed(accel_changed);
+        board_accel_on_changed(accel_changed);
     lv_init();
     ui_display = lv_display_create(BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
     size_t buffer_size = BOARD_LCD_WIDTH * BOARD_LCD_DRAW_LINES * sizeof(lv_color16_t);
@@ -427,16 +430,15 @@ void ui_start(void)
 
     /* LVGL scans a title out over a whole refresh period while the media task may
        redraw its own title buffers underneath, so the UI binds this copy instead
-       (media_audio_title_copy() / media_view_title_copy()). Sized for the largest
-       title the media task publishes; see UI_TITLE_BUF_W in ui_priv.h. A failed
-       allocation must not keep the task from starting, it only leaves the titles
-       empty -- exactly what an unpublished title looks like today. */
+       (media_audio_title_copy()). Sized for the largest title the media task
+       publishes; see UI_TITLE_BUF_W in ui_priv.h. Gallery no longer shows a pixel
+       title, so ui_view_title_buf stays NULL. A failed allocation only leaves
+       Audio titles empty. */
     ui_audio_title_buf =
         heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    ui_view_title_buf =
-        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_VIEW_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!ui_audio_title_buf || !ui_view_title_buf) {
-        ESP_LOGW(TAG, "title copies not allocated: titles stay empty");
+    ui_view_title_buf = NULL;
+    if (!ui_audio_title_buf) {
+        ESP_LOGW(TAG, "audio title copy not allocated: titles stay empty");
     }
 
     ui_show_page();

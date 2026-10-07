@@ -27,6 +27,7 @@ void ui_create_audio(void)
     ui_audio_progress = lv_bar_create(ui_root);
     lv_obj_set_size(ui_audio_progress, content_w, 3);
     lv_obj_set_pos(ui_audio_progress, margin, top);
+    lv_obj_clear_flag(ui_audio_progress, LV_OBJ_FLAG_CLICKABLE);
     lv_bar_set_range(ui_audio_progress, 0, 100);
     lv_bar_set_value(ui_audio_progress, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(ui_audio_progress, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
@@ -62,12 +63,24 @@ void ui_create_audio(void)
     lv_label_set_long_mode(ui_audio_status_label, LV_LABEL_LONG_DOT);
     lv_obj_align(ui_audio_status_label, LV_ALIGN_TOP_LEFT, margin, meta_y + 20);
 
-    /* Volume as text only — adjusted by K1/K2 long press. */
+    /* Volume as text only — adjusted by K1/K2 long press.
+       Portrait stacks hint under Vol so the long English string cannot overflow
+       or cover the percentage; landscape keeps Vol left / hint right with a
+       shorter line and a capped width. */
     ui_audio_volume_label = ui_label(ui_root, "", 14, UI_TEXT_DIM);
-    lv_obj_align(ui_audio_volume_label, LV_ALIGN_BOTTOM_LEFT, margin, -margin);
-
-    lv_obj_t *hint = ui_label(ui_root, "K0 play  K1/K2 track  hold vol", 14, UI_TEXT_MUTED);
-    lv_obj_align(hint, LV_ALIGN_BOTTOM_RIGHT, -margin, -margin);
+    lv_obj_t *hint = ui_label(ui_root, portrait ? "K0 play · hold back" : "K0 play · K1/K2 · hold vol", 14,
+                              UI_TEXT_MUTED);
+    if (portrait) {
+        lv_obj_set_width(hint, content_w);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_DOT);
+        lv_obj_align(ui_audio_volume_label, LV_ALIGN_BOTTOM_LEFT, margin, -margin - 16);
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, margin, -margin);
+    } else {
+        lv_obj_set_width(hint, content_w / 2);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_DOT);
+        lv_obj_align(ui_audio_volume_label, LV_ALIGN_BOTTOM_LEFT, margin, -margin);
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_RIGHT, -margin, -margin);
+    }
 
     /* No touch transport / slider. */
     ui_audio_prev_button = NULL;
@@ -112,10 +125,8 @@ static bool show_title(lv_obj_t *image, lv_image_dsc_t *desc, uint16_t *buffer, 
 static void refresh_title(const media_audio_info_t *info)
 {
     const bool text_title = ascii_name(info->title);
-    if (ui_audio_status_label) {
-        if (text_title) lv_obj_remove_flag(ui_audio_status_label, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(ui_audio_status_label, LV_OBJ_FLAG_HIDDEN);
-    }
+    /* Keep Playing/Paused status visible even when the title is a pixel strip. */
+    if (ui_audio_status_label) lv_obj_remove_flag(ui_audio_status_label, LV_OBJ_FLAG_HIDDEN);
     if (text_title) {
         ui_set_text(ui_audio_title_label, info->title);
         lv_obj_remove_flag(ui_audio_title_label, LV_OBJ_FLAG_HIDDEN);

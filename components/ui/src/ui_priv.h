@@ -98,9 +98,9 @@ extern lv_obj_t *ui_gallery_title_image;
 extern lv_image_dsc_t ui_audio_title_dsc;
 extern lv_image_dsc_t ui_gallery_title_dsc;
 extern lv_image_dsc_t ui_gallery_image_dsc;
-/* UI-owned copies of the two titles (see media_audio_title_copy()). NULL when
-   PSRAM did not give them out: the titles stay empty then, they are never bound
-   to the media task's buffers. */
+/* UI-owned Audio title copy (see media_audio_title_copy()). NULL when PSRAM did
+   not give it out. ui_view_title_buf is unused since Gallery went fullscreen
+   key-first (kept NULL). */
 extern uint16_t *ui_audio_title_buf;
 extern uint16_t *ui_view_title_buf;
 extern int ui_gallery_shown_frame;
@@ -141,31 +141,6 @@ extern const uint8_t _binary_icon_audio_rgb565a8_start[];
 extern const uint8_t _binary_icon_audio_rgb565a8_end[];
 extern const uint8_t _binary_icon_settings_rgb565a8_start[];
 extern const uint8_t _binary_icon_settings_rgb565a8_end[];
-
-/* The Audio page's vinyl disc and its four transport glyphs, made the same way
-   and in the same RGB565A8 blob format by assets/vinyl/make_vinyl.py. The disc is
-   one size for both orientations: portrait has to fit a title, a clock, the
-   transport row and the volume row under it, and a 150 px disc does not leave
-   room for the last of those. */
-#define UI_DISC_EDGE 132
-#define UI_DISC_BYTES (UI_DISC_EDGE * UI_DISC_EDGE * 3)
-#define UI_TRANSPORT_ICON_EDGE 24
-#define UI_TRANSPORT_ICON_BYTES (UI_TRANSPORT_ICON_EDGE * UI_TRANSPORT_ICON_EDGE * 3)
-
-extern const uint8_t _binary_disc_132_rgb565a8_start[];
-extern const uint8_t _binary_disc_132_rgb565a8_end[];
-/* The same disc with a cyan centre label: the label is baked into the bitmap, so
-   the Settings accent toggle needs one blob per identity. */
-extern const uint8_t _binary_disc_132_cyan_rgb565a8_start[];
-extern const uint8_t _binary_disc_132_cyan_rgb565a8_end[];
-extern const uint8_t _binary_transport_prev_rgb565a8_start[];
-extern const uint8_t _binary_transport_prev_rgb565a8_end[];
-extern const uint8_t _binary_transport_play_rgb565a8_start[];
-extern const uint8_t _binary_transport_play_rgb565a8_end[];
-extern const uint8_t _binary_transport_pause_rgb565a8_start[];
-extern const uint8_t _binary_transport_pause_rgb565a8_end[];
-extern const uint8_t _binary_transport_next_rgb565a8_start[];
-extern const uint8_t _binary_transport_next_rgb565a8_end[];
 
 /* size only picks a font bucket: >= 28 selects Montserrat 32, everything else
    Montserrat 14. No other sizes exist. */

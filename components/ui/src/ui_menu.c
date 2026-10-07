@@ -48,7 +48,7 @@ void ui_menu_focus_apply(void)
         lv_obj_t *btn = ui_menu_buttons[i];
         if (!btn) continue;
         if (i == ui_menu_focus) {
-            /* Subtle accent ring on the focused icon tile (keys K1/K2). */
+            /* Subtle accent ring on the focused icon tile (K2 left / K1 right). */
             lv_obj_set_style_outline_width(btn, 2, 0);
             lv_obj_set_style_outline_color(btn, lv_color_hex(UI_ACCENT), 0);
             lv_obj_set_style_outline_opa(btn, LV_OPA_COVER, 0);
