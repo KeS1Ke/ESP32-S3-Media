@@ -1,5 +1,6 @@
 # Binary assets must stay byte-exact; never let line-ending conversion touch them.
-*.rgb565 binary
+*.rgb565   binary
+*.rgb565a8 binary
 *.bin    binary
 *.png    binary
 *.fon    binary

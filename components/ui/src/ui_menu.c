@@ -10,16 +10,20 @@ static const ui_page_t menu_pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAG
 _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
                "menu_pages must match the button count");
 
-static void refresh_styles(void)
-{
-    for (int i = 0; i < 4; ++i) {
-        lv_obj_set_style_bg_color(ui_menu_buttons[i], lv_color_hex(0x101d35), 0);
-        lv_obj_set_style_bg_opa(ui_menu_buttons[i], LV_OPA_80, 0);
-        lv_obj_set_style_border_color(ui_menu_buttons[i], lv_color_hex(ui_accent_cyan ? 0x56bdb8 : 0xe8a9c0), 0);
-        lv_obj_set_style_border_width(ui_menu_buttons[i], 1, 0);
-        lv_obj_set_style_text_color(ui_menu_icons[i], lv_color_hex(0xffffff), 0);
-    }
-}
+/* One image per button. The art is an iOS-style app tile -- gradient, squircle,
+   white Material Symbols glyph and a baked drop shadow -- composited by
+   assets/icons/make_icons.py into 66x66 RGB565A8 blobs and embedded through
+   EMBED_FILES. The picture *is* the button: ui_create_menu() keeps the button
+   itself transparent, where it used to be a dark translucent card around an
+   LVGL symbol glyph. The descriptors are static because lv_image_set_src()
+   keeps the pointer. */
+static const uint8_t *const menu_icon_blobs[4] = {
+    _binary_icon_home_rgb565a8_start,
+    _binary_icon_gallery_rgb565a8_start,
+    _binary_icon_audio_rgb565a8_start,
+    _binary_icon_settings_rgb565a8_start,
+};
+static lv_image_dsc_t menu_icon_dsc[4];
 
 static void menu_event(lv_event_t *event)
 {
@@ -55,7 +59,6 @@ void ui_create_menu(void)
     lv_obj_set_style_bg_opa(wash, LV_OPA_20, 0);
     lv_obj_clear_flag(wash, LV_OBJ_FLAG_CLICKABLE);
 
-    static const char *symbols[4] = {LV_SYMBOL_HOME, LV_SYMBOL_IMAGE, LV_SYMBOL_AUDIO, LV_SYMBOL_SETTINGS};
     static const int x_offsets[4] = {-111, -37, 37, 111};
     const bool portrait = ui_screen_h > ui_screen_w;
     lv_obj_t *parent = screen;
@@ -77,22 +80,22 @@ void ui_create_menu(void)
     for (int i = 0; i < 4; ++i) {
         lv_obj_t *button = lv_button_create(parent);
         ui_menu_buttons[i] = button;
-        lv_obj_set_size(button, portrait ? 64 : 56, portrait ? 64 : 56);
+        lv_obj_set_size(button, portrait ? 74 : 66, portrait ? 74 : 66);
         if (portrait) lv_obj_align(button, LV_ALIGN_CENTER, (i % 2 ? 41 : -41), (i / 2 ? 38 : -38));
         else lv_obj_align(button, LV_ALIGN_BOTTOM_MID, x_offsets[i], -12);
-        lv_obj_set_style_radius(button, 18, 0);
+        /* The button is the touch target only: background, border and shadow all
+           stay off so the tile picture is the entire visual. */
+        lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(button, 0, 0);
+        lv_obj_set_style_shadow_width(button, 0, 0);
         lv_obj_set_style_pad_all(button, 0, 0);
-        lv_obj_set_style_bg_opa(button, LV_OPA_80, 0);
-        lv_obj_set_style_border_width(button, 1, 0);
         lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_style_shadow_width(button, 12, 0);
-        lv_obj_set_style_shadow_opa(button, LV_OPA_40, 0);
         lv_obj_add_event_cb(button, menu_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *icon = lv_label_create(button);
+        /* lv_image is not clickable by default, so taps still reach the button. */
+        ui_bind_rgb565a8(&menu_icon_dsc[i], menu_icon_blobs[i], UI_ICON_EDGE, UI_ICON_EDGE);
+        lv_obj_t *icon = lv_image_create(button);
         ui_menu_icons[i] = icon;
-        lv_label_set_text(icon, symbols[i]);
-        lv_obj_set_style_text_font(icon, &lv_font_montserrat_32, 0);
+        lv_image_set_src(icon, &menu_icon_dsc[i]);
         lv_obj_center(icon);
     }
-    refresh_styles();
 }

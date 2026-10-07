@@ -30,6 +30,7 @@ void ui_show_page(void)
         ui_home_timer = NULL;
     }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
+    memset(ui_home_titles, 0, sizeof(ui_home_titles));
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
     if (ui_page != PAGE_GALLERY) media_view_halt();
@@ -41,6 +42,8 @@ void ui_show_page(void)
     ui_gallery_status = ui_gallery_mode_button = ui_gallery_prev_button = ui_gallery_next_button = ui_gallery_title_image = NULL;
     ui_audio_volume_label = ui_audio_time_label = ui_audio_play_button = NULL;
     ui_audio_prev_button = ui_audio_next_button = ui_audio_title_image = NULL;
+    ui_audio_title_label = ui_audio_total_label = ui_audio_status_label = NULL;
+    ui_audio_disc = ui_audio_progress = ui_audio_play_icon = NULL;
     ui_settings_auto_switch = NULL;
     lv_obj_clean(lv_screen_active());
     ui_root = lv_screen_active();
@@ -49,7 +52,11 @@ void ui_show_page(void)
         ui_create_menu();
         return;
     }
-    lv_obj_set_style_bg_color(ui_root, lv_color_hex(0x0c1729), 0);
+    /* All four button pages share one backdrop: a near-black navy at the top
+       easing into a deep indigo at the bottom. */
+    lv_obj_set_style_bg_color(ui_root, lv_color_hex(UI_BG_TOP), 0);
+    lv_obj_set_style_bg_grad_color(ui_root, lv_color_hex(UI_BG_BOTTOM), 0);
+    lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
     switch (ui_page) {
     case PAGE_HOME: ui_create_home(); break;
@@ -188,6 +195,59 @@ void ui_start(void)
                             BOARD_LCD_NATIVE_WIDTH * BOARD_LCD_NATIVE_HEIGHT * sizeof(uint16_t)
                         ? ESP_OK
                         : ESP_ERR_INVALID_SIZE);
+
+    /* Every menu icon is one 66x66 RGB565A8 blob: 66*66*2 bytes of colour followed
+       by 66*66 bytes of alpha (assets/icons/make_icons.py). Checking the embedded
+       length here catches an EMBED_FILES list that drifted from UI_ICON_EDGE before
+       the menu ever draws. */
+    static const struct {
+        const char *name;
+        const uint8_t *start;
+        const uint8_t *end;
+    } icon_assets[] = {
+        {"home", _binary_icon_home_rgb565a8_start, _binary_icon_home_rgb565a8_end},
+        {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
+        {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
+        {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
+    };
+    for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {
+        const size_t bytes = (size_t)(icon_assets[i].end - icon_assets[i].start);
+        if (bytes != UI_ICON_BYTES) {
+            ESP_LOGE(TAG, "%s icon is %zu bytes, expected %d", icon_assets[i].name, bytes, UI_ICON_BYTES);
+        }
+        ESP_ERROR_CHECK(bytes == UI_ICON_BYTES ? ESP_OK : ESP_ERR_INVALID_SIZE);
+    }
+
+    /* The same guard for the Audio page's disc and its four transport glyphs
+       (assets/vinyl/make_vinyl.py). A blob shorter than the edge length the page
+       draws it with means LVGL reads past the end of the embedded file. */
+    static const struct {
+        const char *name;
+        const uint8_t *start;
+        const uint8_t *end;
+        int expected;
+    } vinyl_assets[] = {
+        {"disc", _binary_disc_132_rgb565a8_start, _binary_disc_132_rgb565a8_end, UI_DISC_BYTES},
+        {"disc-cyan", _binary_disc_132_cyan_rgb565a8_start, _binary_disc_132_cyan_rgb565a8_end,
+         UI_DISC_BYTES},
+        {"transport-prev", _binary_transport_prev_rgb565a8_start, _binary_transport_prev_rgb565a8_end,
+         UI_TRANSPORT_ICON_BYTES},
+        {"transport-play", _binary_transport_play_rgb565a8_start, _binary_transport_play_rgb565a8_end,
+         UI_TRANSPORT_ICON_BYTES},
+        {"transport-pause", _binary_transport_pause_rgb565a8_start, _binary_transport_pause_rgb565a8_end,
+         UI_TRANSPORT_ICON_BYTES},
+        {"transport-next", _binary_transport_next_rgb565a8_start, _binary_transport_next_rgb565a8_end,
+         UI_TRANSPORT_ICON_BYTES},
+    };
+    for (size_t i = 0; i < sizeof(vinyl_assets) / sizeof(vinyl_assets[0]); ++i) {
+        const size_t bytes = (size_t)(vinyl_assets[i].end - vinyl_assets[i].start);
+        if (bytes != (size_t)vinyl_assets[i].expected) {
+            ESP_LOGE(TAG, "%s asset is %zu bytes, expected %d", vinyl_assets[i].name, bytes,
+                     vinyl_assets[i].expected);
+        }
+        ESP_ERROR_CHECK(bytes == (size_t)vinyl_assets[i].expected ? ESP_OK : ESP_ERR_INVALID_SIZE);
+    }
+
     board_accel_on_changed(accel_changed);
     lv_init();
     ui_display = lv_display_create(BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
@@ -205,6 +265,20 @@ void ui_start(void)
     esp_timer_handle_t tick_timer;
     ESP_ERROR_CHECK(esp_timer_create(&tick_args, &tick_timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick_timer, 2000));
+
+    /* LVGL scans a title out over a whole refresh period while the media task may
+       redraw its own title buffers underneath, so the UI binds this copy instead
+       (media_audio_title_copy() / media_view_title_copy()). Sized for the largest
+       title the media task publishes; see UI_TITLE_BUF_W in ui_priv.h. A failed
+       allocation must not keep the task from starting, it only leaves the titles
+       empty -- exactly what an unpublished title looks like today. */
+    ui_audio_title_buf =
+        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    ui_view_title_buf =
+        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_VIEW_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!ui_audio_title_buf || !ui_view_title_buf) {
+        ESP_LOGW(TAG, "title copies not allocated: titles stay empty");
+    }
 
     ui_show_page();
     lv_timer_create(ui_refresh_media, 200, NULL);
