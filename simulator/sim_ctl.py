@@ -10,7 +10,7 @@ Usage:
   python sim_ctl.py click <x> <y>         # tap at device coordinates
   python sim_ctl.py drag <x1> <y1> <x2> <y2>
   python sim_ctl.py orient <0-3>          # 0 landscape 1 portrait 2 landscape-inv 3 portrait-inv
-  python sim_ctl.py key esc               # back to the menu
+  python sim_ctl.py key esc|k0|k1|k2      # raw key pulse (short); page map in ui_shell / PR #3
   python sim_ctl.py state                 # decode the frame header
   python sim_ctl.py quit                  # stop the simulator
 """
@@ -98,8 +98,12 @@ def main() -> int:
         print(f"orient {argv[1]}")
         return 0
     if cmd == "key" and len(argv) == 2:
-        send(f"key {argv[1]}")
-        print(f"key {argv[1]}")
+        name = argv[1].lower()
+        if name not in ("esc", "k0", "k1", "k2"):
+            print("key name must be esc|k0|k1|k2")
+            return 2
+        send(f"key {name}")
+        print(f"key {name}")
         return 0
     if cmd == "quit":
         send("quit")

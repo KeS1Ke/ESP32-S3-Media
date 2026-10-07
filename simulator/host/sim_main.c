@@ -8,14 +8,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
+#include "host_os.h"
 
+#ifdef _WIN32
 #include <mmsystem.h>
 #include <dbghelp.h>
-
 #pragma comment(lib, "dbghelp.lib")
+#endif
 
 #include "board.h"
 #include "media.h"
@@ -49,6 +48,7 @@ void host_sim_status(int *page, int *orientation, int *mode, int *flags)
     }
 }
 
+#ifdef _WIN32
 /* A crash inside firmware code must not leave the browser window showing a stale
    frame with no explanation: resolve the faulting address against the PDB the
    link writes next to the exe (/DEBUG) and print function plus source line. */
@@ -80,6 +80,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *info)
     fprintf(stderr, "\n");
     return EXCEPTION_EXECUTE_HANDLER;
 }
+#endif /* _WIN32 */
 
 static void clamp_touch(int *x, int *y){
     const int w = ui_screen_w > 0 ? ui_screen_w : BOARD_LCD_WIDTH;
@@ -111,10 +112,12 @@ static void handle_command(char *line)
         host_sim_set_orientation(a);
     } else if (strcmp(verb, "key") == 0) {
         char name[16] = { 0 };
-        if (sscanf(line, "%*s %15s", name) == 1 && strcmp(name, "esc") == 0) {
-            /* Shortcut for driving the shell without hunting for the back button. */
-            ui_page = PAGE_MENU;
-            ui_rebuild_requested = true;
+        if (sscanf(line, "%*s %15s", name) == 1) {
+            /* Map to BOX3 physical keys so ui_keys_tick() sees the same path as hardware.
+               esc/k0 = K0 (back), k1 = prev/focus-up, k2 = next/confirm. */
+            if (strcmp(name, "esc") == 0 || strcmp(name, "k0") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K0));
+            else if (strcmp(name, "k1") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K1));
+            else if (strcmp(name, "k2") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K2));
         }
     } else if (strcmp(verb, "quit") == 0) {
         host_sim_request_quit();
@@ -124,12 +127,12 @@ static void handle_command(char *line)
 static void pump_events(void)
 {
     char path[MAX_PATH];
-    snprintf(path, sizeof(path), "%s\\events.jsonl", s_dir);
+    snprintf(path, sizeof(path), "%s/events.jsonl", s_dir);
     FILE *f = fopen(path, "rb");
     if (!f) return;
 
-    _fseeki64(f, 0, SEEK_END);
-    const long long size = _ftelli64(f);
+    host_fseek64(f, 0, SEEK_END);
+    const long long size = host_ftell64(f);
     /* First pass: a command written before this process started was addressed to the
        previous instance (the browser appends only while one is running), so start at
        the end instead of replaying history -- a stale `quit` would otherwise kill a
@@ -140,7 +143,7 @@ static void pump_events(void)
         fclose(f);
         return;
     }
-    _fseeki64(f, s_events_offset, SEEK_SET);
+    host_fseek64(f, s_events_offset, SEEK_SET);
     char line[256];
     while (fgets(line, sizeof(line), f)) {
         /* A line without its terminator may still be mid-write: leave it for the
@@ -148,7 +151,7 @@ static void pump_events(void)
         if (!strchr(line, '\n')) break;
         handle_command(line);
     }
-    s_events_offset = _ftelli64(f);
+    s_events_offset = host_ftell64(f);
     fclose(f);
 }
 
@@ -156,12 +159,14 @@ int main(int argc, char **argv)
 {
     char exe_dir[MAX_PATH];
     GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
-    char *slash = strrchr(exe_dir, '\\');
+    char *slash = strrchr(exe_dir, '/');
+    char *slash2 = strrchr(exe_dir, '\\');
+    if (slash2 && (!slash || slash2 > slash)) slash = slash2;
     if (slash) *slash = '\0';
     host_sim_set_dir(exe_dir);
 
     char sdcard[MAX_PATH];
-    snprintf(sdcard, sizeof(sdcard), "%s\\sdcard", s_dir);
+    snprintf(sdcard, sizeof(sdcard), "%s/sdcard", s_dir);
 
     int fps_lock = 60;
     bool fps_probe = false;
@@ -185,20 +190,16 @@ int main(int argc, char **argv)
         }
     }
 
-    /* 1 ms Sleep granularity: the LVGL tick runs every 2 ms and the media thread
-       sleeps 15 ms, both of which look very different at the default 15.6 ms.
-       stdout is fully unbuffered: the simulator must not lose its trail if a
-       thread in the firmware code trips a fail-fast. */
+    /* 1 ms Sleep granularity (Windows); stdout unbuffered so a fail-fast keeps its trail. */
+#ifdef _WIN32
     timeBeginPeriod(1);
+#endif
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
 
+#ifdef _WIN32
     /* timeBeginPeriod alone is not enough on Windows 11: a process with no foreground
-       window has its timer resolution throttled again after a few seconds, which was
-       measurable here as the 2 ms LVGL tick falling from ~500/s to ~120/s and the UI
-       loop from ~96/s to ~61/s -- i.e. the frame rate collapsed a few seconds after
-       start with nobody touching the window. This process swaps the panel for a browser
-       tab, so it is never "foreground"; opt out of that policy explicitly. */
+       window has its timer resolution throttled again after a few seconds. */
 #ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
 #define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x00000004 /* Windows 11 SDK */
 #endif
@@ -212,11 +213,12 @@ int main(int argc, char **argv)
                             "timer resolution stays subject to throttling\n");
         }
     }
+#endif
 
     sim_vfs_init(sdcard);
 
     char frame[MAX_PATH];
-    snprintf(frame, sizeof(frame), "%s\\frame.bin", s_dir);
+    snprintf(frame, sizeof(frame), "%s/frame.bin", s_dir);
     DeleteFileA(frame);
 
     char fps_text[16];
@@ -225,7 +227,9 @@ int main(int argc, char **argv)
     printf("box3_sim: dir=%s sdcard=%s card=%s fps=%s probe=%s\n", s_dir, sdcard,
            sim_vfs_card_present() ? "present" : "absent", fps_text, fps_probe ? "on" : "off");
 
+#ifdef _WIN32
     SetUnhandledExceptionFilter(crash_filter);
+#endif
     printf("box3_sim: board_init\n");
     board_init();
     printf("box3_sim: media_start\n");
@@ -243,6 +247,8 @@ int main(int argc, char **argv)
 
     printf("box3_sim: quit\n");
     host_audio_shutdown();
+#ifdef _WIN32
     timeEndPeriod(1);
+#endif
     return 0;
 }

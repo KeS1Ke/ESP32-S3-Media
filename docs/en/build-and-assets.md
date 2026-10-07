@@ -56,15 +56,18 @@ The following items still need to be added after the Audio page rearrangement (f
 - The volume slider can be dragged at both heights (10 px / 8 px in landscape and portrait), the percentage label follows, and the UI does not stall while dragging (the I²C write happens in the media task).
 - The track title wraps and shrinks to fit a 154×32 (landscape) / 216×16 (portrait) box, without overflowing it or pressing onto the status line.
 
-## Campus illustration
+## Menu wallpaper and gallery placeholder
 
-The background is Anime School Background by Homunculus, licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+The main-menu fullscreen background uses the commander-supplied wallpaper (`menu-bg-*`). The Gallery placeholder still uses Anime School Background by Homunculus ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
 
 | File | Role |
 | --- | --- |
-| `assets/source/school.png` | original image |
-| `assets/school-320x240.rgb565` | landscape background |
-| `assets/school-240x320.rgb565` | portrait background |
+| `assets/source/menu-bg.png` | menu wallpaper source (user-supplied, authorized for this repository) |
+| `assets/menu-bg-320x240.rgb565` | landscape main-menu background |
+| `assets/menu-bg-240x320.rgb565` | portrait main-menu background |
+| `assets/source/school.png` | gallery placeholder source (Homunculus, CC BY 3.0) |
+| `assets/school-320x240.rgb565` | landscape gallery placeholder |
+| `assets/school-240x320.rgb565` | portrait gallery placeholder |
 
 ## Menu icons
 

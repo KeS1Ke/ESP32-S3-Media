@@ -379,12 +379,13 @@ static uint32_t jp_alias(uint32_t code)
     return code;
 }
 
-/* Every body-text cell is now 16 px wide: ASCII is upscaled by draw_ascii(...,
-   scale 2) in draw_code(), CJK and the '?' fallback are native 16x16, so wrapping
-   and drawing agree on the advance. */
+/* Body-text advance: ASCII is upscaled by draw_ascii(..., scale 2) in
+   draw_code(), CJK and the '?' fallback are native 16x16. Half-width katakana
+   (U+FF61–U+FF9F) is 8 px wide — JP16 stores them left-aligned in a 16x16 cell
+   (see docs/媒体.md). */
 static int glyph_width(uint32_t code)
 {
-    (void)code;
+    if (code >= 0xFF61u && code <= 0xFF9Fu) return 8;
     return 16;
 }
 

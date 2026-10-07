@@ -8,6 +8,11 @@
 
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
 
+/* False until media_start() has allocated its buffers and started the media
+   task. When false, Audio/Gallery must not pretend media is working: Home's
+   SD card and the page detail strings report the failure instead of an empty
+   catalog forever. */
+bool media_ready(void);
 bool media_sd_ready(void);
 bool media_audio_hw_ready(void);
 void media_sd_summary(char *buffer, size_t length);

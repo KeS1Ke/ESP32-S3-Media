@@ -4,9 +4,13 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Queued by sim_main when the browser sends an input event. */
 void host_sim_post_touch(int x, int y, bool down);
+
+/* Pulse a physical-key press edge (BOARD_KEY_MASK). Raw pulse only — no long-press; shell treats as short. */
+void host_sim_post_key(uint32_t mask);
 
 /* The orientation the simulated accelerometer reports from now on (0 landscape,
    1 portrait, 2 landscape inverted, 3 portrait inverted). The real rotation

@@ -51,6 +51,9 @@ static int indexes[4];
 static sdmmc_card_t *card;
 static bool sd_ready;
 static bool codec_ready;
+/* Set only after media_start() allocated every buffer and the media task was
+   created. Stays false on OOM or task-create failure so the UI can show it. */
+static volatile int media_ok;
 static volatile int volume_percent = 25;
 /* The volume slider runs in the LVGL task and must not block it on I2C: it
    stores the target value and raises this flag for the media task to apply. */
@@ -242,6 +245,11 @@ static void scan_dir(const char *dir)
     if (!handle) return;
     struct dirent *entry;
     while ((entry = readdir(handle)) != NULL) {
+        /* FatFS may leave d_type as DT_UNKNOWN; when it is a directory, skip. */
+        if (entry->d_type == DT_DIR) continue;
+        /* A name that already contains a path separator must not be joined under
+           dir — that would walk out of the catalog root. */
+        if (strchr(entry->d_name, '/') || strchr(entry->d_name, '\\')) continue;
         int kind = classify(entry->d_name);
         if (kind >= 0) add_file(kind, dir, entry->d_name);
     }
@@ -1008,6 +1016,27 @@ static void media_task(void *arg)
     }
 }
 
+/* Free every buffer media_start() may have partially allocated. Safe on NULL. */
+static void media_start_free_buffers(void)
+{
+    heap_caps_free(catalog);
+    catalog = NULL;
+    heap_caps_free(frames[0]);
+    frames[0] = NULL;
+    heap_caps_free(frames[1]);
+    frames[1] = NULL;
+    heap_caps_free(audio_title[0]);
+    audio_title[0] = NULL;
+    heap_caps_free(audio_title[1]);
+    audio_title[1] = NULL;
+    heap_caps_free(view_title[0]);
+    view_title[0] = NULL;
+    heap_caps_free(view_title[1]);
+    view_title[1] = NULL;
+    heap_caps_free(prefetch_buf);
+    prefetch_buf = NULL;
+}
+
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1025,6 +1054,12 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     if (!catalog || !frames[0] || !frames[1] || !prefetch_buf || !audio_title[0] || !audio_title[1] || !view_title[0] ||
         !view_title[1]) {
         ESP_LOGE(TAG, "Media buffers were not allocated");
+        /* Leave media_ok clear and publish a detail the UI already surfaces:
+           Home's SD card (via media_sd_summary) and Audio/Gallery detail lines.
+           Free whatever did allocate so an OOM mid-list does not leak PSRAM. */
+        snprintf(audio_detail, sizeof(audio_detail), "Media OOM");
+        snprintf(view_detail, sizeof(view_detail), "Media OOM");
+        media_start_free_buffers();
         return;
     }
     /* The two title buffers are disjoint, so the panel never fetches one the
@@ -1043,8 +1078,17 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     /* xTaskCreate reports failure; media_start() itself cannot, so a task that
        never ran has to be visible here in the log. */
     BaseType_t started = xTaskCreate(media_task, "media", 32768, &start_args, 4, NULL);
-    if (started != pdPASS) ESP_LOGE(TAG, "media task not started");
+    if (started != pdPASS) {
+        ESP_LOGE(TAG, "media task not started");
+        snprintf(audio_detail, sizeof(audio_detail), "Media task fail");
+        snprintf(view_detail, sizeof(view_detail), "Media task fail");
+        media_start_free_buffers();
+        return;
+    }
+    __atomic_store_n(&media_ok, 1, __ATOMIC_RELEASE);
 }
+
+bool media_ready(void) { return __atomic_load_n(&media_ok, __ATOMIC_ACQUIRE) != 0; }
 
 bool media_sd_ready(void) { return __atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE); }
 bool media_audio_hw_ready(void) { return codec_ready; }
@@ -1052,6 +1096,10 @@ bool media_audio_hw_ready(void) { return codec_ready; }
 void media_sd_summary(char *buffer, size_t length)
 {
     if (!buffer || length == 0) return;
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) {
+        snprintf(buffer, length, "media fail");
+        return;
+    }
     if (!__atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE)) {
         snprintf(buffer, length, "no card");
         return;
@@ -1077,6 +1125,11 @@ void media_audio_info(media_audio_info_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) {
+        snprintf(out->detail, sizeof(out->detail), "%s",
+                 audio_detail[0] ? audio_detail : "Media not ready");
+        return;
+    }
     out->state = __atomic_load_n(&audio_state, __ATOMIC_ACQUIRE);
     out->index = __atomic_load_n(&audio_index, __ATOMIC_ACQUIRE);
     out->count = __atomic_load_n(&counts[KIND_AUDIO], __ATOMIC_ACQUIRE);
@@ -1143,6 +1196,12 @@ void media_view_info(media_view_info_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) {
+        out->progress = -1;
+        snprintf(out->detail, sizeof(out->detail), "%s",
+                 view_detail[0] ? view_detail : "Media not ready");
+        return;
+    }
     out->mode = (media_view_t)mode;
     int kind = view_kind();
     out->index = indexes[kind];

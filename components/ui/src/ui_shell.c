@@ -1,5 +1,6 @@
 #include "ui_priv.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -20,6 +21,193 @@ static const char *orientation_name(board_orient_t orientation)
     case BOARD_ORIENT_PORTRAIT_INV: return "portrait-inverted";
     }
     return "unknown";
+}
+
+
+/* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
+   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
+   Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
+   Audio:   K0 short=play/pause, long=back; K1/K2 short=prev/next, long=vol ±
+   Menu:    K2=left, K1=right, K0=open (portrait: L/R wrap within 2×2 row);
+            Home/Settings: K0=back */
+#define UI_KEY_LONG_US 400000
+#define UI_KEY_VOL_STEP 5
+
+static void keys_open_menu_index(int index)
+{
+    static const ui_page_t pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+    if (index < 0 || index > 3) return;
+    ui_menu_focus = index;
+    ui_page = pages[index];
+    ui_rebuild_requested = true;
+}
+
+static void keys_go_menu(void)
+{
+    if (ui_page == PAGE_MENU) return;
+    ui_page = PAGE_MENU;
+    ui_rebuild_requested = true;
+}
+
+static void keys_gallery_zoom(void)
+{
+    const media_view_t mode = media_view_get();
+    if (mode == MEDIA_VIEW_TEXT) {
+        media_view_page(1);
+        return;
+    }
+    if (mode == MEDIA_VIEW_VIDEO) {
+        media_view_play_toggle();
+        return;
+    }
+    ui_gallery_zoom = !ui_gallery_zoom;
+    ui_gallery_apply_scale();
+}
+
+static void keys_volume_step(int delta)
+{
+    int v = media_audio_volume() + delta;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    ui_audio_volume = v;
+    media_audio_set_volume(v);
+    if (ui_audio_volume_label) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "Vol %d%%", v);
+        ui_set_text(ui_audio_volume_label, buf);
+    }
+}
+
+/* Menu focus: landscape is one row of 4 (linear ±1). Portrait is 2×2
+   (Home|Gallery / Audio|Settings) — K1/K2 move only within the current row
+   and wrap there, so Gallery+right never jumps to Audio below. Row changes
+   are touch-only (commander defined left/right/open, not up/down). */
+static void keys_menu_step(int delta)
+{
+    if (ui_menu_focus < 0) ui_menu_focus = 0;
+    if (ui_menu_focus > 3) ui_menu_focus = 3;
+    if (ui_screen_h > ui_screen_w) {
+        const int row = ui_menu_focus / 2;
+        const int col = ui_menu_focus % 2;
+        /* Width-2 row: left and right both land on the other column (wrap). */
+        (void)delta;
+        ui_menu_focus = row * 2 + (1 - col);
+    } else {
+        ui_menu_focus = (ui_menu_focus + (delta > 0 ? 1 : 3)) % 4;
+    }
+    ui_menu_focus_apply();
+}
+
+static void keys_short(board_key_t key)
+{
+    if (ui_page == PAGE_MENU) {
+        if (key == BOARD_KEY_K2) {
+            keys_menu_step(-1); /* left */
+        } else if (key == BOARD_KEY_K1) {
+            keys_menu_step(1); /* right */
+        } else if (key == BOARD_KEY_K0) {
+            keys_open_menu_index(ui_menu_focus);
+        }
+        return;
+    }
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
+        if (key == BOARD_KEY_K0) keys_go_menu();
+        return;
+    }
+    if (ui_page == PAGE_GALLERY) {
+        if (key == BOARD_KEY_K0) keys_go_menu();
+        else if (key == BOARD_KEY_K1) media_view_step(-1);
+        else if (key == BOARD_KEY_K2) media_view_step(1);
+        return;
+    }
+    if (ui_page == PAGE_AUDIO) {
+        if (key == BOARD_KEY_K0) media_audio_toggle();
+        else if (key == BOARD_KEY_K1) media_audio_prev();
+        else if (key == BOARD_KEY_K2) media_audio_next();
+    }
+}
+
+/* Returns true only when a long-press action actually ran. Menu / Home /
+   Settings have no long map — must not set s_long_done, or a ≥400 ms hold
+   would swallow the release short (open / focus never fires). */
+static bool keys_long(board_key_t key)
+{
+    if (ui_page == PAGE_GALLERY) {
+        if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
+            keys_gallery_zoom();
+            return true;
+        }
+        return false;
+    }
+    if (ui_page == PAGE_AUDIO) {
+        if (key == BOARD_KEY_K0) {
+            keys_go_menu();
+            return true;
+        }
+        if (key == BOARD_KEY_K1) {
+            keys_volume_step(-UI_KEY_VOL_STEP);
+            return true;
+        }
+        if (key == BOARD_KEY_K2) {
+            keys_volume_step(UI_KEY_VOL_STEP);
+            return true;
+        }
+    }
+    return false;
+}
+
+void ui_keys_tick(void)
+{
+    static uint32_t s_armed;
+    static uint32_t s_long_done;
+    static int64_t s_down_us[BOARD_KEY_COUNT];
+
+    const uint32_t down = board_keys_poll();
+    const uint32_t up = board_keys_released();
+    const uint32_t level = board_keys_level();
+    const int64_t now = esp_timer_get_time();
+
+    /* Process K1/K2 before K0 so a same-poll burst (sim or bounce) applies
+       focus/step moves before open/back/play — otherwise K0 opens with stale focus. */
+    static const board_key_t key_order[BOARD_KEY_COUNT] = {BOARD_KEY_K1, BOARD_KEY_K2, BOARD_KEY_K0};
+    for (int oi = 0; oi < BOARD_KEY_COUNT; ++oi) {
+        const board_key_t key = key_order[oi];
+        const int i = (int)key;
+        const uint32_t bit = BOARD_KEY_MASK(key);
+
+        /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
+        if ((down & bit) && key == BOARD_KEY_K0 &&
+            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS)) {
+            keys_go_menu();
+            s_armed &= ~bit;
+            s_long_done &= ~bit;
+            continue;
+        }
+
+        if (down & bit) {
+            s_armed |= bit;
+            s_long_done &= ~bit;
+            s_down_us[i] = now;
+            /* sim_ctl pulses: press edge with level never held → short click. */
+            if (!(level & bit)) {
+                keys_short(key);
+                s_armed &= ~bit;
+            }
+            continue;
+        }
+
+        if (!(s_armed & bit)) continue;
+
+        if ((level & bit) && !(s_long_done & bit) && (now - s_down_us[i]) >= UI_KEY_LONG_US) {
+            if (keys_long(key)) s_long_done |= bit;
+        }
+
+        if ((up & bit) || !(level & bit)) {
+            if (!(s_long_done & bit)) keys_short(key);
+            s_armed &= ~bit;
+            s_long_done &= ~bit;
+        }
+    }
 }
 
 void ui_show_page(void)
@@ -52,8 +240,7 @@ void ui_show_page(void)
         ui_create_menu();
         return;
     }
-    /* All four button pages share one backdrop: a near-black navy at the top
-       easing into a deep indigo at the bottom. */
+    /* Inner pages: calm solid backdrop with a very slight vertical lift. */
     lv_obj_set_style_bg_color(ui_root, lv_color_hex(UI_BG_TOP), 0);
     lv_obj_set_style_bg_grad_color(ui_root, lv_color_hex(UI_BG_BOTTOM), 0);
     lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_VER, 0);
@@ -119,6 +306,7 @@ static void lvgl_task(void *arg)
     while (true) {
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
+        ui_keys_tick();
         apply_pending();
 
         const int64_t now = esp_timer_get_time();
@@ -187,6 +375,14 @@ static void lvgl_tick(void *arg)
 
 void ui_start(void)
 {
+    ESP_ERROR_CHECK((size_t)(_binary_menu_bg_320x240_rgb565_end - _binary_menu_bg_320x240_rgb565_start) ==
+                            BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
+                        ? ESP_OK
+                        : ESP_ERR_INVALID_SIZE);
+    ESP_ERROR_CHECK((size_t)(_binary_menu_bg_240x320_rgb565_end - _binary_menu_bg_240x320_rgb565_start) ==
+                            BOARD_LCD_NATIVE_WIDTH * BOARD_LCD_NATIVE_HEIGHT * sizeof(uint16_t)
+                        ? ESP_OK
+                        : ESP_ERR_INVALID_SIZE);
     ESP_ERROR_CHECK((size_t)(_binary_school_320x240_rgb565_end - _binary_school_320x240_rgb565_start) ==
                             BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
                         ? ESP_OK
@@ -218,37 +414,7 @@ void ui_start(void)
         ESP_ERROR_CHECK(bytes == UI_ICON_BYTES ? ESP_OK : ESP_ERR_INVALID_SIZE);
     }
 
-    /* The same guard for the Audio page's disc and its four transport glyphs
-       (assets/vinyl/make_vinyl.py). A blob shorter than the edge length the page
-       draws it with means LVGL reads past the end of the embedded file. */
-    static const struct {
-        const char *name;
-        const uint8_t *start;
-        const uint8_t *end;
-        int expected;
-    } vinyl_assets[] = {
-        {"disc", _binary_disc_132_rgb565a8_start, _binary_disc_132_rgb565a8_end, UI_DISC_BYTES},
-        {"disc-cyan", _binary_disc_132_cyan_rgb565a8_start, _binary_disc_132_cyan_rgb565a8_end,
-         UI_DISC_BYTES},
-        {"transport-prev", _binary_transport_prev_rgb565a8_start, _binary_transport_prev_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-        {"transport-play", _binary_transport_play_rgb565a8_start, _binary_transport_play_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-        {"transport-pause", _binary_transport_pause_rgb565a8_start, _binary_transport_pause_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-        {"transport-next", _binary_transport_next_rgb565a8_start, _binary_transport_next_rgb565a8_end,
-         UI_TRANSPORT_ICON_BYTES},
-    };
-    for (size_t i = 0; i < sizeof(vinyl_assets) / sizeof(vinyl_assets[0]); ++i) {
-        const size_t bytes = (size_t)(vinyl_assets[i].end - vinyl_assets[i].start);
-        if (bytes != (size_t)vinyl_assets[i].expected) {
-            ESP_LOGE(TAG, "%s asset is %zu bytes, expected %d", vinyl_assets[i].name, bytes,
-                     vinyl_assets[i].expected);
-        }
-        ESP_ERROR_CHECK(bytes == (size_t)vinyl_assets[i].expected ? ESP_OK : ESP_ERR_INVALID_SIZE);
-    }
-
-    board_accel_on_changed(accel_changed);
+        board_accel_on_changed(accel_changed);
     lv_init();
     ui_display = lv_display_create(BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
     size_t buffer_size = BOARD_LCD_WIDTH * BOARD_LCD_DRAW_LINES * sizeof(lv_color16_t);
@@ -268,16 +434,15 @@ void ui_start(void)
 
     /* LVGL scans a title out over a whole refresh period while the media task may
        redraw its own title buffers underneath, so the UI binds this copy instead
-       (media_audio_title_copy() / media_view_title_copy()). Sized for the largest
-       title the media task publishes; see UI_TITLE_BUF_W in ui_priv.h. A failed
-       allocation must not keep the task from starting, it only leaves the titles
-       empty -- exactly what an unpublished title looks like today. */
+       (media_audio_title_copy()). Sized for the largest title the media task
+       publishes; see UI_TITLE_BUF_W in ui_priv.h. Gallery no longer shows a pixel
+       title, so ui_view_title_buf stays NULL. A failed allocation only leaves
+       Audio titles empty. */
     ui_audio_title_buf =
         heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    ui_view_title_buf =
-        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_VIEW_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!ui_audio_title_buf || !ui_view_title_buf) {
-        ESP_LOGW(TAG, "title copies not allocated: titles stay empty");
+    ui_view_title_buf = NULL;
+    if (!ui_audio_title_buf) {
+        ESP_LOGW(TAG, "audio title copy not allocated: titles stay empty");
     }
 
     ui_show_page();

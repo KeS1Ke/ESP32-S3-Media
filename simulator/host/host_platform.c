@@ -8,9 +8,9 @@
 #include "freertos/task.h"
 
 #include "host_sim.h"
+#include "host_os.h"
 
-#include <windows.h>
-
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
