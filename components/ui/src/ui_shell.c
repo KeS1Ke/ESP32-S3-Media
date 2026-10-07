@@ -167,8 +167,12 @@ void ui_keys_tick(void)
     const uint32_t level = board_keys_level();
     const int64_t now = esp_timer_get_time();
 
-    for (int i = 0; i < BOARD_KEY_COUNT; ++i) {
-        const board_key_t key = (board_key_t)i;
+    /* Process K1/K2 before K0 so a same-poll burst (sim or bounce) applies
+       focus/step moves before open/back/play — otherwise K0 opens with stale focus. */
+    static const board_key_t key_order[BOARD_KEY_COUNT] = {BOARD_KEY_K1, BOARD_KEY_K2, BOARD_KEY_K0};
+    for (int oi = 0; oi < BOARD_KEY_COUNT; ++oi) {
+        const board_key_t key = key_order[oi];
+        const int i = (int)key;
         const uint32_t bit = BOARD_KEY_MASK(key);
 
         /* Gallery / Home / Settings: K0 is immediate back (no long-press). */

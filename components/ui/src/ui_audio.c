@@ -68,7 +68,7 @@ void ui_create_audio(void)
        or cover the percentage; landscape keeps Vol left / hint right with a
        shorter line and a capped width. */
     ui_audio_volume_label = ui_label(ui_root, "", 14, UI_TEXT_DIM);
-    lv_obj_t *hint = ui_label(ui_root, portrait ? "K0 play · hold back" : "K0 play · K1/K2 · hold vol", 14,
+    lv_obj_t *hint = ui_label(ui_root, portrait ? "K0 play - hold back" : "K0 play - K1/K2 - hold vol", 14,
                               UI_TEXT_MUTED);
     if (portrait) {
         lv_obj_set_width(hint, content_w);
@@ -154,7 +154,7 @@ static void refresh_audio(const media_audio_info_t *info)
         const char *play = info->state == 1 ? "Playing" : info->state == 2 ? "Paused" : info->detail;
         if (info->state == 1 || info->state == 2) {
             char status[96];
-            snprintf(status, sizeof(status), "%s · %s", play, info->detail);
+            snprintf(status, sizeof(status), "%s - %s", play, info->detail);
             ui_set_text(ui_audio_status_label, status);
         } else {
             ui_set_text(ui_audio_status_label, info->detail);

@@ -75,7 +75,7 @@ void ui_create_settings(void)
     lv_obj_t *rule = ui_hairline(ui_root, content_w);
     lv_obj_align(rule, LV_ALIGN_BOTTOM_MID, 0, -34);
 
-    lv_obj_t *device = ui_label(ui_root, "BOX3 · ST7789 · CHSC5432", 14, UI_TEXT_MUTED);
+    lv_obj_t *device = ui_label(ui_root, "BOX3 / ST7789 / CHSC5432", 14, UI_TEXT_MUTED);
     lv_obj_align(device, LV_ALIGN_BOTTOM_MID, 0, -14);
 
     ui_entrance(t0, 0, 40);

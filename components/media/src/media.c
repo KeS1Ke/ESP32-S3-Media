@@ -1016,6 +1016,27 @@ static void media_task(void *arg)
     }
 }
 
+/* Free every buffer media_start() may have partially allocated. Safe on NULL. */
+static void media_start_free_buffers(void)
+{
+    heap_caps_free(catalog);
+    catalog = NULL;
+    heap_caps_free(frames[0]);
+    frames[0] = NULL;
+    heap_caps_free(frames[1]);
+    frames[1] = NULL;
+    heap_caps_free(audio_title[0]);
+    audio_title[0] = NULL;
+    heap_caps_free(audio_title[1]);
+    audio_title[1] = NULL;
+    heap_caps_free(view_title[0]);
+    view_title[0] = NULL;
+    heap_caps_free(view_title[1]);
+    view_title[1] = NULL;
+    heap_caps_free(prefetch_buf);
+    prefetch_buf = NULL;
+}
+
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1035,9 +1056,10 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         ESP_LOGE(TAG, "Media buffers were not allocated");
         /* Leave media_ok clear and publish a detail the UI already surfaces:
            Home's SD card (via media_sd_summary) and Audio/Gallery detail lines.
-           Do not start the media task with half a buffer set. */
+           Free whatever did allocate so an OOM mid-list does not leak PSRAM. */
         snprintf(audio_detail, sizeof(audio_detail), "Media OOM");
         snprintf(view_detail, sizeof(view_detail), "Media OOM");
+        media_start_free_buffers();
         return;
     }
     /* The two title buffers are disjoint, so the panel never fetches one the
@@ -1060,6 +1082,7 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         ESP_LOGE(TAG, "media task not started");
         snprintf(audio_detail, sizeof(audio_detail), "Media task fail");
         snprintf(view_detail, sizeof(view_detail), "Media task fail");
+        media_start_free_buffers();
         return;
     }
     __atomic_store_n(&media_ok, 1, __ATOMIC_RELEASE);

@@ -35,7 +35,7 @@ static void home_refresh(lv_timer_t *timer)
     snprintf(text[1], sizeof(text[1]), "Sensor\n%s", board_accel_ready() ? "Online" : "Offline");
     snprintf(text[2], sizeof(text[2]), "Uptime\n%llu m %llu s",
              (unsigned long long)(uptime / 60), (unsigned long long)(uptime % 60));
-    snprintf(text[3], sizeof(text[3]), "Storage\nSD %s · %u KB", summary,
+    snprintf(text[3], sizeof(text[3]), "Storage\nSD %s / %u KB", summary,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) / 1024));
     for (int i = 0; i < 4; ++i) {
         char *newline = strchr(text[i], '\n');
