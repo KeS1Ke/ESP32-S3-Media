@@ -27,33 +27,39 @@ typedef struct {
     const uint16_t *title_pixels;
     int title_w;
     int title_h;
-    /* The track name as text, so a UI with proportional glyphs can draw it
-       instead of binding the pixel copy. Published under a seqlock: it is empty
-       when the media task was mid-copy, and never half a name. Names holding
-       bytes outside printable ASCII (CJK, JP) stay unrenderable by LVGL's Latin
-       fonts, so those still have to go through media_audio_title_copy(). */
+    /* The track name as text. Published under a seqlock: it is empty when the
+       media task was mid-copy, and never half a name. The Audio page no longer
+       needs it -- every title, Latin or CJK, is drawn by the same bitmap line
+       renderer through media_audio_title_copy() -- but the field stays part of
+       the published snapshot. */
     char title[64];
     char detail[64];
 } media_audio_info_t;
 
 void media_audio_info(media_audio_info_t *out);
 /* Copy the published track title into a buffer the caller owns. The media task
-   keeps redrawing its own title buffers, so binding those directly means the
-   panel can fetch pixels that are being overwritten. Returns false when nothing
-   usable is published, when the published geometry does not fit the caller's
-   buffer, or when the media task published another title while the copy ran
-   (three attempts at most). On success *out_w / *out_h / *out_id describe the
-   pixels that were copied: the box the draw used, never a request that has not
-   been rendered yet. */
+   keeps drawing that line (a long name scrolls), so binding its buffers directly
+   would let the panel fetch pixels that are being overwritten. The copy runs
+   under the same short lock the media task commits under, so the pixels, their
+   box and the id always belong together. Returns false when nothing usable is
+   published or when the published box does not fit the caller's buffer, before
+   touching it. On success *out_w / *out_h / *out_id describe the pixels copied:
+   the box the draw used, never a request that has not been rendered yet. */
 bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
 void media_audio_toggle(void);
 void media_audio_next(void);
 void media_audio_prev(void);
 void media_audio_set_volume(int percent);
 int media_audio_volume(void);
-/* Box the UI can show for the track title. The media task wraps the text inside
-   it and shrinks the glyphs until the whole name fits, so nothing is cut off. */
+/* Box the UI can show for the track title. The media task draws one fixed 16 px
+   line in it and scrolls the name horizontally when it is wider; the height is
+   normalised to that line. A width change restarts the line at the first
+   character. */
 void media_title_area(int width, int height);
+/* Whether the Audio page is on screen. The media task only advances the marquee
+   while it is: an off-screen title must not keep repainting a buffer nobody
+   reads, and opening the page repaints it from the start. */
+void media_audio_visible(bool visible);
 
 typedef enum { MEDIA_VIEW_PICTURE = 0, MEDIA_VIEW_VIDEO = 1, MEDIA_VIEW_TEXT = 2 } media_view_t;
 

@@ -8,16 +8,18 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "font8x8_basic.h"
+#include "title_font8x16.h"
 #include "media.h"
 
 #define TITLE_BG (uint16_t)(((0x0C & 0xF8) << 8) | ((0x17 & 0xFC) << 3) | (0x29 >> 3))
 #define TITLE_FG (uint16_t)(((0xF4 & 0xF8) << 8) | ((0xF6 & 0xFC) << 3) | (0xFF >> 3))
+/* Audio marquee ink only. Distinct from TITLE_BG so the UI can mask it.
+   Gallery and body text keep TITLE_FG. */
+#define TITLE_AUDIO_INK ((uint16_t)0)
 
-/* Public-domain Shinonome glyphs, read from the SD card. ASCII stays in firmware.
-   The firmware only ever reads this file: it is not embedded (no EMBED_FILES) and
-   jp_init() must not create or overwrite it. A missing or malformed file just
-   fails the lookup and is retried after a 2 s backoff, exactly like a missing
-   GBK16.FON. */
+/* Gallery/body Shinonome glyphs are read from the SD card; jp_init() must never
+   create or overwrite the file. Audio uses the verified embedded copy below.
+   Missing or malformed card fonts are retried after a 2 s backoff. */
 #define JP_FONT_PATH "/sdcard/SYSTEM/FONT/JP16.BIN"
 #define GBK_FONT_PATH "/sdcard/SYSTEM/FONT/GBK16.FON"
 #define UNIGBK_FONT_PATH "/sdcard/SYSTEM/FONT/UNIGBK.BIN"
@@ -207,6 +209,17 @@ static void draw_ascii(uint16_t *dst, int width, int height, int x, int y, uint3
     }
 }
 
+/* Audio titles only. 16 rows, bit 7 = left. Body text stays on draw_ascii. */
+static void draw_ascii8x16(uint16_t *dst, int width, int height, int x, int y, const uint8_t *glyph, uint16_t color)
+{
+    for (int row = 0; row < 16; ++row) {
+        uint8_t bits = glyph[row];
+        for (int col = 0; col < 8; ++col) {
+            if (bits & (uint8_t)(0x80u >> col)) put_pixel(dst, width, height, x + col, y + row, color);
+        }
+    }
+}
+
 static int gbk_offset(uint8_t high, uint8_t low)
 {
     if (high < 0x81 || low < 0x40 || low == 0x7F || low == 0xFF) return -1;
@@ -217,6 +230,12 @@ static int gbk_offset(uint8_t high, uint8_t low)
 
 static void ensure_fonts(void)
 {
+    /* The fonts live on the card. Without this guard the boot "No SD card" title
+       (prepared before the mount), and anything else that runs first, would try
+       to fopen() them, log "missing", and start the 2 s backoff -- which then
+       covers the first real CJK track and can cache fallback glyphs. jp_init()
+       already bails out the same way. */
+    if (!media_sd_ready()) return;
     const int64_t now = esp_timer_get_time();
     if (!gbk_font && (!gbk_fail_us || now - gbk_fail_us >= 2000000)) {
         gbk_font = fopen(GBK_FONT_PATH, "rb");
@@ -311,7 +330,7 @@ static bool unicode_to_gbk(uint32_t code, uint8_t *high, uint8_t *low)
 /* The unused half of UNIGBK.BIN: the same pairs written backwards, as 4-byte
    {gbk, unicode} records ascending by GBK code, so it binary searches like the
    forward table. Both the field order and the ordering were checked offline
-   against every record of the forward half (see .artifacts/verify_unigbk_reverse.py).
+   against every record of the forward half (see .artifacts/scripts/verify_unigbk_reverse.py).
    Unlike unicode_to_gbk() this one is worth doing without the bitmap font: the
    code point it returns can also be looked up in JP16. */
 static bool gbk_to_unicode(uint8_t high, uint8_t low, uint32_t *code)
@@ -573,12 +592,12 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
 #define TITLE_TEXT_MAX (239 * 3 + 1)
 
 /* Entry-point clamps mirroring media.c's buffers, which are not exported through
-   media_internal.h: TITLE_MAX_W / TITLE_MAX_H (MEDIA_MAX_W x 48) for the audio
-   title block and TITLE_VIEW_H (16) for the Gallery title strip. The callers
-   clamp already, but the renderers fill width * height pixels of caller-owned
-   memory and must not depend on that. */
+   media_internal.h: TITLE_MAX_W (MEDIA_MAX_W) for both title renderers and
+   TITLE_VIEW_H (16) for the Gallery title strip, which is also the one cell
+   height the scrolling Audio line draws at. The callers clamp already, but the
+   renderers fill width * height pixels of caller-owned memory and must not depend
+   on that. */
 #define TITLE_MAX_W MEDIA_MAX_W
-#define TITLE_MAX_H 48
 #define TITLE_VIEW_H 16
 
 /* Titles are FAT names, i.e. whatever bytes the writer used: UTF-8, GBK or
@@ -626,139 +645,247 @@ void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
     }
 }
 
-/* Glyph cells the title may be drawn at, largest first. CJK only exists at 16x16
-   on this card, so anything smaller is a nearest-neighbour reduction of the same
-   bitmap; 16 and 12 stay legible, 8 is the last resort for a very long name. */
-static const int title_sizes[] = {16, 12, 8};
-#define TITLE_SIZE_COUNT ((int)(sizeof(title_sizes) / sizeof(title_sizes[0])))
+/* ---------------------------------------------------------------------------
+   Scrolling title line.
 
-static void draw_ascii_scaled(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color,
-                              int size)
+   A name is measured and pre-decoded into one cell per code point, then drawn a
+   viewport at a time at a horizontal offset. Two properties matter: the marquee
+   never allocates a strip as wide as the name -- only the caller's viewport
+   buffer -- and a repaint reads no glyph from the card, because every cell was
+   resolved when the name was prepared. Preparation happens once per name change
+   on the media task; it replaces the old "wrap and shrink the whole name on every
+   retune" renderer, which is why no shrink factors exist here any more.
+
+   The cell table is bounded by TITLE_CELL_MAX. A FAT long name is at most 239
+   bytes, and the widest normalisation of one byte is a single cell (the SJIS
+   halfwidth kana path), so a real name can never reach the cap; it only keeps a
+   pathological stream from growing the allocation without bound.
+   --------------------------------------------------------------------------- */
+#define TITLE_CELL_MAX 256
+
+enum { TITLE_CELL_ASCII, TITLE_CELL_BITS };
+
+typedef struct {
+    /* Code point, or the raw GBK pair when the stream is not UTF-8. */
+    uint32_t code;
+    /* 8 px for Latin and for halfwidth kana whose ink fits; 16 px otherwise. */
+    uint16_t advance;
+    uint8_t kind;
+    /* ASCII stores 16 row bytes of the 8x16 font (bit 7 = left). BITS stores the
+       16x16 row-major MSB-left bitmap. A repaint reads only this cache. */
+    uint8_t bits[32];
+} title_cell_t;
+
+struct title_line {
+    bool utf8;
+    int count;
+    int width;
+    title_cell_t cells[];
+};
+
+/* Card GBK16 is column-major: two bytes per column, top pixel in the MSB.
+   Audio titles store the same row-major MSB-left bitmap draw_bits16 already
+   uses. Gallery draw_gbk() is unchanged. */
+static void gbk_columns_to_rows(const uint8_t *src, uint8_t *dst)
 {
-    if (code > 127) code = '?';
-    const unsigned char *glyph = font8x8_basic[code];
-    for (int row = 0; row < size; ++row) {
-        unsigned char bits = glyph[row * 8 / size];
-        for (int col = 0; col < size; ++col) {
-            if (bits & (1U << (col * 8 / size))) put_pixel(dst, width, height, x + col, y + row, color);
+    memset(dst, 0, 32);
+    for (int col = 0; col < 16; ++col) {
+        uint8_t top = src[col * 2];
+        uint8_t bot = src[col * 2 + 1];
+        for (int i = 0; i < 8; ++i) {
+            if (top & (uint8_t)(0x80u >> i)) dst[i * 2 + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7));
+            if (bot & (uint8_t)(0x80u >> i)) dst[(i + 8) * 2 + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7));
         }
     }
 }
 
-static void draw_bits16_scaled(uint16_t *dst, int width, int height, int x, int y, const uint8_t *glyph,
-                               uint16_t color, int size)
+static int bitmap_ink_columns(const uint8_t *glyph)
 {
-    for (int row = 0; row < size; ++row) {
-        int sy = row * 16 / size;
-        uint16_t bits = (uint16_t)((glyph[sy * 2] << 8) | glyph[sy * 2 + 1]);
-        for (int col = 0; col < size; ++col) {
-            if (bits & (0x8000U >> (col * 16 / size))) put_pixel(dst, width, height, x + col, y + row, color);
+    int max_col = -1;
+    for (int row = 0; row < 16; ++row) {
+        uint16_t bits = (uint16_t)((glyph[row * 2] << 8) | glyph[row * 2 + 1]);
+        for (int col = 15; col > max_col; --col) {
+            if (bits & (uint16_t)(0x8000u >> col)) {
+                max_col = col;
+                break;
+            }
         }
     }
+    return max_col + 1;
 }
 
-static void draw_code_scaled(uint16_t *dst, int width, int height, int x, int y, uint32_t code, uint16_t color,
-                             int size, bool utf8)
+/* Repo Shinonome, embedded. Audio titles do not read the card JP16.BIN. */
+extern const uint8_t _binary_jp16_bin_start[];
+extern const uint8_t _binary_jp16_bin_end[];
+
+static const uint32_t *title_jp_codes;
+static const uint8_t *title_jp_bits;
+static uint32_t title_jp_count;
+static int title_jp_state;
+
+static void title_jp_init(void)
 {
-    if (code < 128) {
-        draw_ascii_scaled(dst, width, height, x, y, code, color, size);
+    if (title_jp_state != 0) return;
+    const uint8_t *buf = _binary_jp16_bin_start;
+    size_t size = (size_t)(_binary_jp16_bin_end - _binary_jp16_bin_start);
+    uint16_t trails = size >= 18 ? rd16(buf + 8) : 0;
+    uint32_t sjis_count = size >= 18 ? rd32(buf + 10) : 0;
+    uint32_t glyphs = size >= 18 ? rd32(buf + 14) : 0;
+    bool ok = size >= 18 && memcmp(buf, "JP16", 4) == 0 && trails >= 1 && trails <= 188 &&
+              sjis_count <= (size - 18) / 2 && sjis_count <= 60u * 188u;
+    size_t cursor = 0;
+    if (ok) {
+        cursor = (18u + (size_t)sjis_count * 2u + 3u) & ~(size_t)3u;
+        ok = cursor <= size && glyphs >= 1u && glyphs <= (size - cursor) / 36u;
+    }
+    if (!ok) {
+        title_jp_state = -1;
+        ESP_LOGE("box3_font", "embedded JP16 rejected");
         return;
     }
-    if (code == 0xFEFF) return;
-    ensure_fonts();
-    uint8_t high = 0, low = 0;
-    uint8_t glyph[32];
-    if (utf8) {
-        if (unicode_to_gbk(code, &high, &low) && gbk_read(high, low, glyph)) {
-            draw_bits16_scaled(dst, width, height, x, y, glyph, color, size);
-            return;
-        }
-    } else if (code <= 0xFFFF && gbk_read((uint8_t)(code >> 8), (uint8_t)code, glyph)) {
-        /* Unmapped byte pair: an index into the GBK bitmap rather than a character. */
-        draw_bits16_scaled(dst, width, height, x, y, glyph, color, size);
-        return;
-    } else {
-        draw_ascii_scaled(dst, width, height, x, y, '?', color, size);
-        return;
-    }
-    const uint8_t *jp = jp_glyph(jp_alias(code));
-    if (jp) {
-        draw_bits16_scaled(dst, width, height, x, y, jp, color, size);
-        return;
-    }
-    draw_ascii_scaled(dst, width, height, x, y, '?', color, size);
+    title_jp_codes = (const uint32_t *)(buf + cursor);
+    title_jp_bits = buf + cursor + (size_t)glyphs * 4u;
+    title_jp_count = glyphs;
+    title_jp_state = 1;
+    ESP_LOGI("box3_font", "embedded JP16 %u glyphs", (unsigned)glyphs);
 }
 
-/* Lines the title occupies at `size`, or 0 when a single glyph cannot fit. Counts
-   the same code point stream the drawing walks, so the wrap cannot drift. */
-static int title_line_count(const char *utf8, int width, int size)
+static const uint8_t *title_jp_glyph(uint32_t code)
 {
-    if (width < size) return 0;
+    title_jp_init();
+    if (title_jp_state != 1) return NULL;
+    uint32_t lo = 0;
+    uint32_t hi = title_jp_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        uint32_t got = title_jp_codes[mid];
+        if (got == code) return title_jp_bits + (size_t)mid * 32u;
+        if (got < code) lo = mid + 1u;
+        else hi = mid;
+    }
+    return NULL;
+}
+
+title_line_t *text_title_prepare(const char *utf8)
+{
+    if (!utf8 || !utf8[0]) return NULL;
     uint8_t scratch[TITLE_TEXT_MAX];
     const uint8_t *cursor = NULL;
     const uint8_t *end = NULL;
     bool is_utf8 = true;
     title_stream(utf8, scratch, sizeof(scratch), &cursor, &end, &is_utf8);
-    int lines = 1;
-    int x = 0;
-    while (cursor < end) {
+
+    /* Count the cells first so the table is allocated for exactly this name.
+       Counting needs no font read: only the fill below touches the card. */
+    int count = 0;
+    for (const uint8_t *walk = cursor; walk < end && count < TITLE_CELL_MAX;) {
+        uint32_t code = 0;
+        if (!title_next(&walk, end, &code, is_utf8)) break;
+        if (code != 0xFEFF) ++count;
+    }
+    if (count <= 0) return NULL;
+
+    title_line_t *line = heap_caps_malloc(sizeof(*line) + (size_t)count * sizeof(title_cell_t),
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!line) return NULL;
+    line->utf8 = is_utf8;
+    line->count = 0;
+    line->width = 0;
+
+    while (cursor < end && line->count < count) {
         uint32_t code = 0;
         if (!title_next(&cursor, end, &code, is_utf8)) break;
         if (code == 0xFEFF) continue;
-        if (x + size > width) {
-            ++lines;
-            x = 0;
+        title_cell_t *cell = &line->cells[line->count];
+        memset(cell, 0, sizeof(*cell));
+        cell->code = code;
+        if (code < 128) {
+            cell->kind = TITLE_CELL_ASCII;
+            cell->advance = 8;
+            memcpy(cell->bits, title_font8x16[code], 16);
+            line->width += cell->advance;
+            ++line->count;
+            continue;
         }
-        x += size;
+        uint8_t glyph[32] = {0};
+        bool got = false;
+        if (is_utf8) {
+            const uint8_t *jp = title_jp_glyph(jp_alias(code));
+            if (jp) {
+                memcpy(glyph, jp, 32);
+                got = true;
+            } else {
+                uint8_t raw[32];
+                uint8_t high = 0, low = 0;
+                ensure_fonts();
+                if (unicode_to_gbk(code, &high, &low) && gbk_read(high, low, raw)) {
+                    gbk_columns_to_rows(raw, glyph);
+                    got = true;
+                }
+            }
+        } else if (code <= 0xFFFF) {
+            /* An unmapped byte pair is an index into the GBK bitmap, not a
+               character, so JP16 is not consulted for it. */
+            uint8_t raw[32];
+            ensure_fonts();
+            if (gbk_read((uint8_t)(code >> 8), (uint8_t)code, raw)) {
+                gbk_columns_to_rows(raw, glyph);
+                got = true;
+            }
+        }
+        if (got) {
+            cell->kind = TITLE_CELL_BITS;
+            memcpy(cell->bits, glyph, 32);
+            /* Halfwidth codes are nominally 8 px. Ink past column 7 (U+FF98 is a
+               full copy of U+30EA) keeps a 16 px advance so it cannot paint the
+               next glyph. Ink that fits stays 8. Fullwidth cells are not shrunk. */
+            int nominal = is_utf8 ? glyph_width(code) : 16;
+            int ink = bitmap_ink_columns(glyph);
+            cell->advance = (uint16_t)(ink > nominal ? 16 : nominal);
+        } else {
+            cell->kind = TITLE_CELL_ASCII;
+            cell->code = '?';
+            cell->advance = (uint16_t)(is_utf8 ? glyph_width(code) : 16);
+            memcpy(cell->bits, title_font8x16['?'], 16);
+        }
+        line->width += cell->advance;
+        ++line->count;
     }
-    return lines;
+    if (line->count <= 0) {
+        heap_caps_free(line);
+        return NULL;
+    }
+    return line;
 }
 
-int text_render_title_block(uint16_t *dst, int width, int max_height, const char *utf8)
+void text_title_free(title_line_t *line)
 {
-    if (!dst || width < 8 || max_height < 8) return 0;
+    if (line) heap_caps_free(line);
+}
+
+int text_title_width(const title_line_t *line) { return line ? line->width : 0; }
+
+void text_title_render(const title_line_t *line, uint16_t *dst, int width, int height, int offset)
+{
+    if (!dst || width < 1 || height < 1) return;
     if (width > TITLE_MAX_W) width = TITLE_MAX_W;
-    if (max_height > TITLE_MAX_H) max_height = TITLE_MAX_H;
-    for (int i = 0; i < width * max_height; ++i) dst[i] = TITLE_BG;
-    if (!utf8 || !utf8[0]) return 0;
-
-    /* Largest cell whose wrapped line count still fits the height, so short names
-       stay at full size and only long ones shrink. */
-    int size = 0;
-    for (int i = 0; i < TITLE_SIZE_COUNT; ++i) {
-        int lines = title_line_count(utf8, width, title_sizes[i]);
-        if (lines > 0 && lines * title_sizes[i] <= max_height) {
-            size = title_sizes[i];
-            break;
+    if (height > TEXT_TITLE_LINE_H) height = TEXT_TITLE_LINE_H;
+    for (int i = 0; i < width * height; ++i) dst[i] = TITLE_BG;
+    if (!line) return;
+    if (offset < 0) offset = 0;
+    /* Cells left of the viewport are skipped without being drawn; a cell that
+       straddles an edge is drawn anyway and put_pixel() clips the columns outside
+       the buffer, so a partial glyph at either edge is correct. */
+    int pen = -offset;
+    for (int i = 0; i < line->count; ++i) {
+        const title_cell_t *cell = &line->cells[i];
+        if (pen >= width) break;
+        if (pen + (int)cell->advance > 0) {
+            if (cell->kind == TITLE_CELL_ASCII) draw_ascii8x16(dst, width, height, pen, 0, cell->bits, TITLE_AUDIO_INK);
+            else draw_bits16(dst, width, height, pen, 0, cell->bits, TITLE_AUDIO_INK);
         }
+        pen += (int)cell->advance;
     }
-    if (!size) {
-        /* Even the smallest cell overflows: draw what fits and drop the rest. */
-        size = title_sizes[TITLE_SIZE_COUNT - 1];
-        if (max_height < size) return 0;
-    }
-
-    uint8_t scratch[TITLE_TEXT_MAX];
-    const uint8_t *cursor = NULL;
-    const uint8_t *end = NULL;
-    bool is_utf8 = true;
-    title_stream(utf8, scratch, sizeof(scratch), &cursor, &end, &is_utf8);
-
-    int x = 0;
-    int y = 0;
-    while (cursor < end) {
-        uint32_t code = 0;
-        if (!title_next(&cursor, end, &code, is_utf8)) break;
-        if (code == 0xFEFF) continue;
-        if (x + size > width) {
-            x = 0;
-            y += size;
-        }
-        if (y + size > max_height) break;
-        draw_code_scaled(dst, width, max_height, x, y, code, TITLE_FG, size, is_utf8);
-        x += size;
-    }
-    return y + size <= max_height ? y + size : max_height;
 }
 
 /* Shift-JIS single-byte halfwidth katakana (JIS X 0201): 0xA1..0xDF. They need

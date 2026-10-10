@@ -68,8 +68,8 @@ bool board_accel_recover(void);
 typedef void (*board_accel_changed_cb)(void);
 void board_accel_on_changed(board_accel_changed_cb callback);
 
-/* Physical keys: K0 = SW1 on GPIO0 (active-low); K1/K2 = AW9523 P0_0 / P0_1
-   per schematic text (atk extract). Older notes disagree — Sanya owns the map. */
+/* Physical keys (ATK schematic p.5/p.10): K0 = SW2/GPIO0 active-low,
+   K1 = SW3/AW9523 P0_0 active-low, K2 = SW4/AW9523 P0_1 active-high. */
 typedef enum {
     BOARD_KEY_K0 = 0,
     BOARD_KEY_K1 = 1,

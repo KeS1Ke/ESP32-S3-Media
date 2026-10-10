@@ -20,15 +20,24 @@
 
 static const char *TAG = "box3_media";
 #define MEDIA_MAX_ITEMS 40
-/* The track title is drawn statically: text_render_title_block() wraps it and
-   picks the largest glyph cell that fits, so nothing is cut off and no scrolling
-   (and therefore no tearing) is needed. */
+/* The Audio title is a single bitmap line at one fixed cell height: the same
+   renderer draws Latin, CJK and JP, and a name wider than the box scrolls
+   instead of wrapping or shrinking. The UI may ask for any height; the title
+   area normalises it to this line. */
 #define TITLE_MAX_W MEDIA_MAX_W
-#define TITLE_MAX_H 48
+#define TITLE_MAX_H TEXT_TITLE_LINE_H
 #define TITLE_MIN_W 64
-#define TITLE_MIN_H 16
-/* The Gallery stays a single 16 px line; only the Audio title wraps. */
+#define TITLE_MIN_H TEXT_TITLE_LINE_H
+/* The Gallery stays a single 16 px line; only the Audio title scrolls. */
 #define TITLE_VIEW_H 16
+/* Marquee: hold the start, scroll right at a steady rate, hold the end, then jump
+   back. The holds are what make the first and last characters readable. */
+#define TITLE_MARQUEE_PX_PER_SEC 24
+#define TITLE_MARQUEE_HOLD_US 900000
+/* The name the line was prepared from. item_t::path is 288 bytes, so this holds
+   every basename the catalog can produce and the comparison that detects a track
+   change is exact. */
+#define TITLE_SOURCE_MAX 288
 /* The Gallery puts its title 8 px from the left edge and asks for a picture box
    24 px narrower than the screen, so keeping the bar another 8 px shorter than
    that box leaves a margin on both sides in either orientation. */
@@ -84,6 +93,18 @@ static volatile int frame_front;
 static volatile int frame_w;
 static volatile int frame_h;
 static volatile int frame_id;
+/* Keep buffer, dimensions and serial in one snapshot across both cores. Only
+   these few metadata accesses run under the lock; decoding stays outside it. */
+static portMUX_TYPE frame_mux = portMUX_INITIALIZER_UNLOCKED;
+/* Guards the Audio title pixels together with their box and id. The media task
+   renders into the back buffer outside this lock and commits front/box/id under
+   it; the UI copies the front buffer under the same lock. That is what makes a
+   continuously republished marquee safe: the flip cannot land between the UI's
+   geometry read and its memcpy (which would hand it half old, half new pixels),
+   and a copy that does not fit fails before touching the caller's buffer, which
+   is the image LVGL is displaying. No SD or font access runs inside it: the
+   glyph cells are already decoded. */
+static portMUX_TYPE title_mux = portMUX_INITIALIZER_UNLOCKED;
 /* Which frame id each of the two frame buffers currently holds, published with
    the frame itself. Together with ui_bound_frame it lets the media task skip a
    buffer the UI is still scanning out (see wait_frame_buffer()). */
@@ -124,6 +145,7 @@ static volatile int decode_progress = -1;
    task touches these. */
 static uint16_t *prefetch_buf;
 static int prefetch_index = -1;
+static int prefetch_failed_index = -1; /* avoid decoding a damaged next file every idle loop */
 static int prefetch_target = -1;
 static int prefetch_box_w, prefetch_box_h, prefetch_w, prefetch_h;
 static char prefetch_info[48];
@@ -135,9 +157,10 @@ static bool prefetch_running;
    progress it publishes is for the picture the user just asked for. */
 static bool prefetch_serving_cmd;
 /* Title area the Audio page can show. media_title_area() retunes it from the UI
-   task, so both are only ever touched atomically. */
+   task, so both are only ever touched atomically. The height is the fixed line
+   the title draws at; media_title_area() normalises whatever the page asks for. */
 static volatile int title_w = 300;
-static volatile int title_max_h = 32;
+static volatile int title_max_h = TEXT_TITLE_LINE_H;
 /* Gallery keeps its own title width: title_w is retuned by the Audio page only,
    so reading it here made the Gallery bar depend on whichever page had been
    visited last (300 px on a 240 px portrait screen when entered from the menu).
@@ -161,9 +184,29 @@ static volatile int view_title_dirty;
 /* Set by media_title_area() and cleared by the media task, so the title buffers
    are only ever written from the media task. */
 static volatile int audio_title_dirty;
+/* Audio page visibility, published by the UI task. The marquee only advances
+   while the page is on screen; the media task repaints from the start when it
+   comes back, and a dirty flag raised while the page was hidden is not consumed
+   until then. */
+static volatile int audio_visible;
+/* Marquee state. Only the media task touches it: the prepared line (its cells are
+   already decoded, so a repaint reads no glyph from the card), the natural width
+   the box is compared against, the width and offset the front buffer was
+   actually drawn at, and the phase clock the steady scroll is derived from. */
+static title_line_t *audio_title_line;
+static int audio_title_natural_w;
+static int audio_title_view_w;
+static int audio_title_published_offset = -1;
+static int audio_title_phase;
+static int64_t audio_title_phase_us;
+/* Set when the media task saw the page become visible, so the first pass after
+   that starts the line over even if the box and the name did not change. */
+static bool audio_title_seen;
+/* Rate limit for a failed prepare, so an OOM does not retry on every 1 ms pass. */
+static int64_t audio_title_fail_us;
 /* Which title the buffer currently holds, so repeating the same one on every
    playlist move does not read the fonts (and the SD card) again. */
-static char audio_title_source[240] = "\x01";
+static char audio_title_source[TITLE_SOURCE_MAX] = "\x01";
 
 /* The track name as text, for a UI that draws proportional glyphs. Odd sequence
    means the media task is mid-copy: the UI retries rather than showing half a
@@ -294,9 +337,10 @@ static void publish_view_title(void)
     text_draw_title(view_title[back], width, TITLE_VIEW_H, title);
     /* The rendered width travels with the front buffer: the UI has to bind the
        stride these pixels were drawn with, not the latest box request. Order is
-       front_w -> front -> id, the same pair-then-tag discipline as the audio
-       title: the UI reads id first and this pair last, so a rebind always gets
-       pixels and width from the same draw. */
+       front_w -> front -> id, the pair-then-tag discipline media_view_title_copy()
+       still relies on: the UI reads id first and this pair last, so a rebind
+       always gets pixels and width from the same draw. (The Audio line cannot use
+       it -- it republishes continuously and commits under title_mux instead.) */
     __atomic_store_n(&view_title_front_w, width, __ATOMIC_RELEASE);
     /* Flip before counting the id up: the UI only rebinds on an id change, so an
        id ahead of a front buffer that has not moved yet would hand it the back
@@ -330,50 +374,164 @@ static bool copy_audio_title_text(char *dst, size_t capacity)
     return false;
 }
 
-/* Render the title into the back buffer and publish it. Only the media task calls
-   this, so the title buffers have a single writer. */
+/* Draw one viewport of the prepared line and publish it. Only the media task
+   calls this, so it is the single writer of the title buffers; the back buffer is
+   the one the UI is not copying, and it only becomes the front under title_mux. */
+static void audio_title_paint(int width, int offset)
+{
+    if (!audio_title_line || !audio_title[0] || !audio_title[1]) return;
+    int front = __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
+    int back = (front == 0 || front == 1) ? 1 - front : 0;
+    text_title_render(audio_title_line, audio_title[back], width, TEXT_TITLE_LINE_H, offset);
+    portENTER_CRITICAL(&title_mux);
+    __atomic_store_n(&audio_title_front_w, width, __ATOMIC_RELEASE);
+    __atomic_store_n(&audio_title_front_h, TEXT_TITLE_LINE_H, __ATOMIC_RELEASE);
+    __atomic_store_n(&audio_title_front, back, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&audio_title_id, 1, __ATOMIC_RELEASE);
+    portEXIT_CRITICAL(&title_mux);
+}
+
+/* The box the next draw uses, normalised the same way media_title_area() and the
+   boot paint are. */
+static int audio_title_box(void)
+{
+    int width = __atomic_load_n(&title_w, __ATOMIC_ACQUIRE);
+    if (width < TITLE_MIN_W) width = TITLE_MIN_W;
+    if (width > TITLE_MAX_W) width = TITLE_MAX_W;
+    return width;
+}
+
+/* Make the prepared line match `title`. True when it changed, which is the
+   caller's cue to restart the marquee. The glyphs are read here -- once per track
+   change -- and never during a repaint; a failure (allocation, or a font that is
+   momentarily unreadable) is retried at most every 2 s so a 1 ms audio pass does
+   not spin on it. */
+static bool audio_title_ensure(const char *title)
+{
+    if (!title) return false;
+    if (strcmp(title, audio_title_source) == 0) return false;
+    const int64_t now = esp_timer_get_time();
+    if (audio_title_fail_us && now - audio_title_fail_us < 2000000) return false;
+    title_line_t *fresh = text_title_prepare(title);
+    if (!fresh) {
+        audio_title_fail_us = now;
+        return false;
+    }
+    audio_title_fail_us = 0;
+    text_title_free(audio_title_line);
+    audio_title_line = fresh;
+    audio_title_natural_w = text_title_width(fresh);
+    snprintf(audio_title_source, sizeof(audio_title_source), "%s", title);
+    publish_audio_title_text(title);
+    ESP_LOGI(TAG, "title \"%s\": %d px wide", title, audio_title_natural_w);
+    return true;
+}
+
+/* Render the title at the start of the line and publish it. Called for the boot
+   paint, a card mount and a track change; the marquee passes through here too
+   when the name or the box changes. */
 static void paint_audio_title(const char *title)
 {
     if (!audio_title[0] || !audio_title[1]) return;
-    int width = __atomic_load_n(&title_w, __ATOMIC_ACQUIRE);
-    int max_h = __atomic_load_n(&title_max_h, __ATOMIC_ACQUIRE);
-    if (width < TITLE_MIN_W || width > TITLE_MAX_W) return;
-    if (max_h < TITLE_MIN_H || max_h > TITLE_MAX_H) return;
-    int back = 1 - __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
-    int used = text_render_title_block(audio_title[back], width, max_h, title);
-    if (used < TITLE_MIN_H) used = TITLE_MIN_H;
-    if (strcmp(title, audio_title_source) != 0) {
-        snprintf(audio_title_source, sizeof(audio_title_source), "%s", title);
-        ESP_LOGI(TAG, "title \"%s\": %dpx tall in %dx%d box", title, used, width, max_h);
-        publish_audio_title_text(title);
-    }
-    /* The box the pixels were drawn in travels with them, exactly like the
-       gallery bar: a later media_title_area() retune (or the next track) must
-       not make the UI read these pixels with a newer width or height. Order is
-       width -> height -> front -> id, the same pair-then-tag discipline as
-       publish_view_title(): the UI reads the id first and this pair last, so a
-       rebind always gets pixels, width and height from one draw. */
-    __atomic_store_n(&audio_title_front_w, width, __ATOMIC_RELEASE);
-    __atomic_store_n(&audio_title_front_h, used, __ATOMIC_RELEASE);
-    /* Flip before counting the id up: the UI only rebinds on an id change, so an
-       id ahead of a front buffer that has not moved yet would hand it the back
-       buffer this task paints into next. */
-    __atomic_store_n(&audio_title_front, back, __ATOMIC_RELEASE);
-    __atomic_fetch_add(&audio_title_id, 1, __ATOMIC_RELEASE);
+    const int width = audio_title_box();
+    const int64_t now = esp_timer_get_time();
+    audio_title_ensure(title);
+    audio_title_view_w = width;
+    audio_title_published_offset = 0;
+    audio_title_phase = 0;
+    audio_title_phase_us = now;
+    audio_title_paint(width, 0);
 }
 
-/* Service a title-area retune requested by the UI task. An exchange rather than a
-   load keeps a retune landing right here from being lost. Only the track title is
-   redrawn: the gallery bar has its own width (view_title_w) and its own dirty
-   flag, so redrawing it from here painted it a second time in the same pass as
-   show_view() whenever a track change followed a mode or page change. */
+/* Offset for the current phase. Holds at the start for TITLE_MARQUEE_HOLD_US,
+   runs to the end at a steady TITLE_MARQUEE_PX_PER_SEC (derived from the elapsed
+   time, never accumulated per pass, so a late or early pass cannot drift the
+   speed), holds there, then jumps back to the start. A title that fits is a no-op
+   at offset 0. */
+static int title_marquee_offset(int64_t now_us, int distance)
+{
+    if (distance <= 0) {
+        audio_title_phase = 0;
+        audio_title_phase_us = now_us;
+        return 0;
+    }
+    for (;;) {
+        int64_t elapsed = now_us - audio_title_phase_us;
+        if (elapsed < 0) elapsed = 0;
+        if (audio_title_phase == 0) {
+            if (elapsed < TITLE_MARQUEE_HOLD_US) return 0;
+            audio_title_phase = 1;
+            audio_title_phase_us += TITLE_MARQUEE_HOLD_US;
+            continue;
+        }
+        if (audio_title_phase == 1) {
+            const int offset = (int)(elapsed * TITLE_MARQUEE_PX_PER_SEC / 1000000);
+            if (offset < distance) return offset;
+            audio_title_phase = 2;
+            /* Start the end hold when the end was reached, not when this pass
+               noticed: a 1 ms pass can only overshoot by one pixel. */
+            audio_title_phase_us += (int64_t)distance * 1000000 / TITLE_MARQUEE_PX_PER_SEC;
+            continue;
+        }
+        if (elapsed < TITLE_MARQUEE_HOLD_US) return distance;
+        audio_title_phase = 0;
+        audio_title_phase_us += TITLE_MARQUEE_HOLD_US;
+    }
+}
+
+/* Restart the line at the first character. The -1 sentinel is what makes the next
+   pass repaint even when the new offset happens to be 0, which is the case for a
+   title that fits: "restart" must not depend on the offset having changed. */
+static void audio_title_restart(int64_t now_us)
+{
+    audio_title_phase = 0;
+    audio_title_phase_us = now_us;
+    audio_title_published_offset = -1;
+}
+
+/* Service the title line every pass: consume a retune the UI asked for, prepare a
+   new name, and advance the marquee. Nothing is drawn while the Audio page is off
+   screen (the dirty flag stays set for the repaint when it opens), and nothing is
+   drawn when neither the name, the box nor the offset changed, so a title that
+   fits is painted once and then left alone. */
 static void tick_audio_title(void)
 {
-    if (!__atomic_exchange_n(&audio_title_dirty, 0, __ATOMIC_ACQ_REL)) return;
+    if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
+        audio_title_seen = false;
+        return;
+    }
+    const int64_t now = esp_timer_get_time();
+    /* Every reason the flag is raised -- a new track, a new box, the page opening
+       -- restarts the line, so the first character is always readable before it
+       moves. An exchange rather than a load keeps a retune landing right here from
+       being lost. */
+    if (__atomic_exchange_n(&audio_title_dirty, 0, __ATOMIC_ACQ_REL)) audio_title_restart(now);
+    if (!audio_title_seen) {
+        /* Page just opened: re-read the box as well, so a rotation while the page
+           was elsewhere takes effect on this frame. */
+        audio_title_seen = true;
+        audio_title_view_w = 0;
+        audio_title_restart(now);
+    }
     const char *title = "No music";
     if (!sd_ready) title = "No SD card";
     else if (counts[KIND_AUDIO] > 0) title = base_name(list_of(KIND_AUDIO)[audio_index].path);
-    paint_audio_title(title);
+    if (audio_title_ensure(title)) {
+        audio_title_view_w = 0;
+        audio_title_restart(now);
+    }
+    const int width = audio_title_box();
+    if (width != audio_title_view_w) {
+        audio_title_view_w = width;
+        audio_title_restart(now);
+    }
+    if (!audio_title_line) return;
+    const int distance = audio_title_natural_w > audio_title_view_w ? audio_title_natural_w - audio_title_view_w : 0;
+    const int offset = title_marquee_offset(now, distance);
+    if (offset != audio_title_published_offset) {
+        audio_title_published_offset = offset;
+        audio_title_paint(audio_title_view_w, offset);
+    }
 }
 
 /* Publish the decoder's progress for the UI task. Only the media task may read
@@ -669,15 +827,18 @@ static void forget_frames(void)
     frame_content[0].mode = -1;
     frame_content[1].mode = -1;
     prefetch_index = -1;
+    prefetch_failed_index = -1;
 }
 
 static void publish_frame(int back, int out_w, int out_h)
 {
+    portENTER_CRITICAL(&frame_mux);
     __atomic_store_n(&frame_w, out_w, __ATOMIC_RELEASE);
     __atomic_store_n(&frame_h, out_h, __ATOMIC_RELEASE);
     __atomic_store_n(&frame_front, back, __ATOMIC_RELEASE);
     int id = __atomic_add_fetch(&frame_id, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&frame_buf_id[back], id, __ATOMIC_RELEASE);
+    portEXIT_CRITICAL(&frame_mux);
 }
 
 static void show_view(void)
@@ -716,6 +877,15 @@ static void show_view(void)
     /* This picture may still be in the buffer the panel is not showing, or the
        media task may have fetched it while the user was looking at the previous
        one. Both cases are a rebind, not a decode. */
+    frame_content_t *current = &frame_content[front];
+    if (mode == MEDIA_VIEW_PICTURE && current->mode == mode && current->index == indexes[kind] &&
+        current->box_w == width && current->box_h == height) {
+        /* Re-entering the Gallery needs no new pixels or buffer publication. */
+        snprintf(view_detail, sizeof(view_detail), "%d/%d %s", indexes[kind] + 1, counts[kind], current->info);
+        decoded_serial = serial;
+        ESP_LOGI(TAG, "view %d/%d from the current frame buffer", indexes[kind] + 1, counts[kind]);
+        return;
+    }
     frame_content_t *cached = &frame_content[front == 0 ? 1 : 0];
     if (cached->mode == mode && cached->index == indexes[kind] && cached->box_w == width && cached->box_h == height) {
         /* Nothing to write: the panel is showing the other buffer, and this one
@@ -731,6 +901,9 @@ static void show_view(void)
     /* Do not decode over the buffer the UI still shows; a command that arrives
        while waiting aborts this pass and the next one retries. */
     if (!wait_frame_buffer(back)) return;
+    /* A failed or interrupted decode can still overwrite pixels. The previous
+       cache entry stops being valid before the first write, not after success. */
+    frame_content[back].mode = -1;
     bool ok = false;
     if (prefetched) {
         memcpy(frames[back], prefetch_buf, (size_t)prefetch_w * prefetch_h * sizeof(uint16_t));
@@ -786,16 +959,26 @@ static void prefetch_next_picture(void)
     int height = __atomic_load_n(&box_h, __ATOMIC_ACQUIRE);
     if (prefetch_box_w != width || prefetch_box_h != height) {
         prefetch_index = -1;
+        prefetch_failed_index = -1;
         prefetch_box_w = width;
         prefetch_box_h = height;
     }
     int next = (indexes[KIND_PICTURE] + 1) % counts[KIND_PICTURE];
     if (prefetch_index == next) return; /* already in hand */
+    if (prefetch_failed_index == next) return; /* explicit navigation can still retry */
+    for (int i = 0; i < 2; ++i) {
+        const frame_content_t *cached = &frame_content[i];
+        if (cached->mode == MEDIA_VIEW_PICTURE && cached->index == next &&
+            cached->box_w == width && cached->box_h == height) return;
+    }
     int out_w = 0, out_h = 0;
     char info[48] = {0};
     prefetch_target = next;
     prefetch_running = true;
     prefetch_serving_cmd = false;
+    /* Failed/cancelled decodes can overwrite this buffer too. Retire its old
+       cache key before the first write so partial pixels are never reused. */
+    prefetch_index = -1;
     int64_t started = esp_timer_get_time();
     bool ok = image_decode_file(list_of(KIND_PICTURE)[next].path, prefetch_buf, width, height, &out_w, &out_h, info,
                                 sizeof(info));
@@ -803,6 +986,7 @@ static void prefetch_next_picture(void)
     prefetch_target = -1;
     int elapsed_ms = (int)((esp_timer_get_time() - started) / 1000);
     if (!ok) {
+        if (!media_should_yield()) prefetch_failed_index = next;
         /* Interrupted by a command the prefetch was not going to satisfy, or a
            file that will not decode: either way the next press pays for it, so
            say which one it was. */
@@ -983,9 +1167,7 @@ static void media_task(void *arg)
             video_target_t target = {
                 .bufs = {frames[0], frames[1]},
                 .front = &frame_front,
-                .width = &frame_w,
-                .height = &frame_h,
-                .frame_id = &frame_id,
+                .publish = publish_frame,
                 .bound = &ui_bound_frame,
                 .buf_serial = frame_buf_id,
                 .box_w = &box_w,
@@ -1042,8 +1224,9 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[0] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[1] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    /* Sized for the widest and tallest title the UI can ask for, so a retune
-       never reallocates and never reflows the pixels the UI is reading. */
+    /* One viewport per buffer, at the widest box the UI can ask for and the one
+       line height the title draws at: a marquee step re-renders inside these, so
+       nothing is ever reallocated and the UI is never handed a moving stride. */
     audio_title[0] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     audio_title[1] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     view_title[0] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_VIEW_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1137,41 +1320,45 @@ void media_audio_info(media_audio_info_t *out)
        next track change, so dereferencing it here would be a use-after-free. */
     out->position_ms = __atomic_load_n(&audio_position_ms_snapshot, __ATOMIC_ACQUIRE);
     out->duration_ms = __atomic_load_n(&audio_duration_ms_snapshot, __ATOMIC_ACQUIRE);
-    out->title_id = __atomic_load_n(&audio_title_id, __ATOMIC_ACQUIRE);
-    int front = __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
+    /* Pixels, box and id are read as one snapshot under title_mux, the same lock
+       the media task commits them under, so a marquee repaint cannot make this
+       report a buffer with another draw's box. */
+    int front = -1;
+    portENTER_CRITICAL(&title_mux);
+    front = audio_title_front;
+    out->title_id = audio_title_id;
+    out->title_w = audio_title_front_w;
+    out->title_h = audio_title_front_h;
+    portEXIT_CRITICAL(&title_mux);
     out->title_pixels = (front == 0 || front == 1) ? audio_title[front] : NULL;
-    /* The box the published pixels were drawn in, not the latest request: the UI
-       copies and binds those pixels, so a stride or height taken from a retune
-       that has not been rendered yet would shear the title. */
-    out->title_w = __atomic_load_n(&audio_title_front_w, __ATOMIC_ACQUIRE);
-    out->title_h = __atomic_load_n(&audio_title_front_h, __ATOMIC_ACQUIRE);
     copy_audio_title_text(out->title, sizeof(out->title));
     snprintf(out->detail, sizeof(out->detail), "%s", audio_detail);
 }
 
 bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
 {
-    if (!audio_title[0] || !audio_title[1]) return false;
-    /* Seqlock against the media task, which is the only writer of the title
-       buffers and their geometry: read the id, take the published front buffer
-       and the box it was drawn in, copy, then read the id again. A different id
-       means the copy raced a draw, so throw it away and retry -- three attempts
-       at most, because the UI rebinds on its next 200 ms refresh anyway and this
-       must not spin against a task that draws titles continuously. */
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        int id = __atomic_load_n(&audio_title_id, __ATOMIC_ACQUIRE);
-        int front = __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
-        int width = __atomic_load_n(&audio_title_front_w, __ATOMIC_ACQUIRE);
-        int height = __atomic_load_n(&audio_title_front_h, __ATOMIC_ACQUIRE);
-        if (front != 0 && front != 1) return false;
-        if (!title_copy_pixels(dst, dst_cap_w, dst_cap_h, audio_title[front], width, height)) return false;
-        if (__atomic_load_n(&audio_title_id, __ATOMIC_ACQUIRE) != id) continue;
+    if (!dst || !audio_title[0] || !audio_title[1]) return false;
+    /* The media task commits pixels, box and id as one step under title_mux, and
+       this copies them under the same lock: a marquee repaint cannot start
+       overwriting the buffer between the geometry read and the memcpy, and a copy
+       that cannot fit returns false before touching the caller's buffer (which is
+       the image LVGL is displaying). Holding the lock across the memcpy is what
+       replaces the old "read id, copy, read id again" retry, which could still
+       have mutated the destination with a torn frame before noticing. */
+    bool ok = false;
+    portENTER_CRITICAL(&title_mux);
+    const int front = audio_title_front;
+    const int width = audio_title_front_w;
+    const int height = audio_title_front_h;
+    if ((front == 0 || front == 1) && width >= 1 && height >= 1 && width <= dst_cap_w && height <= dst_cap_h) {
+        memcpy(dst, audio_title[front], (size_t)width * (size_t)height * sizeof(uint16_t));
         if (out_w) *out_w = width;
         if (out_h) *out_h = height;
-        if (out_id) *out_id = id;
-        return true;
+        if (out_id) *out_id = audio_title_id;
+        ok = true;
     }
-    return false;
+    portEXIT_CRITICAL(&title_mux);
+    return ok;
 }
 
 void media_audio_toggle(void) { __atomic_store_n(&cmd_audio, 1, __ATOMIC_RELEASE); }
@@ -1210,11 +1397,13 @@ void media_view_info(media_view_info_t *out)
     out->pages = text_pages;
     out->playing = __atomic_load_n(&video_active, __ATOMIC_ACQUIRE) != 0;
     out->paused = __atomic_load_n(&video_pause, __ATOMIC_ACQUIRE) != 0;
+    portENTER_CRITICAL(&frame_mux);
     out->frame_id = __atomic_load_n(&frame_id, __ATOMIC_ACQUIRE);
     int front = __atomic_load_n(&frame_front, __ATOMIC_ACQUIRE);
     out->width = __atomic_load_n(&frame_w, __ATOMIC_ACQUIRE);
     out->height = __atomic_load_n(&frame_h, __ATOMIC_ACQUIRE);
     out->pixels = (front == 0 || front == 1) ? frames[front] : NULL;
+    portEXIT_CRITICAL(&frame_mux);
     out->title_id = __atomic_load_n(&view_title_id, __ATOMIC_ACQUIRE);
     int title_front = __atomic_load_n(&view_title_front, __ATOMIC_ACQUIRE);
     out->title_pixels = (title_front == 0 || title_front == 1) ? view_title[title_front] : NULL;
@@ -1335,7 +1524,10 @@ void media_decode_progress(int percent)
 
 /* Called from the UI task, concurrently with the media task. It only publishes
    the box and raises a flag: rendering from here would race the media task into
-   the same back buffer. The media task picks the change up in tick_audio_title(). */
+   the same back buffer. The media task picks the change up in tick_audio_title(),
+   an exchange rather than a load, so a retune landing right there is not lost.
+   The height is normalised to the single line the Audio title draws at, whatever
+   the page passes, so a portrait/landscape switch cannot ask for two heights. */
 void media_title_area(int width, int height)
 {
     if (width < TITLE_MIN_W) width = TITLE_MIN_W;
@@ -1349,4 +1541,18 @@ void media_title_area(int width, int height)
     __atomic_store_n(&title_w, width, __ATOMIC_RELEASE);
     __atomic_store_n(&title_max_h, height, __ATOMIC_RELEASE);
     __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
+}
+
+void media_audio_visible(bool visible)
+{
+    if (visible) {
+        /* Re-arm the repaint as well: the box may not have changed since the last
+           visit, and media_title_area() only marks dirty on a change. The media
+           task also restarts the line on this transition, so the title is readable
+           from the first frame rather than resuming mid-scroll. */
+        __atomic_store_n(&audio_visible, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&audio_visible, 0, __ATOMIC_RELEASE);
+    }
 }

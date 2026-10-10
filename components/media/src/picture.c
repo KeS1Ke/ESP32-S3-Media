@@ -56,6 +56,35 @@ static int acc_w, acc_h;
    frames decode with it clear so their buffer is written directly. */
 static bool acc_on;
 
+/* Non-interlaced PNG downscales visit destination rows in order. Keep the hot
+   row in internal RAM instead of doing four PSRAM read/modify/writes per source
+   pixel. Flush its exact sums/counts to the existing accumulator on row changes;
+   rounding, alpha handling and the final dither stay identical. Other formats,
+   Adam7 and upscales keep the general accumulator path. */
+typedef struct {
+    uint32_t rgb[MEDIA_MAX_W * 3];
+    uint16_t count[MEDIA_MAX_W];
+} acc_row_t;
+
+static acc_row_t *acc_row;
+static bool acc_row_on;
+static int acc_row_y = -1;
+
+static void acc_row_flush(void)
+{
+    if (acc_row_y < 0) return;
+    memcpy(acc_rgb + (size_t)acc_row_y * acc_w * 3, acc_row->rgb, (size_t)acc_w * 3 * sizeof(uint32_t));
+    memcpy(acc_cnt + (size_t)acc_row_y * acc_w, acc_row->count, (size_t)acc_w * sizeof(uint16_t));
+    acc_row_y = -1;
+}
+
+static void acc_row_begin(void)
+{
+    if (!acc_on || acc_w > MEDIA_MAX_W) return;
+    if (!acc_row) acc_row = heap_caps_malloc(sizeof(*acc_row), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    acc_row_on = acc_row != NULL; /* allocation failure keeps the original path */
+}
+
 static bool acc_alloc(int box_w, int box_h)
 {
     if (box_w < 1) box_w = 1;
@@ -100,6 +129,7 @@ static bool acc_reset(int w, int h)
    would silently invert the picture rather than look like a bug in the counter. */
 static void acc_flush(uint16_t *dst, int w, int h)
 {
+    acc_row_flush();
     for (int y = 0; y < h; ++y) {
         const uint32_t *srow = acc_rgb + (size_t)y * w * 3;
         const uint16_t *crow = acc_cnt + (size_t)y * w;
@@ -233,6 +263,10 @@ static void fill_rect(uint16_t *dst, int dst_w, int dst_h, int x0, int y0, int x
    decode samples straight into the destination instead. */
 static void decode_begin_fit(uint16_t *dst, int out_w, int out_h, bool average)
 {
+    /* Cancelled decodes can leave a partial row. Discard it before resetting
+       the accumulator for the next picture or video frame. */
+    acc_row_on = false;
+    acc_row_y = -1;
     acc_on = average && acc_reset(out_w, out_h);
     if (!acc_on) fill_rect(dst, out_w, out_h, 0, 0, out_w, out_h, BACK);
 }
@@ -392,6 +426,7 @@ typedef struct {
     bool done;
     bool nomem;
     bool oversized;
+    bool interlaced;
 } png_job_t;
 
 static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
@@ -414,6 +449,7 @@ static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
         return;
     }
     decode_begin_fit(job->dst, job->out_w, job->out_h, true);
+    if (!job->interlaced && job->src_w >= job->out_w && job->src_h >= job->out_h) acc_row_begin();
 }
 
 /* pngle fires this after the IEND chunk's CRC verifies, so a truncated or corrupt
@@ -437,6 +473,23 @@ static void png_draw(pngle_t *pngle, uint32_t x, uint32_t y, uint32_t w, uint32_
         if (media_should_yield()) job->abort = true;
     }
     if (job->abort || job->src_w < 1 || job->src_h < 1 || rgba[3] < 128) return;
+    if (acc_row_on) {
+        /* Non-interlaced shrinking maps each source pixel to exactly one output
+           cell. Avoid the general span/clipping path and its two end maps. */
+        const int dy = map_y[y];
+        if (acc_row_y != dy) {
+            acc_row_flush();
+            acc_row_y = dy;
+            memset(acc_row, 0, sizeof(*acc_row));
+        }
+        const int dx = map_x[x];
+        uint32_t *sum = &acc_row->rgb[dx * 3];
+        sum[0] += rgba[0];
+        sum[1] += rgba[1];
+        sum[2] += rgba[2];
+        if (acc_row->count[dx] != 0xFFFF) acc_row->count[dx]++;
+        return;
+    }
     uint32_t x1 = x + (w ? w : 1);
     uint32_t y1 = y + (h ? h : 1);
     int dx0 = map_x[x];
@@ -451,12 +504,41 @@ static void png_draw(pngle_t *pngle, uint32_t x, uint32_t y, uint32_t w, uint32_
 static bool decode_png(FILE *fp, long file_len, uint16_t *dst, int box_w, int box_h, int *out_w, int *out_h,
                        char *info, size_t info_len)
 {
+    /* pngle allocates its scanline while parsing IHDR, before png_init runs at
+       IDAT. Validate the mandatory first chunk before handing it to pngle. Its
+       normal parser still checks CRCs and rejects duplicate IHDR chunks. */
+    static const uint8_t signature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    static const uint8_t ihdr_header[8] = {0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    uint8_t header[33];
+    long start = ftell(fp);
+    if (start < 0 || fread(header, 1, sizeof(header), fp) != sizeof(header)) {
+        snprintf(info, info_len, "PNG truncated");
+        return false;
+    }
+    if (memcmp(header, signature, sizeof(signature)) != 0 ||
+        memcmp(header + 8, ihdr_header, sizeof(ihdr_header)) != 0) {
+        snprintf(info, info_len, "PNG invalid header");
+        return false;
+    }
+    uint32_t width = (uint32_t)header[16] << 24 | (uint32_t)header[17] << 16 |
+                     (uint32_t)header[18] << 8 | header[19];
+    uint32_t height = (uint32_t)header[20] << 24 | (uint32_t)header[21] << 16 |
+                      (uint32_t)header[22] << 8 | header[23];
+    if (width < 1 || height < 1 || width > MEDIA_SRC_MAX || height > MEDIA_SRC_MAX) {
+        snprintf(info, info_len, "PNG too large");
+        return false;
+    }
+    if (fseek(fp, start, SEEK_SET) != 0) {
+        snprintf(info, info_len, "PNG cannot seek");
+        return false;
+    }
     pngle_t *pngle = pngle_new();
     if (!pngle) {
         snprintf(info, info_len, "No memory");
         return false;
     }
-    png_job_t job = {.dst = dst, .box_w = box_w, .box_h = box_h, .total_bytes = file_len};
+    png_job_t job = {.dst = dst, .box_w = box_w, .box_h = box_h, .total_bytes = file_len,
+                     .interlaced = header[28] != 0};
     pngle_set_user_data(pngle, &job);
     pngle_set_init_callback(pngle, png_init);
     pngle_set_draw_callback(pngle, png_draw);
@@ -635,11 +717,10 @@ bool image_decode_file(const char *path, uint16_t *dst, int box_w, int box_h, in
     } else if (same_ext(ext, "bmp")) ok = decode_bmp(fp, dst, box_w, box_h, out_w, out_h, info, info_len);
     else snprintf(info, info_len, "Unsupported picture");
     /* PNG and BMP only accumulate; the destination is written here, once, from
-       the finished sums. JPEG flushed inside jpeg_decode_span() already and a
-       second pass over the same sums is idempotent. The condition is this
+       the finished sums. JPEG already flushes inside jpeg_decode_span(). The condition is this
        frame's accumulator state: a failed re-allocation leaves acc_rgb
        non-NULL, and the previous picture's sums must not land on this one. */
-    if (ok && acc_on) acc_flush(dst, *out_w, *out_h);
+    if (ok && acc_on && !same_ext(ext, "jpg") && !same_ext(ext, "jpeg")) acc_flush(dst, *out_w, *out_h);
     if (!ok && info[0] == 0) snprintf(info, info_len, "Cannot decode");
     fclose(fp);
     int elapsed_ms = (int)((esp_timer_get_time() - started) / 1000);

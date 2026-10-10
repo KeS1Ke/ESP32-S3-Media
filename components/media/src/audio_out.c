@@ -594,7 +594,7 @@ static void audio_out_task(void *arg)
         if (!out_active || !ready || !tx) {
             /* Also the idle wait: a start or a resume notifies this task, so the first
                buffer goes out without waiting for the next poll. */
-            xTaskNotifyWait(0, 0, NULL, pdMS_TO_TICKS(10));
+            xTaskNotifyWait(0, 0, NULL, portMAX_DELAY);
             continue;
         }
         const size_t got = xStreamBufferReceive(pcm_ring, stage, sizeof(stage), pdMS_TO_TICKS(50));
@@ -616,7 +616,11 @@ static bool pcm_push(const int16_t *pcm, size_t bytes)
        turns the output on for the bring-up prime, which has no explicit activation of
        its own. Pausing goes through audio_hw_set_active(false) and the callers stop
        producing in the same step, so this cannot resurrect a paused ring. */
+    const bool wake_output = !out_active;
     out_active = true;
+    /* Priming can be the first producer, before set_active(true) is called.
+       Wake the suspended consumer here as well as on explicit play/resume. */
+    if (wake_output && out_task) xTaskNotifyGive(out_task);
     const size_t sent = xStreamBufferSend(pcm_ring, pcm, bytes, pdMS_TO_TICKS(250));
     if (sent < bytes) {
         TickType_t now = xTaskGetTickCount();

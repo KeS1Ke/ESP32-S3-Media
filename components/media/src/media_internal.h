@@ -67,20 +67,39 @@ void media_decode_progress(int percent);
 bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages,
                       char *info, size_t info_len);
 void text_draw_title(uint16_t *dst, int width, int height, const char *utf8);
-/* Render a title statically into a width x max_height block: the text is wrapped
-   onto as many lines as it needs, and the largest glyph cell (16, 12 or 8 px)
-   whose line count still fits the height is chosen, so short names stay full size
-   and long ones shrink instead of being cut off. Fills the background first and
-   returns the height actually used. */
-int text_render_title_block(uint16_t *dst, int width, int max_height, const char *utf8);
+
+/* ---- Scrolling Audio title line -------------------------------------------
+   One title is measured and pre-decoded into a cell table, then drawn a viewport
+   at a time at a horizontal offset. Names are still normalised the same way as
+   body text. Glyphs are not: Latin is an 8x16 cell, Japanese comes from the
+   embedded repo JP16, and GBK-only characters are converted from the card's
+   column-major bitmap. The Gallery bar does not use this path. The caller owns
+   the viewport buffer only: no strip as wide as the whole name is ever allocated,
+   and rendering reads no glyph from the card (all of them were resolved by
+   text_title_prepare()).
+
+   Contract: the media task prepares a line when the name changes, keeps it, and
+   renders the viewport on every marquee step. text_title_render() never draws
+   outside width x TEXT_TITLE_LINE_H and fills the background first, so the
+   caller's buffer holds a complete frame after each call. */
+typedef struct title_line title_line_t;
+/* NULL on allocation failure or an empty name. Frees no previous line. */
+title_line_t *text_title_prepare(const char *utf8);
+void text_title_free(title_line_t *line);
+/* Natural width in pixels, the sum of the cell advances. */
+int text_title_width(const title_line_t *line);
+/* The one cell height every title line is drawn at, in either orientation. */
+#define TEXT_TITLE_LINE_H 16
+/* Draw the width x TEXT_TITLE_LINE_H viewport at horizontal offset >= 0 px. A
+   glyph straddling either edge is clipped by the pixel writer. Safe on NULL. */
+void text_title_render(const title_line_t *line, uint16_t *dst, int width, int height, int offset);
 void text_files_close(void);
 
 typedef struct {
     uint16_t *bufs[2];
     volatile int *front;
-    volatile int *width;
-    volatile int *height;
-    volatile int *frame_id;
+    /* Shared publisher commits buffer, dimensions and id as one snapshot. */
+    void (*publish)(int back, int width, int height);
     /* UI-side frame handshake: bound is ui_bound_frame in media.c, buf_serial is
        frame_buf_id[2] there. Before decoding over bufs[back], video.c waits while
        buf_serial[back] equals the id the UI is still displaying. */

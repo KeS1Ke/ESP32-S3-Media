@@ -148,11 +148,7 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                     bool decoded = jpeg_decode_span(fp, start + (long)size, target->bufs[back], box_w, box_h, &out_w, &out_h, false);
                     if (__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) break;
                     if (decoded) {
-                        __atomic_store_n(target->width, out_w, __ATOMIC_RELEASE);
-                        __atomic_store_n(target->height, out_h, __ATOMIC_RELEASE);
-                        __atomic_store_n(target->front, back, __ATOMIC_RELEASE);
-                        int id = __atomic_add_fetch(target->frame_id, 1, __ATOMIC_RELEASE);
-                        __atomic_store_n(&target->buf_serial[back], id, __ATOMIC_RELEASE);
+                        target->publish(back, out_w, out_h);
                         shown++;
                         ++play_shown;
                         /* Both failure branches below share this counter; a frame that

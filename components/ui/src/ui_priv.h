@@ -53,12 +53,19 @@ typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } u
 #define UI_MENU_DOCK_BORDER UI_ACCENT
 
 /* The largest title the media task publishes, and therefore the size of the
-   UI-owned copy of it: 320 is MEDIA_MAX_W, 48 is TITLE_MAX_H and 16 is
-   TITLE_VIEW_H in components/media/src/media.c. Those macros are private to the
-   media task, so the numbers are repeated here instead of being exported. */
+   UI-owned copy of it: 320 is MEDIA_MAX_W, 16 is both the one cell height the
+   Audio line draws at (TITLE_MAX_H / TITLE_VIEW_H in
+   components/media/src/media.c, TEXT_TITLE_LINE_H in media_internal.h) and the
+   Gallery bar's height. Those macros are private to the media task, so the
+   numbers are repeated here instead of being exported. */
 #define UI_TITLE_BUF_W 320
-#define UI_AUDIO_TITLE_BUF_H 48
+#define UI_AUDIO_TITLE_BUF_H 16
 #define UI_VIEW_TITLE_BUF_H 16
+/* The media refresh timer: 200 ms is enough for the status/progress lines, but
+   the Audio marquee republishes a frame about every 42 ms (24 px/s), so the
+   Audio page polls at that rhythm and every other page keeps the slow one. */
+#define UI_MEDIA_REFRESH_MS 200
+#define UI_AUDIO_REFRESH_MS 40
 
 extern lv_display_t *ui_display;
 extern lv_obj_t *ui_menu_buttons[4];
@@ -77,12 +84,12 @@ extern lv_obj_t *ui_gallery_image;
 extern lv_obj_t *ui_gallery_info_label;
 extern lv_obj_t *ui_gallery_zoom_button;
 extern lv_obj_t *ui_audio_volume_label;
+extern lv_obj_t *ui_audio_volume_slider;
 extern lv_obj_t *ui_audio_time_label;
 extern lv_obj_t *ui_audio_play_button;
 extern lv_obj_t *ui_audio_prev_button;
 extern lv_obj_t *ui_audio_next_button;
 extern lv_obj_t *ui_audio_title_image;
-extern lv_obj_t *ui_audio_title_label;
 extern lv_obj_t *ui_audio_total_label;
 extern lv_obj_t *ui_audio_status_label;
 extern lv_obj_t *ui_audio_disc;
@@ -100,8 +107,10 @@ extern lv_image_dsc_t ui_gallery_title_dsc;
 extern lv_image_dsc_t ui_gallery_image_dsc;
 /* UI-owned Audio title copy (see media_audio_title_copy()). NULL when PSRAM did
    not give it out. ui_view_title_buf is unused since Gallery went fullscreen
-   key-first (kept NULL). */
+   key-first (kept NULL). Both are one 16 px line wide. */
 extern uint16_t *ui_audio_title_buf;
+/* A8 mask of the Audio title, same pixel count as ui_audio_title_buf. */
+extern uint8_t *ui_audio_title_mask;
 extern uint16_t *ui_view_title_buf;
 extern int ui_gallery_shown_frame;
 extern int ui_gallery_shown_title;
@@ -113,7 +122,6 @@ extern lv_timer_t *ui_home_timer;
 extern lv_obj_t *ui_home_labels[4];
 extern lv_obj_t *ui_home_titles[4];
 extern bool ui_rebuild_requested;
-extern int ui_menu_focus; /* 0..3 menu tile under key focus */
 
 extern const uint8_t _binary_menu_bg_320x240_rgb565_start[];
 extern const uint8_t _binary_menu_bg_320x240_rgb565_end[];
@@ -171,7 +179,6 @@ void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int
 void ui_bind_rgb565a8(lv_image_dsc_t *desc, const uint8_t *blob, int width, int height);
 
 void ui_keys_tick(void);
-void ui_menu_focus_apply(void);
 void ui_create_menu(void);
 void ui_create_home(void);
 void ui_create_gallery(void);

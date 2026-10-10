@@ -33,30 +33,9 @@ static void menu_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     const int index = (int)(intptr_t)lv_event_get_user_data(event);
-    ui_menu_focus = index;
     ui_page = menu_pages[index];
     ESP_LOGI(TAG, "Open page %d", index + 1);
     ui_rebuild_requested = true;
-}
-
-void ui_menu_focus_apply(void)
-{
-    if (ui_page != PAGE_MENU) return;
-    if (ui_menu_focus < 0) ui_menu_focus = 0;
-    if (ui_menu_focus > 3) ui_menu_focus = 3;
-    for (int i = 0; i < 4; ++i) {
-        lv_obj_t *btn = ui_menu_buttons[i];
-        if (!btn) continue;
-        if (i == ui_menu_focus) {
-            /* Subtle accent ring on the focused icon tile (K2 left / K1 right). */
-            lv_obj_set_style_outline_width(btn, 2, 0);
-            lv_obj_set_style_outline_color(btn, lv_color_hex(UI_ACCENT), 0);
-            lv_obj_set_style_outline_opa(btn, LV_OPA_COVER, 0);
-            lv_obj_set_style_outline_pad(btn, 3, 0);
-        } else {
-            lv_obj_set_style_outline_width(btn, 0, 0);
-        }
-    }
 }
 
 void ui_create_menu(void)
@@ -125,5 +104,4 @@ void ui_create_menu(void)
         lv_obj_center(icon);
         ui_entrance(button, 8, 40 + i * 55);
     }
-    ui_menu_focus_apply();
 }

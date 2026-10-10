@@ -27,20 +27,10 @@ static const char *orientation_name(board_orient_t orientation)
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
    Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
-   Audio:   K0 short=play/pause, long=back; K1/K2 short=prev/next, long=vol ±
-   Menu:    K2=left, K1=right, K0=open (portrait: L/R wrap within 2×2 row);
+   Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
+   Menu:    touch only; physical keys are ignored.
             Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
-#define UI_KEY_VOL_STEP 5
-
-static void keys_open_menu_index(int index)
-{
-    static const ui_page_t pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
-    if (index < 0 || index > 3) return;
-    ui_menu_focus = index;
-    ui_page = pages[index];
-    ui_rebuild_requested = true;
-}
 
 static void keys_go_menu(void)
 {
@@ -64,52 +54,9 @@ static void keys_gallery_zoom(void)
     ui_gallery_apply_scale();
 }
 
-static void keys_volume_step(int delta)
-{
-    int v = media_audio_volume() + delta;
-    if (v < 0) v = 0;
-    if (v > 100) v = 100;
-    ui_audio_volume = v;
-    media_audio_set_volume(v);
-    if (ui_audio_volume_label) {
-        char buf[16];
-        snprintf(buf, sizeof(buf), "Vol %d%%", v);
-        ui_set_text(ui_audio_volume_label, buf);
-    }
-}
-
-/* Menu focus: landscape is one row of 4 (linear ±1). Portrait is 2×2
-   (Home|Gallery / Audio|Settings) — K1/K2 move only within the current row
-   and wrap there, so Gallery+right never jumps to Audio below. Row changes
-   are touch-only (commander defined left/right/open, not up/down). */
-static void keys_menu_step(int delta)
-{
-    if (ui_menu_focus < 0) ui_menu_focus = 0;
-    if (ui_menu_focus > 3) ui_menu_focus = 3;
-    if (ui_screen_h > ui_screen_w) {
-        const int row = ui_menu_focus / 2;
-        const int col = ui_menu_focus % 2;
-        /* Width-2 row: left and right both land on the other column (wrap). */
-        (void)delta;
-        ui_menu_focus = row * 2 + (1 - col);
-    } else {
-        ui_menu_focus = (ui_menu_focus + (delta > 0 ? 1 : 3)) % 4;
-    }
-    ui_menu_focus_apply();
-}
-
 static void keys_short(board_key_t key)
 {
-    if (ui_page == PAGE_MENU) {
-        if (key == BOARD_KEY_K2) {
-            keys_menu_step(-1); /* left */
-        } else if (key == BOARD_KEY_K1) {
-            keys_menu_step(1); /* right */
-        } else if (key == BOARD_KEY_K0) {
-            keys_open_menu_index(ui_menu_focus);
-        }
-        return;
-    }
+    if (ui_page == PAGE_MENU) return;
     if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
         if (key == BOARD_KEY_K0) keys_go_menu();
         return;
@@ -121,15 +68,21 @@ static void keys_short(board_key_t key)
         return;
     }
     if (ui_page == PAGE_AUDIO) {
-        if (key == BOARD_KEY_K0) media_audio_toggle();
-        else if (key == BOARD_KEY_K1) media_audio_prev();
-        else if (key == BOARD_KEY_K2) media_audio_next();
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Audio K0: play/pause");
+            media_audio_toggle();
+        } else if (key == BOARD_KEY_K1) {
+            ESP_LOGI(TAG, "Audio K1: previous track");
+            media_audio_prev();
+        } else if (key == BOARD_KEY_K2) {
+            ESP_LOGI(TAG, "Audio K2: next track");
+            media_audio_next();
+        }
     }
 }
 
-/* Returns true only when a long-press action actually ran. Menu / Home /
-   Settings have no long map — must not set s_long_done, or a ≥400 ms hold
-   would swallow the release short (open / focus never fires). */
+/* Returns true only when a long-press action actually ran. Home / Settings
+   have no long map, so a held key must still get its release action. */
 static bool keys_long(board_key_t key)
 {
     if (ui_page == PAGE_GALLERY) {
@@ -138,20 +91,6 @@ static bool keys_long(board_key_t key)
             return true;
         }
         return false;
-    }
-    if (ui_page == PAGE_AUDIO) {
-        if (key == BOARD_KEY_K0) {
-            keys_go_menu();
-            return true;
-        }
-        if (key == BOARD_KEY_K1) {
-            keys_volume_step(-UI_KEY_VOL_STEP);
-            return true;
-        }
-        if (key == BOARD_KEY_K2) {
-            keys_volume_step(UI_KEY_VOL_STEP);
-            return true;
-        }
     }
     return false;
 }
@@ -167,13 +106,30 @@ void ui_keys_tick(void)
     const uint32_t level = board_keys_level();
     const int64_t now = esp_timer_get_time();
 
-    /* Process K1/K2 before K0 so a same-poll burst (sim or bounce) applies
-       focus/step moves before open/back/play — otherwise K0 opens with stale focus. */
+    /* Drain edges while the touch-only menu is shown. A held menu key must not
+       carry an armed short/long action into the page opened by a touch. */
+    if (ui_page == PAGE_MENU) {
+        s_armed = 0;
+        s_long_done = 0;
+        return;
+    }
+
+    /* Process track/view steps before K0 transport/back in a same-poll burst. */
     static const board_key_t key_order[BOARD_KEY_COUNT] = {BOARD_KEY_K1, BOARD_KEY_K2, BOARD_KEY_K0};
     for (int oi = 0; oi < BOARD_KEY_COUNT; ++oi) {
         const board_key_t key = key_order[oi];
         const int i = (int)key;
         const uint32_t bit = BOARD_KEY_MASK(key);
+
+        /* Audio has fixed key functions, regardless of hold duration. Trigger
+           once on the debounced press; holding/releasing cannot change volume
+           or turn K0 into Back. The header is the page's touch return control. */
+        if ((down & bit) && ui_page == PAGE_AUDIO) {
+            keys_short(key);
+            s_armed &= ~bit;
+            s_long_done &= ~bit;
+            continue;
+        }
 
         /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
         if ((down & bit) && key == BOARD_KEY_K0 &&
@@ -222,6 +178,9 @@ void ui_show_page(void)
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
     if (ui_page != PAGE_GALLERY) media_view_halt();
+    /* The Audio marquee only runs while its page is on screen; opening it also
+       restarts the line, so the name is readable from the first character. */
+    media_audio_visible(ui_page == PAGE_AUDIO);
     /* The clean below destroys the image objects, so whatever frame was on
        screen is gone and the media task may reuse that buffer at once. Entering
        the Gallery rebinds on the first refresh. */
@@ -229,8 +188,9 @@ void ui_show_page(void)
     ui_gallery_image = ui_gallery_info_label = ui_gallery_zoom_button = NULL;
     ui_gallery_status = ui_gallery_mode_button = ui_gallery_prev_button = ui_gallery_next_button = ui_gallery_title_image = NULL;
     ui_audio_volume_label = ui_audio_time_label = ui_audio_play_button = NULL;
+    ui_audio_volume_slider = NULL;
     ui_audio_prev_button = ui_audio_next_button = ui_audio_title_image = NULL;
-    ui_audio_title_label = ui_audio_total_label = ui_audio_status_label = NULL;
+    ui_audio_total_label = ui_audio_status_label = NULL;
     ui_audio_disc = ui_audio_progress = ui_audio_play_icon = NULL;
     ui_settings_auto_switch = NULL;
     lv_obj_clean(lv_screen_active());
@@ -440,13 +400,15 @@ void ui_start(void)
        Audio titles empty. */
     ui_audio_title_buf =
         heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    ui_audio_title_mask =
+        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ui_view_title_buf = NULL;
-    if (!ui_audio_title_buf) {
+    if (!ui_audio_title_buf || !ui_audio_title_mask) {
         ESP_LOGW(TAG, "audio title copy not allocated: titles stay empty");
     }
 
     ui_show_page();
-    lv_timer_create(ui_refresh_media, 200, NULL);
+    lv_timer_create(ui_refresh_media, UI_MEDIA_REFRESH_MS, NULL);
     lv_indev_t *touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(touch, board_touch_read);
