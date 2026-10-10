@@ -81,7 +81,7 @@ Inside the ui component:
 
 - Component sources are **listed file by file**: a new `.c` must be added to `SRCS` in the matching `CMakeLists.txt`; dependencies go in `REQUIRES`; embedded files go in `EMBED_FILES`.
 - Asset sizes are asserted at runtime (`ui_shell.c` checks the two illustrations, the four menu icons, the two discs and the four transport icons at boot), so replacement assets must be the same size.
-- Build: `.artifacts/build.ps1` (IDF 5.5.5, `idf.py --no-ccache build`); the on-hardware serial port is COM11, use `.artifacts/capture_serial.py` to capture logs.
+- Build: `.artifacts/scripts/build.ps1` (IDF 5.5.5, `idf.py --no-ccache build`); the on-hardware serial port is COM11, use `.artifacts/scripts/capture_serial.py` to capture logs.
 - Documentation: level 1 is `README.md` + level 2 `docs/`; a new feature needs its handbook, and the block table on this page must be updated.
 
 ## Adding a feature block (steps)

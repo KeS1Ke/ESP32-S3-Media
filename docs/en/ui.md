@@ -4,7 +4,7 @@
 
 [Back to overview](../../README.md)
 
-`components/ui` owns five screens: the main menu, Home, Gallery, Audio and Settings. The text on screen is short English, and the only fonts are Montserrat 14 and 32. File-name titles choose between two drawing paths: track titles that are printable ASCII are drawn by the UI straight from the font, while names containing non-ASCII bytes such as Chinese are still drawn by the media task into a small RGB565 image (these two fonts only have Latin glyphs) — see [Media](media.md) and the Audio section below.
+`components/ui` owns five screens: the main menu, Home, Gallery, Audio and Settings. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
 
 Widgets are created and deleted only in the LVGL task. Taps, back and accent-colour changes all record a request first, and the task clears the screen and rebuilds the current page. Rotation goes through the same rebuild path.
 
@@ -33,7 +33,7 @@ Auto rotate, accent colour and volume live only in this power-up's memory.
 
 ## Main menu
 
-The background is a full-screen campus illustration with a layer of roughly 20% dark blue over it. In landscape the four 66×66 buttons sit on the bottom edge; the buttons themselves are transparent, touch-only areas — the 66×66 tile seen on screen is the button's entire appearance (a 56×56 app tile plus a baked-in shadow, see [Build & assets](build-and-assets.md)). In portrait this becomes a 196×160 semi-transparent dock at the bottom, with 74×74 buttons in a 2×2 grid, so that a single vertical column does not block the whole background. Tapping an icon opens the corresponding page.
+The background is the user-provided wallpaper. Landscape places four transparent 66×66 touch buttons along the bottom; portrait uses a 196×160 translucent dock with 74×74 buttons in a 2×2 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
 
 ## Home
 
@@ -68,35 +68,21 @@ Measured order of magnitude for one page rebuild (clear the screen, create the w
 
 ## Audio
 
-Laid out like a CD player: in **landscape** the disc is on the left and a column of information on the right; in **portrait** the disc is on top with the information stacked below it. The disc is an embedded 132×132 RGB565A8 bitmap (`assets/vinyl/disc-132.rgb565a8`); the grooves, the diagonal highlight, the centre label and the spindle hole are all baked into the image, which is generated programmatically by `assets/vinyl/make_vinyl.py` (no external assets are pulled in, so no credit is required). The label comes in a pink and a cyan version: switching the accent colour swaps in `disc-132-cyan.rgb565a8`, because the colour is baked into the bitmap and only by following the theme does it avoid clashing with the surrounding ring, buttons and slider.
+The page shows progress, elapsed/total time, track title, status, volume and key hints in that order. The title is a single 16 px bitmap line drawn by the media task (one glyph pipeline for Latin, Chinese and Japanese); a name that does not fit scrolls horizontally at 24 px/s and holds for 0.9 s at each end. The status line keeps a 4 px gap below the title line.
 
-All the coordinates of both layouts (all taken from `lv_obj_align()` calls in `ui_audio.c`; centred items are relative to the screen width):
+| Key | One action on press |
+| --- | --- |
+| K0 | Play / pause |
+| K1 | Previous track |
+| K2 | Next track |
 
-| Element | Landscape 320×240 | Portrait 240×320 |
-| --- | --- | --- |
-| Disc bitmap (`UI_DISC_EDGE` = 132×132) | top-left `(10, 76)` | top-left `(54, 56)`, horizontally centred |
-| Progress ring `lv_arc` (148×148, = 132 + 16) | top-left `(2, 68)`, concentric with the disc | top-left `(46, 48)`, concentric with the disc |
-| Track title box `media_title_area()` | `320 - 166` = **154×32** | `240 - 24` = **216×16** |
-| Track-title bitmap / text label | top-left `(158, 74)`, width 154 | centred at the top, `y = 200`, width 216 |
-| Status line | top-left `(158, 94)`, width 154; hidden when the track title is a bitmap | not created (there is no room in portrait) |
-| Clock | 32 px at `(158, 114)`; the 14 px `/ 总时长` at `(158, 152)` | one 32 px line, centred at the top, `y = 220` |
-| Three transport buttons (`ui_icon_button()`, 46 / 44 px) | top-left x = 158 / 208 / 258, `y = 172` → centres (181,195), (231,195), (281,195) | centred at the top, x = −58 / 0 / +58, `y = 262` → centres (62,284), (120,284), (178,284) |
-| Volume slider (10 / 8 px tall) | 212×10 (`320 - 108`), top-left `(12, 219)`, 0–100% maps to x = 12 → 224 | 148×8 (`240 - 92`), top-left `(36, 308)` |
-| Volume percentage label | top-left `(258, 217)` | top-left `(194, 304)`, plus a `Vol` prefix at `(10, 304)` |
+Each press fires after 30 ms of debounce. Holding and releasing do not fire further actions. Tap the header to return to the menu. Schematic pages 5/10 confirm that K0 and K1 are active-low, while K2 is active-high.
 
-The coordinates correspond to `ui_audio.c:139-182` (portrait) and `:187-232` (landscape); for the entrance animation see "Entrance animation" above.
+Volume has its own row below the status: `Vol N%` on the left and a horizontal slider on the right. Its range is 0–100%. The 8 px track has a 16 px extension above and below, giving a 40 px touch target. The knob and hit area stay clear of the status, volume text and bottom hints. Landscape uses one hint line and portrait uses two; the volume row is positioned from the hint's measured font height with a 4 px gap.
 
-The 148×148 `lv_arc` around the disc is the play position: the 3 px track uses the static text colour at 40% opacity — with the panel colour the contrast against the near-black background is only a few levels, which is invisible on hardware; the indicator arc is the accent colour, running clockwise from 12 o'clock, with 0–100 derived from played / total duration. It is not clickable: the media task has no seek command, so the ring does not accept dragging. When the total duration is 0 (the decoder has not worked out the length yet) the ring stays where it is rather than returning to the start.
+Dragging updates the percentage immediately and calls `media_audio_set_volume()` to publish the requested volume. The media task applies it to the ES8311, so the UI callback does not wait for I²C. Rotation and page changes keep the volume and initialize the rebuilt slider from it; reset restores 25%, with no NVS writes.
 
-The transport buttons are three round buttons (`ui_icon_button()`, 46 px in landscape and 44 px in portrait) whose icons are 24×24 embedded bitmaps — Montserrat has no icon glyphs, so there is no `LV_SYMBOL_PLAY` to use. The play button swaps its source between the play and pause images according to state. When disabled, the button itself fades **and** the icon is dimmed by hand as well: LVGL does not pass `LV_STATE_DISABLED` down to child objects, so relying on the button style alone would leave the icon at full brightness.
-
-Track titles have two drawing paths: when the media task publishes the track-title text alongside (printable ASCII), the UI draws it with its own Montserrat 14 label plus `LV_LABEL_LONG_DOT`, which adds an ellipsis instead of hard-truncating overlong text; when the name contains non-ASCII bytes (Chinese, Japanese) it switches to the bitmap drawn by the media task, because these two fonts only have Latin glyphs. The bitmap's available box comes from the layout rather than the full screen width: in landscape `media_title_area(ui_screen_w - 166, 32)` (154 px wide on the right, two 16 px lines), in portrait `(ui_screen_w - 24, 16)`. With a box height of 16 the renderer shrinks the glyphs to 8 px to fit two lines, which makes Chinese and Japanese smaller than the status line next to them, so landscape is given the full 32 px; the price is that **the status line is hidden while landscape shows a bitmap track title** — that column cannot hold both a 32 px track title and the status line. The track title is displayed statically and does not scroll (scrolling would keep retransmitting the image and looks torn).
-
-The clock is two lines in landscape: 32 px elapsed time + a 14 px `/ 总时长`; in portrait it is merged into a single 32 px line, `已播 / 总时长`, because portrait still has to fit the transport buttons and the volume below the disc and there is no room for a second line. The status line (`Ready 1/5`, `No SD card` and so on) is shown only in landscape, and is hidden when the track title uses a bitmap; portrait has no room for it.
-
-The volume is a thin slider (10 px in landscape, 8 px in portrait, with no shadow on the knob); landscape shows only the percentage, portrait adds a `Vol` prefix. The range is 0–100, and dragging writes the current value to the ES8311. The default volume at boot is 25%.
-
-With no tracks the three transport buttons are disabled. The status comes from the media task, for example `No SD card`, `No music`, `Speaker offline`, `Ready 1/4`, `Playing 1/4`, `Paused 1/4`, `Cannot decode 3/11`. Once a track reaches the end of the file the next one in the list is opened automatically; the test is "did we read EOF" rather than "did we ever decode a frame" — when the decoder stalls mid-file it returns 0 frames without having reached the end of the file, and in that case playback stops on that track with `Cannot decode` spelled out instead of silently skipping to the next one.
+The upper progress bar is read-only because the media layer has no seek command. Volume uses touch; track changes and play/pause use the physical keys. Time, status, progress and title refresh from media snapshots every 200 ms.
 
 ## Settings
 
