@@ -1,5 +1,7 @@
 # 交接：模拟器的板级音频模型（ES8311 音量 / 功放底噪 / I2S ppm / DMA 饿死）
 
+> 2026-10-08：本文音频标定记录使用旧 CD 播放器布局。当前主菜单仅触摸，Audio 使用实体键切歌/播放与独立音量滑动条；交互坐标见 [README](README.md#主菜单与音频页操作2026-10-08)，不要复用本文旧按钮/滑杆坐标。
+
 > 这份文档只写**状态、证据、待办和坑**，给"下次继续"用。怎么用看 [README.md](README.md)，
 > 文件与 HTTP 约定看 [PROTOCOL.md](PROTOCOL.md)。日期：2026-10-06。
 
@@ -243,12 +245,12 @@ es_write(0x31, percent == 0 ? 0x20 : 0x00);
 
 - 扫描根与解释器记录在 `graphify-out/.graphify_root`、`graphify-out/.graphify_python`。
 - **因为换了根，节点 ID 整体变了**（源码路径前缀从 `components/...` 变成
-  `00_build_box3_template_components_...`）；旧图备份在 `.artifacts/gf_update3/backup_old/`。
+  `00_build_box3_template_components_...`）；旧图备份在 `.artifacts/archive/gf_update3/backup_old/`（2026-10-08 从 `.artifacts/gf_update3/` 原样移入）。
 - 本次重建结果：**836 节点 / 1710 边 / 52 个社区**（77 个文件，81% EXTRACTED、19% INFERRED），
   边界完整：0 悬空端点、0 重复 id；token 约 2.5 万入 / 0.6 万出（估算，明细在 `cost.json`）。
   **注意**：本文这一节是在抽图之后写的，所以图里存的还是改写前的这一节，下次 `--update` 会重抽
   这一个文件（约 1 个文档的语义成本）——别把它当成"图坏了"。
-- 重建流程的脚本留在 `.artifacts/gf_update3/`（`01_detect` → `02_ast` → `03_cache` → 子代理分块 →
+- 重建流程的脚本留在 `.artifacts/archive/gf_update3/`（`01_detect` → `02_ast` → `03_cache` → 子代理分块 →
   `05_merge_sem` → `06_merge_ast` → `07_health` → `08_build` → `09_labels`(+`labels.json`) →
   `10_finalize`，辅助脚本 `9x_*.py` 用于排查）。几个已经踩过的点：
   - 沙箱里**进程池不可用**（`ProcessPoolExecutor` 开命名管道 → `WinError 5`），AST 必须

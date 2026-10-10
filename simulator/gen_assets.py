@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Generate host_assets.c: every bitmap the UI embeds -- menu wallpaper,
-campus gallery placeholders, and the four menu icons -- as plain C arrays.
+campus gallery placeholders, menu icons, and the verified Audio font -- as C arrays.
 The firmware gets these symbols from IDF's EMBED_FILES; on the host they have
 to exist as real objects, and the UI's startup asserts their exact size.
 
@@ -22,6 +22,7 @@ ICON_BYTES = ICON_EDGE * ICON_EDGE * 3
 ICONS = ("home", "gallery", "audio", "settings")
 
 PAIRS = [
+    ("jp16_bin", firmware_root() / "components" / "media" / "third_party" / "font" / "jp16.bin", 272420),
     ("menu_bg_320x240_rgb565", ASSETS / "menu-bg-320x240.rgb565", 320 * 240 * 2),
     ("menu_bg_240x320_rgb565", ASSETS / "menu-bg-240x320.rgb565", 240 * 320 * 2),
     ("school_320x240_rgb565", ASSETS / "school-320x240.rgb565", 320 * 240 * 2),

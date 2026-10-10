@@ -23,11 +23,18 @@
 #define SIM_PATH_LEN 320
 #define SIM_NAME_LEN 128
 #define SIM_TITLE_MAX_W 320
-#define SIM_TITLE_MAX_H 48
+/* One fixed line height, exactly like media.c: the Audio title never wraps or
+   shrinks, it scrolls. */
+#define SIM_TITLE_MAX_H 16
 #define SIM_TITLE_VIEW_H 16
 #define SIM_TITLE_VIEW_INSET 8
 #define SIM_TITLE_MIN_W 64
 #define SIM_TITLE_MIN_H 16
+#define SIM_TITLE_SOURCE_MAX 288
+/* Marquee: hold at the start, scroll right at a steady rate, hold the end, jump
+   back. media.c's TITLE_MARQUEE_* pair. */
+#define SIM_MARQUEE_PX_PER_SEC 24
+#define SIM_MARQUEE_HOLD_US 900000
 #define SIM_VIDEO_FRAME_US 150000
 
 typedef struct {
@@ -86,17 +93,31 @@ static int s_a_state; /* 0 stopped, 1 playing, 2 paused -- media_audio_info().st
 static int s_a_position_ms;
 static int s_a_duration_ms;
 static char s_a_detail[64];
-/* The same name the pixel title is drawn from, as text: the firmware publishes
-   one from paint_audio_title() so the UI can use a proportional font. */
+/* The same name the pixel title is drawn from, as text (published under s_lock
+   for media_audio_info()). */
 static char s_a_title_text[64];
 static uint16_t *s_atitle[2];
 static int s_atitle_front = -1;
 static int s_atitle_id;
 static int s_atitle_w;
-static int s_atitle_h;
+static int s_atitle_h = SIM_TITLE_MAX_H;
 static int s_atitle_dirty = 1;
 static int s_title_req_w = 220;
-static int s_title_req_h = 48;
+static int s_title_req_h = SIM_TITLE_MAX_H;
+/* Audio page visibility, published by the UI task. The marquee only runs while
+   the page is on screen, mirroring media.c. */
+static int s_a_visible;
+/* Marquee state: media_proc only, exactly like media.c's audio_title_* block.
+   s_aline holds the pre-decoded cells, so a repaint reads no glyph from the
+   virtual card. */
+static title_line_t *s_aline;
+static char s_a_line_src[SIM_TITLE_SOURCE_MAX] = "\x01";
+static int s_a_natural_w;
+static int s_a_view_w;
+static int s_a_offset = -1;
+static int s_a_phase;
+static int64_t s_a_phase_us;
+static int s_a_seen;
 static int s_volume = 25;
 
 /* ---- audio playback: media_proc only, like media.c's media task ---- */
@@ -251,7 +272,7 @@ static void paint_view_title(void)
     if (item) strip_extension(text, sizeof(text), item->name);
     else snprintf(text, sizeof(text), "No SD card");
 
-    text_render_title_block(s_vtitle[back], width, SIM_TITLE_VIEW_H, text);
+    text_draw_title(s_vtitle[back], width, SIM_TITLE_VIEW_H, text);
 
     EnterCriticalSection(&s_lock);
     s_vtitle_front = back;
@@ -356,13 +377,77 @@ static void decode_current(void)
 
 /* ------------------------------------------------------------ audio pipeline */
 
-static void paint_audio_title(void)
+/* Offset for the current phase; media.c's title_marquee_offset() on the host. */
+static int sim_marquee_offset(int64_t now_us, int distance)
+{
+    if (distance <= 0) {
+        s_a_phase = 0;
+        s_a_phase_us = now_us;
+        return 0;
+    }
+    for (;;) {
+        int64_t elapsed = now_us - s_a_phase_us;
+        if (elapsed < 0) elapsed = 0;
+        if (s_a_phase == 0) {
+            if (elapsed < SIM_MARQUEE_HOLD_US) return 0;
+            s_a_phase = 1;
+            s_a_phase_us += SIM_MARQUEE_HOLD_US;
+            continue;
+        }
+        if (s_a_phase == 1) {
+            const int offset = (int)(elapsed * SIM_MARQUEE_PX_PER_SEC / 1000000);
+            if (offset < distance) return offset;
+            s_a_phase = 2;
+            s_a_phase_us += (int64_t)distance * 1000000 / SIM_MARQUEE_PX_PER_SEC;
+            continue;
+        }
+        if (elapsed < SIM_MARQUEE_HOLD_US) return distance;
+        s_a_phase = 0;
+        s_a_phase_us += SIM_MARQUEE_HOLD_US;
+    }
+}
+
+/* media.c's audio_title_paint(): draw one viewport and publish it. media_proc is
+   the only writer, and s_lock is taken only around the commit, never across the
+   render -- the host twin of title_mux. */
+static void sim_publish_audio_title(int width, int offset)
+{
+    if (!s_aline) return;
+    const int back = (s_atitle_front == 0) ? 1 : 0;
+    text_title_render(s_aline, s_atitle[back], width, SIM_TITLE_MAX_H, offset);
+    EnterCriticalSection(&s_lock);
+    s_atitle_front = back;
+    s_atitle_w = width;
+    s_atitle_h = SIM_TITLE_MAX_H;
+    s_atitle_id++;
+    LeaveCriticalSection(&s_lock);
+}
+
+/* media.c's tick_audio_title(): keep the prepared line in step with the name and
+   the box, advance the marquee, and republish only when the integer offset
+   changes or something forced a restart. force publishes the boot title even
+   though no page has asked for it yet. */
+static void tick_audio_title(int64_t now, int force)
 {
     EnterCriticalSection(&s_lock);
+    const int visible = s_a_visible;
+    const int dirty = s_atitle_dirty;
+    /* Keep the flag while the page is hidden, exactly like media.c: the repaint it
+       asks for must still happen when the page opens. */
+    if (visible || force) s_atitle_dirty = 0;
     const int index = s_a_index;
-    const int width = s_title_req_w;
-    const int height = s_title_req_h;
     const int music_n = s_music_n;
+    const int req_w = s_title_req_w;
+    LeaveCriticalSection(&s_lock);
+    if (!visible && !force) {
+        s_a_seen = 0;
+        return;
+    }
+
+    int width = req_w;
+    if (width < SIM_TITLE_MIN_W) width = SIM_TITLE_MIN_W;
+    if (width > SIM_TITLE_MAX_W) width = SIM_TITLE_MAX_W;
+
     char text[SIM_NAME_LEN];
     if (music_n > 0) {
         int i = index % music_n;
@@ -371,20 +456,50 @@ static void paint_audio_title(void)
     } else {
         snprintf(text, sizeof(text), "No SD card");
     }
-    LeaveCriticalSection(&s_lock);
 
-    const int back = (s_atitle_front == 0) ? 1 : 0;
-    const int used_h = text_render_title_block(s_atitle[back], width, height, text);
-
-    EnterCriticalSection(&s_lock);
-    s_atitle_front = back;
-    s_atitle_w = width;
-    s_atitle_h = used_h > 0 ? used_h : height;
-    s_atitle_id++;
-    snprintf(s_a_title_text, sizeof(s_a_title_text), "%s", text);
-    s_atitle_dirty = 0;
-    LeaveCriticalSection(&s_lock);
+    if (dirty) {
+        s_a_phase = 0;
+        s_a_phase_us = now;
+        s_a_offset = -1;
+    }
+    if (!s_a_seen) {
+        s_a_seen = 1;
+        s_a_view_w = 0;
+        s_a_phase = 0;
+        s_a_phase_us = now;
+        s_a_offset = -1;
+    }
+    if (strcmp(text, s_a_line_src) != 0) {
+        title_line_t *line = text_title_prepare(text);
+        if (!line) return; /* retried on the next pass, like the board's backoff */
+        text_title_free(s_aline);
+        s_aline = line;
+        s_a_natural_w = text_title_width(line);
+        snprintf(s_a_line_src, sizeof(s_a_line_src), "%s", text);
+        EnterCriticalSection(&s_lock);
+        snprintf(s_a_title_text, sizeof(s_a_title_text), "%s", text);
+        LeaveCriticalSection(&s_lock);
+        s_a_view_w = 0;
+        s_a_phase = 0;
+        s_a_phase_us = now;
+        s_a_offset = -1;
+    }
+    if (width != s_a_view_w) {
+        s_a_view_w = width;
+        s_a_phase = 0;
+        s_a_phase_us = now;
+        s_a_offset = -1;
+    }
+    if (!s_aline) return;
+    const int distance = s_a_natural_w > s_a_view_w ? s_a_natural_w - s_a_view_w : 0;
+    const int offset = sim_marquee_offset(now, distance);
+    if (offset == s_a_offset) return;
+    s_a_offset = offset;
+    sim_publish_audio_title(s_a_view_w, offset);
 }
+
+/* Boot/card-mount publish: media.c's paint_audio_title(). */
+static void paint_audio_title(void) { tick_audio_title(esp_timer_get_time(), 1); }
 
 /* ------------------------------------------------------- audio playback state
    The state machine below is media.c's audio path: an index and a 0/1/2 state the
@@ -594,7 +709,6 @@ static DWORD WINAPI media_proc(LPVOID param)
     int64_t last_scan = last;
     int64_t last_video = last;
     int last_audio_index = -1;
-    int last_mode = -1;
 
     while (InterlockedCompareExchange(&s_run, 1, 1)) {
         const int64_t now = esp_timer_get_time();
@@ -625,13 +739,13 @@ static DWORD WINAPI media_proc(LPVOID param)
             last_audio_index = s_a_index;
             s_atitle_dirty = 1;
         }
-        const bool need_audio_title = s_atitle_dirty != 0;
-        const bool mode_changed = s_mode != last_mode;
         const int audio_state = s_a_state;
-        last_mode = s_mode;
         LeaveCriticalSection(&s_lock);
 
-        if (need_audio_title || mode_changed) paint_audio_title();
+        /* Runs every pass, exactly like media.c's tick_audio_title(): it advances
+           the marquee while the page is visible and repaints only when the integer
+           offset changes. */
+        tick_audio_title(now, 0);
         if (need_view_title) paint_view_title();
         if (need_decode || need_video_frame) decode_current();
         if (audio_state == 1) audio_slice();
@@ -777,6 +891,14 @@ void media_title_area(int width, int height)
     s_title_req_w = width;
     s_title_req_h = height;
     s_atitle_dirty = 1;
+    LeaveCriticalSection(&s_lock);
+}
+
+void media_audio_visible(bool visible)
+{
+    EnterCriticalSection(&s_lock);
+    s_a_visible = visible ? 1 : 0;
+    if (visible) s_atitle_dirty = 1;
     LeaveCriticalSection(&s_lock);
 }
 
