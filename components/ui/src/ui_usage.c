@@ -100,7 +100,7 @@ static void apply_status_after_paint(bool tried_fetch, opencode_go_result_t res)
         return;
     }
     if (tried_fetch && res == OPENCODE_GO_OK) {
-        paint_status("Online · updated");
+        paint_status("Online - updated");
         return;
     }
     if (tried_fetch && res == OPENCODE_GO_AUTH) {
@@ -112,7 +112,7 @@ static void apply_status_after_paint(bool tried_fetch, opencode_go_result_t res)
         return;
     }
     if (s_have_snap) {
-        paint_status("Offline · cache");
+        paint_status("Offline - cache");
         return;
     }
     paint_status("Offline");
@@ -168,7 +168,7 @@ static void refresh_event(lv_event_t *event)
     bool ok = do_fetch();
     paint_windows();
     apply_status_after_paint(true, s_last_result);
-    set_toast(ok ? "Updated" : (s_have_snap ? "Offline · kept cache" : "Offline"));
+    set_toast(ok ? "Updated" : (s_have_snap ? "Offline - kept cache" : "Offline"));
 }
 
 static void set_key_event(lv_event_t *event)
@@ -219,7 +219,11 @@ void ui_create_usage(void)
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
 
     const int win_top = top + 22;
-    const int win_h = portrait ? 48 : 42;
+    /* Landscape 320x240: win_h=32 so Monthly reset stays above button top (~178). */
+    const int win_h = portrait ? 48 : 32;
+    const int title_dy = portrait ? 4 : 2;
+    const int bar_dy = portrait ? 22 : 18;
+    const int reset_dy = portrait ? 30 : 24;
     for (int i = 0; i < 3; ++i) {
         const int y = win_top + i * win_h;
         if (i > 0) {
@@ -227,25 +231,26 @@ void ui_create_usage(void)
             lv_obj_set_pos(div, margin, y);
         }
         lv_obj_t *t = ui_label(ui_root, win_title[i], 14, UI_TEXT_MUTED);
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, margin, y + 4);
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, margin, y + title_dy);
 
         s_pct[i] = ui_label(ui_root, "--", 14, UI_TEXT);
-        lv_obj_align(s_pct[i], LV_ALIGN_TOP_RIGHT, -margin, y + 4);
+        lv_obj_align(s_pct[i], LV_ALIGN_TOP_RIGHT, -margin, y + title_dy);
 
         s_bar[i] = lv_bar_create(ui_root);
         lv_obj_set_size(s_bar[i], content_w, 6);
-        lv_obj_set_pos(s_bar[i], margin, y + 22);
+        lv_obj_set_pos(s_bar[i], margin, y + bar_dy);
         style_bar(s_bar[i]);
 
         s_reset[i] = ui_label(ui_root, "—", 14, UI_TEXT_MUTED);
         lv_obj_set_width(s_reset[i], content_w);
         lv_label_set_long_mode(s_reset[i], LV_LABEL_LONG_DOT);
-        lv_obj_align(s_reset[i], LV_ALIGN_TOP_LEFT, margin, y + 30);
+        lv_obj_align(s_reset[i], LV_ALIGN_TOP_LEFT, margin, y + reset_dy);
 
         ui_entrance(t, 0, 40 + i * 20);
     }
 
-    const int btn_y = portrait ? -52 : -44;
+    /* Landscape: closer to bottom so Monthly (reset ~166) clears button top (~178). */
+    const int btn_y = portrait ? -52 : -32;
     const int btn_w = (content_w - 16) / 3;
     lv_obj_t *refresh = ui_button_primary(ui_root, "Refresh", btn_w, 30);
     lv_obj_align(refresh, LV_ALIGN_BOTTOM_LEFT, margin, btn_y);
@@ -262,9 +267,11 @@ void ui_create_usage(void)
     s_toast = ui_label(ui_root, "", 14, UI_TEXT_MUTED);
     lv_obj_set_width(s_toast, content_w);
     lv_label_set_long_mode(s_toast, LV_LABEL_LONG_DOT);
-    lv_obj_align(s_toast, LV_ALIGN_BOTTOM_LEFT, margin, btn_y - 18);
+    /* Keep toast above the 30px button row (landscape needs a larger gap). */
+    const int toast_y = portrait ? (btn_y - 18) : (btn_y - 34);
+    lv_obj_align(s_toast, LV_ALIGN_BOTTOM_LEFT, margin, toast_y);
 
-    lv_obj_t *foot = ui_label(ui_root, "Key stored on device · never shown in full", 14, UI_TEXT_MUTED);
+    lv_obj_t *foot = ui_label(ui_root, "Key stored on device - never shown in full", 14, UI_TEXT_MUTED);
     lv_obj_set_width(foot, content_w);
     lv_label_set_long_mode(foot, LV_LABEL_LONG_DOT);
     lv_obj_align(foot, LV_ALIGN_BOTTOM_LEFT, margin, -10);
