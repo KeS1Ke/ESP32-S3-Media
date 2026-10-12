@@ -154,7 +154,21 @@ What to look for when judging a failure: the **absence** of `panic`, `abort()`, 
 
 Item 3 can only be judged **by looking at the screen**: the serial port will not say whether the disc bitmap was drawn. The progress ring is thin and on the dark side, so it is the main thing to watch.
 
+## Plans / usage (verify after UI + Wi‑Fi land on this branch)
+
+On the current tip `plan_monitor` exists; pages and SoftAP key inject are not complete yet. When they land, extend the on-screen checklist with:
+
+| # | Action | Expect |
+| --- | --- | --- |
+| P1 | Plans tile on the menu | Tile count per [Usage](usage.md) (4 or 5 relative to PR #7); no full-key text |
+| P2 | Plans → OpenCode Go › | Opens Usage; with no key, windows show `--` and no outbound request |
+| P3 | STA up + key → Refresh | Three windows show % or a clear Auth/HTTP error; logs have no `Bearer`/key/body |
+| P4 | SoftAP write then Clear | NVS has key → clear returns to no-key; screen shows mask only |
+
+Also watch serial for `plan=opencode_go fetch ok …` / `auth_failed` / `http=` — **never** an Authorization header or a full key.
+
 ## Measured records
+
 
 ### 2026-10-07 first full on-hardware acceptance
 

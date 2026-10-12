@@ -4,15 +4,35 @@
 
 [Back to overview](../../README.md)
 
-`components/ui` owns five screens: the main menu, Home, Gallery, Audio and Settings. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
+`components/ui` owns the main menu and the feature pages. Branch `feat/opencode-usage` adds a first-class main-menu tile **Plans** (plan list → OpenCode Go usage detail); the backend is documented in [Usage](usage.md). The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
+
+**Menu tile counts (product intent — do not confuse with this tip):**
+
+| Tip | Main-menu tiles |
+| --- | --- |
+| This tip (on `origin/main`, before PR #7) | Still the old **4 tiles** Home / Gallery / Audio / Settings; Plans enums/pages land with Lucchini, then either “old 4 + Plans” or follow #7 first |
+| [PR #7](https://github.com/KeS1Ke/ESP32-BOX3/pull/7) Home+Settings | **3 tiles** Home / Gallery / Audio (Settings folded into Home; `PAGE_SETTINGS` redirects) |
+| PR #7 + this module | **4 tiles** Home / Gallery / Audio / **Plans** |
+| PR #7 + Camera + this module | **5 tiles** Home / Gallery / Audio / Camera / **Plans** |
+
+Plans is always the last tile. On this tip the product intent is **4 tiles** Home / Gallery / Audio / Plans (`PAGE_SETTINGS` kept off-menu). Widget pixels and dock sizes wait for Lucchini’s **commit hash** — uncommitted WIP is not copied into this handbook.
 
 Widgets are created and deleted only in the LVGL task. Taps, back and accent-colour changes all record a request first, and the task clears the screen and rebuilds the current page. Rotation goes through the same rebuild path.
 
 ## Navigation and appearance
 
-The four icons of the main menu are ordered Home, Gallery, Audio, Settings. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages have a 42×42 `<` in the top-left corner that returns to the main menu.
+The main-menu icons are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). Plans needs a new icon (e.g. `icon-plans` from `assets/icons/make_icons.py`) — **pending artwork and menu wiring**. The main menu has no back button. Sub-pages have a 42×42 `<` in the top-left: usually back to the menu; **Usage is specified to return to Plans first** (shell TODO in `ui_shell.c`).
 
 Sub-page backgrounds run from `#0a0e1f` to `#101a38` as a gradient, cards are `#1a2140`, body text `#f5f7ff`, muted text `#6b7494` (`UI_TEXT_MUTED` — used by card titles, the Home card titles, the Gallery Info credit, the Audio status line, the `Vol` prefix and the device line), dim text `#a6b0d6` (`UI_TEXT_DIM` — used by the Gallery status line (including `Decoding N%`), `/ 总时长`, the volume percentage, and `Sensor offline` and the Accent note in Settings; do not confuse it with muted text, it is brighter). The accent colour defaults to pink `#ffa8cb` (dark end `#d96a9e`) and can be switched to cyan `#5ee8f2` (dark end `#2f8fdd`). Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. (The colour values follow the tokens in `components/ui/src/ui_priv.h`; `UI_TEXT_DIM`/`UI_TEXT_MUTED` are at `ui_priv.h:23-24`.)
+
+### Page enum
+
+`ui_page_t` is **append-only**. This tip currently has `PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS`. This module appends:
+
+- `PAGE_PLANS` — plan list (tile target)
+- `PAGE_USAGE` — usage detail (v1 = OpenCode Go)
+
+If the tip already has `PAGE_WIFI` / `PAGE_CAMERA`, append after those. On PR #7, `PAGE_SETTINGS` is retained and redirects to Home; on this tip Settings remains its own page.
 
 ### Entrance animation
 
@@ -33,7 +53,7 @@ Auto rotate, accent colour and volume live only in this power-up's memory.
 
 ## Main menu
 
-The background is the user-provided wallpaper. Landscape places four transparent 66×66 touch buttons along the bottom; portrait uses a 196×160 translucent dock with 74×74 buttons in a 2×2 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
+The background is the user-provided wallpaper. This tip still uses four landscape 66×66 bottom buttons and a portrait 196×160 2×2 dock (Home / Gallery / Audio / Settings). After Plans (and PR #7 / Camera) the tile count follows the matrix above; landscape centring reuses the existing offset scheme — **exact coordinates wait for Lucchini’s menu commit**. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
 
 ## Home
 
@@ -84,6 +104,19 @@ Dragging updates the percentage immediately and calls `media_audio_set_volume()`
 
 The upper progress bar is read-only because the media layer has no seek command. Volume uses touch; track changes and play/pause use the physical keys. Time, status, progress and title refresh from media snapshots every 200 ms.
 
+
+## Plans (plan list)
+
+Opened from the main-menu tile. Title **Plans**. v1 shows at least one row **OpenCode Go ›**; the trailing summary may show used % / `No key` / `Offline`. Tap the row to open `PAGE_USAGE`. Back → main menu.
+
+Keys (shell contract, wiring pending): K0 short returns to the menu. Layout and hairline list styling should match Home / future Wi‑Fi rows; details land in Lucchini’s `ui_plans.c`. Behaviour and privacy: [Usage](usage.md).
+
+## Usage (OpenCode Go detail)
+
+Opened from Plans. Shows Rolling (5h) / Weekly / Monthly used percentages and `resetsAt`, plus an Online / Offline / No key / Auth failed status line. Actions: Refresh, Set API key, Clear key. The screen shows only a masked key, never the full secret.
+
+Fetch requires Wi‑Fi STA connected and a key in NVS; offline paints cache only. SoftAP Captive key inject is **deferred on this branch** (needs Wi‑Fi). Back → Plans (not straight to the menu). See [Usage](usage.md).
+
 ## Settings
 
 Two cards side by side in landscape, stacked in portrait.
@@ -100,4 +133,7 @@ Two cards side by side in landscape, stacked in portrait.
 - `components/ui/src/ui_gallery.c`
 - `components/ui/src/ui_audio.c`
 - `components/ui/src/ui_settings.c`
+- `components/ui/src/ui_plans.c` (pending Lucchini)
+- `components/ui/src/ui_usage.c` (pending Lucchini)
 - `components/ui/src/ui_widgets.c`
+- `components/plan_monitor/` — HTTP / parse / NVS; see [Usage](usage.md)

@@ -1,6 +1,6 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17，五页 UI（菜单 / Home / Gallery / Audio / Settings）+ 图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。本分支 `feat/opencode-usage` 在 tip 上仍是菜单 / Home / Gallery / Audio / Settings，并追加 **Plans**（套餐列表）与 **Usage**（OpenCode Go 用量详情，页枚举只追加不重排）。相对 PR #7（Home 并 Settings、菜单 3 格）合入后菜单为 **4 格**（+Plans）；再加 Camera 为 **5 格**。另有 `components/plan_monitor`（HTTPS `/usage` + NVS Key，完整 Key 不进日志）。图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
 
 ## 术语
 
@@ -21,6 +21,7 @@
 | **JP16.BIN / UNIGBK.BIN** | 正文读取卡上字库；Audio 优先使用已核对的固件 JP16，GBK 按列回退。半角曲名仅在笔画放得下时步进 8 px，否则 16 px 防叠字 |
 | **`MEDIA_SRC_MAX`** | 源图尺寸上限（8000）：PNG/JPEG/BMP 超限直接拒绝，不先分配再判断 |
 | **宿主模拟器（box3_sim）** | 在 PC 上跑真机 UI 代码：`simulator/host/*` 换掉板级驱动，`sim_vfs` 假造 SD 卡 |
+| **Plans / Usage** | 主菜单磁贴 Plans → `PAGE_PLANS` 套餐列表 → `PAGE_USAGE` 详情；首期仅 OpenCode Go。Key 走 NVS/`usage_store`，屏上只脱敏；拉取需 Wi‑Fi STA。详见 `docs/用量.md` |
 | **CD 播放器页** | Audio 页 2026-10-07 的旧观感（唱片 + 传输键 + 滑杆）。2026-10-08 被 v4 精简页取代，vinyl 素材已不再嵌入 |
 
 ## 文件角色
@@ -29,13 +30,13 @@
 |---|---|
 | `components/board/` | 板级驱动：I²C0 + AW9523、ST7789、CHSC5432 触摸、SC7A20H 加速度、实体键 `board_keys.c` |
 | `components/media/` | 媒体层：SD 扫描、图片（PNG/JPEG/BMP）、MJPEG、音频（MP3/FLAC/WAV + ES8311）、txt 绘制、字库 |
-| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Home、Gallery、Audio、Settings、状态与键表 |
+| `components/ui/` | LVGL：shell、菜单、Home、Gallery、Audio、Settings；本分支追加 Plans/Usage（页文件待卢基尼） |
+| `components/plan_monitor/` | OpenCode Go HTTPS `/usage` + JSON 解析 + NVS Key/缓存（完整 Key 不进日志）；SoftAP 灌 Key 待 Wi‑Fi |
 | `main/` | 入口：初始化 board / media / ui，起 UI 刷新定时器 |
-| `assets/` | 图像素材（`*.rgb565` 经 `EMBED_FILES` 进 flash）与 `LICENSING*.md` |
-| `docs/` | 中文分册 8 份；`docs/en/` 英文对照 8 份；`docs/images/` README 截图 |
-| `simulator/` | 宿主模拟器：源码入库，编译产物与虚拟 SD 卡由 `simulator/.gitignore` 挡住 |
-| `sdcard/` | 卡上目录模板（字库等） |
-| `partitions.csv`、`sdkconfig.defaults` | 分区表（`factory` 4 MB）与默认配置 |
+| `assets/` | 图像素材（`EMBED_FILES`）与 `LICENSING*.md`；Plans 图标待补 |
+| `docs/` | 中英分册（含 [用量](docs/用量.md)）；`docs/images/` README 截图 |
+| `simulator/` | 宿主模拟器；用量假夹具 `fixtures/` + `host_plan_monitor`（`7cb9db0`，假 Key `test-key*`，解析用真 `opencode_go_parse_body`） |
+| `sdcard/` · `partitions.csv` · `sdkconfig.defaults` | 卡模板；`factory` 4 MB；含 `PLAN_MONITOR_OPENCODE_TIMEOUT_MS` |
 | `.artifacts/`（**工作区级，不入库**） | 构建/串口日志、探针脚本、评估报告，在仓库之外 |
 
 ## 关键命令
