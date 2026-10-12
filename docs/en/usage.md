@@ -4,7 +4,7 @@
 
 [Back to overview](../../README.md) · [UI](ui.md)
 
-This handbook covers **subscription usage monitoring**: main-menu tile **Plans** → plan list → first ship **OpenCode Go** detail only. The backend lives in `components/plan_monitor/`. Page layout belongs to `components/ui` (`ui_plans` / `ui_usage`). **Until Lucchini posts a commit hash**, this handbook states product intent and enum policy only — no pixel coordinates from uncommitted WIP; sync control descriptions after her hash.
+This handbook covers **subscription usage monitoring**: main-menu tile **Plans** → plan list → first ship **OpenCode Go** detail only. The backend lives in `components/plan_monitor/`. Page layout belongs to `components/ui` (`ui_plans` / `ui_usage` @ `31473a0`); shell K0 and host `usage_store` @ Sanya `7fc6978`. SoftAP **Set key** remains TODO.
 
 ## Goals and non-goals
 
@@ -22,9 +22,9 @@ Branch `feat/opencode-usage` currently sits on `origin/main` (still has a standa
 
 | Tip | Main menu | After this module |
 | --- | --- | --- |
+| This tip @ `7fc6978` | **4 tiles** Home / Gallery / Audio / **Plans** (`PAGE_SETTINGS` enum kept, off-menu) | (already) |
 | PR #7 `feat/home-settings` | **3 tiles** Home / Gallery / Audio | **4** … / **Plans** |
 | PR #7 + Camera | **4** … / Camera | **5** … / Camera / **Plans** |
-| This branch alone vs main (before #7) | Tip source still has Settings tile | **Product intent:** last tile becomes Plans → **4 tiles** Home / Gallery / Audio / Plans (`PAGE_SETTINGS` enum kept); exact geometry waits on Lucchini’s commit hash |
 
 Recommended order: Plans is always the **last** tile. The menu opens `PAGE_PLANS` only — never put `PAGE_USAGE` on the menu.
 
@@ -35,23 +35,24 @@ Recommended order: Plans is always the **last** tile. The menu opens `PAGE_PLANS
 | `PAGE_PLANS` | Plan list (tile target) |
 | `PAGE_USAGE` | Selected-plan detail (v1 = OpenCode Go; later same page, different `plan_id`) |
 
-**Append only** — do not renumber existing `PAGE_*` (including retained `PAGE_SETTINGS`). On this tip `ui_priv.h` does not yet append the enums; `ui_shell.c` has TODOs for Lucchini’s `ui_create_plans` / `ui_create_usage`. Shell key contract (Sanya’s comments): on Plans, K0 short → menu; on Usage, K0 short → Plans.
+**Append only** — do not renumber existing `PAGE_*` (including retained `PAGE_SETTINGS`). `ui_priv.h` @ `31473a0` appends `PAGE_PLANS` / `PAGE_USAGE`; `ui_show_page` calls `ui_create_plans` / `ui_create_usage`. Shell keys (`ui_shell.c` @ `7fc6978`): on Plans, K0 short → menu; on Usage, K0 short → Plans.
 
-### Plans list (intent)
+### Plans list (`ui_plans.c` @ `31473a0`)
 
 - Title **Plans**
-- Row **OpenCode Go ›** (tappable); optional summary `62%` / `No key` / `Offline` when cached
+- Row **OpenCode Go** + `>` (tappable → Usage); trailing summary rolling `%` / `No key` / `Offline`; subtitle `Usage windows`; hairline under the row
 - Future plans are registry-driven; unimplemented rows must not pretend to open
 
-### Usage detail (intent)
+### Usage detail (`ui_usage.c` @ `31473a0`)
 
-- Status line: `Online · updated …` / `Offline · cache …` / `No key` / `Auth failed`
-- Three windows: Rolling (5h) / Weekly / Monthly — %, bar, `resetsAt`
-- Actions: Refresh; Set API key / Clear key
-- Privacy footnote: `Key stored on device · never shown in full`
+- Status: `Online · updated` / `Offline · cache` / `Offline` / `No key` / `Auth failed` / `Forbidden`
+- Three windows: Rolling (5h) / Weekly / Monthly — `%`, 6 px bar, `resetsAt` (`--` / `—` when empty)
+- Bottom: **Refresh** (primary; 5 s cooldown) · **Set key** · **Clear**
+- Toasts: `Refreshing…` / `Updated` / `Key via SoftAP (TODO)` / `Key cleared`, etc.
+- Footnote: `Key stored on device · never shown in full`
 - Back → Plans → menu
 
-Widget geometry and entrance delays wait for Lucchini’s commit before line-number sync.
+Landscape window strip ~42 px tall, portrait ~48; button width `(content_w - 16) / 3`.
 
 ## Component `plan_monitor`
 
@@ -70,7 +71,7 @@ IDF dependencies (not vendored third-party source in this repo): `esp_http_clien
 
 ## Keys and privacy
 
-1. **Ingress (design for v1):** SoftAP Captive single-field paste (reuse/mirror the Wi‑Fi portal). **Captive key injection is still TODO on this branch** until `feat/wifi` (PR #6) merges; until then only `usage_store_set_key` writes keys — no on-screen keyboard, no SD file, no compile-time key.
+1. **Ingress (design for v1):** SoftAP Captive single-field paste (reuse/mirror the Wi‑Fi portal). **Usage Set key still toasts `Key via SoftAP (TODO)`** — Captive not wired until `feat/wifi` (PR #6); until then only `usage_store_set_key` / host `BOX3_SIM_USAGE_KEY` — no on-screen keyboard, no SD file, no compile-time key.
 2. **Screen:** never show the full key; `usage_store_mask_key` → `••••` + last 4 chars (or `••••` alone if shorter).
 3. **Logs:** only `plan=opencode_go fetch ok …` / `auth_failed` / `http=%d` and similar — **never** Authorization, key, or response body.
 4. **Simulator:** fake usage / fake keys; fixture JSON must not contain real secrets (see below).
@@ -88,7 +89,9 @@ Shirley landed `simulator/fixtures/` + `simulator/host/host_plan_monitor.c` + `t
 
 Other fixtures: `usage_rate_limited.json` / `usage_partial.json` / `usage_malformed.json`. Env: `BOX3_SIM_USAGE=ok|rate_limited|partial|auth|forbidden|nokey`; `BOX3_SIM_USAGE_JSON=<path>` overrides the ok-path file. **No production keys.**
 
-`test_opencode_parse` feeds those JSON bodies into the **same** device `opencode_go_parse.c` (`opencode_go_parse_body`) — not a fake parser. Menu Plans-tile assertions wait until Lucchini’s UI commit.
+`test_opencode_parse` feeds those JSON bodies into the **same** device `opencode_go_parse.c` (`opencode_go_parse_body`) — not a fake parser.
+
+Host `usage_store_*`: `simulator/host/host_usage_store.c` (`7fc6978`) is on `build_sim.sh` / `.bat`; optional `BOX3_SIM_USAGE_KEY` seed (logs length only). UI weak stubs removed. Shirley `b6d6a05`: `SIM_SRCS` includes `ui_plans.c` / `ui_usage.c`, `gen_assets` ICONS includes plans, shell `#include` hacks cleared; menu asserts 4 tiles Home / Gallery / Audio / Plans. `sim_ctl` / PROTOCOL page ids: **Plans=5**, **Usage=6** (matches append-only `ui_page_t`).
 
 ## Polling and offline (intent)
 
@@ -113,5 +116,8 @@ Other fixtures: `usage_rate_limited.json` / `usage_partial.json` / `usage_malfor
 
 - `components/plan_monitor/` — HTTP + parse + NVS (`468acf4`, `87145d0`)
 - `simulator/fixtures/` + `host_plan_monitor.c` + `test_opencode_parse` — Shirley `7cb9db0`
-- `components/ui/src/ui_plans.c` / `ui_usage.c` / menu tile + shell `PAGE_*` wiring — **waiting on Lucchini’s commit hash** (uncommitted WIP is not documented as geometry)
-- SoftAP Captive key inject — **waiting on Wi‑Fi merge + shell wiring**
+- `simulator/host/host_usage_store.c` — host `usage_store_*` (Sanya `7fc6978`)
+- `components/ui/src/ui_plans.c` / `ui_usage.c` / `ui_menu.c` — Lucchini `31473a0`
+- `components/ui/src/ui_shell.c` — K0 Plans→menu, Usage→Plans (`7fc6978`)
+- `simulator/` menu asserts + SIM_SRCS + `sim_ctl` page ids 5/6 — Shirley `b6d6a05`
+- SoftAP Captive key inject — **still TODO** (needs Wi‑Fi merge)

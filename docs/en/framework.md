@@ -52,12 +52,12 @@ Inside the ui component:
 | `ui_gallery.c` | Feature block: Gallery |
 | `ui_audio.c` | Feature block: Audio; also holds the cross-page refresh `ui_refresh_media()` |
 | `ui_settings.c` | Feature block: Settings |
-| `ui_plans.c` | Feature block: Plans list (**pending Lucchini**) |
-| `ui_usage.c` | Feature block: Usage detail (**pending Lucchini**) |
+| `ui_plans.c` | Feature block: Plans list (`31473a0`) |
+| `ui_usage.c` | Feature block: Usage detail (`31473a0` / `7fc6978`) |
 
 ## Page (feature block) contract
 
-- The page enum `ui_page_t` (`ui_priv.h`): MENU / HOME / GALLERY / AUDIO / SETTINGS; this module **appends** `PAGE_PLANS` / `PAGE_USAGE` at the end (never renumber). Tile counts: [UI](ui.md) / [Usage](usage.md).
+- The page enum `ui_page_t` (`ui_priv.h`): MENU / HOME / GALLERY / AUDIO / SETTINGS / **PLANS** / **USAGE** (append-only). Menu **4 tiles** Home / Gallery / Audio / Plans. See [UI](ui.md) / [Usage](usage.md).
 - **The only path that builds a page is `ui_show_page()`**: clear the screen → reset the widget pointers the previous page registered → call `ui_create_<block>()` according to `ui_page`. Anywhere that wants a rebuild only sets `ui_rebuild_requested = true`, and `apply_pending()` in the lvgl task consumes it centrally.
 - Each feature block implements one `void ui_create_<block>(void)`:
   1. starts with `ui_page_header("<title>")` (except the main menu; it already encapsulates the back key);
@@ -108,7 +108,7 @@ Inside the ui component:
 | 3 | Gallery (page and view state) | `ui_gallery.c` + `ui_audio.c::ui_refresh_media()` |
 | 4 | Audio (page and audio chain) | `ui_audio.c`, `audio_dec.c`, `audio_out.c` |
 | 5 | Settings | `ui_settings.c` |
-| 5b | Plans / Usage | `ui_plans.c`, `ui_usage.c` (pending) + `components/plan_monitor/` |
+| 5b | Plans / Usage | `ui_plans.c`, `ui_usage.c`, shell K0 + `components/plan_monitor/` / `host_usage_store` |
 | 6 | Media task core | `media.c`, `media_internal.h` |
 | 7 | Image and video pipelines | `picture.c`, `video.c` |
 | 8 | Text and font ROM pipeline | `text_draw.c` |

@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu (Home, Gallery, Audio, Settings on current tip). Branch `feat/opencode-usage` adds a **Plans** tile for subscription usage (OpenCode Go first); after PR #7 folds Settings into Home the menu becomes four tiles ending in Plans (five once Camera lands). The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu: on tip `feat/opencode-usage` that is **Home / Gallery / Audio / Plans** (Settings enum kept off-menu). Branch work adds OpenCode Go usage under Plans; after PR #7 folds Settings into Home the count stays four ending in Plans (five once Camera lands). The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 | Audio (CD-player page) | Main menu | Gallery |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Framework](docs/en/framework.md) · [中文](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
 | 2 | [Board](docs/en/board.md) · [中文](docs/板级.md) | I²C, AW9523, pin map, power-up order |
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
-| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and pages (incl. Plans / Usage intent) |
+| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and pages (incl. Plans / Usage) |
 | 2 | [Usage](docs/en/usage.md) · [中文](docs/用量.md) | Plans tile, OpenCode Go `/usage` API, NVS key store, privacy |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |

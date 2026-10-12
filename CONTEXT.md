@@ -1,6 +1,6 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。本分支 `feat/opencode-usage` 在 tip 上仍是菜单 / Home / Gallery / Audio / Settings，并追加 **Plans**（套餐列表）与 **Usage**（OpenCode Go 用量详情，页枚举只追加不重排）。相对 PR #7（Home 并 Settings、菜单 3 格）合入后菜单为 **4 格**（+Plans）；再加 Camera 为 **5 格**。另有 `components/plan_monitor`（HTTPS `/usage` + NVS Key，完整 Key 不进日志）。图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。本分支 `feat/opencode-usage` tip 主菜单 **4 格** Home / Gallery / Audio / **Plans**（`PAGE_SETTINGS` 枚举保留、菜单不挂）；追加 `PAGE_PLANS` / `PAGE_USAGE`（只追加不重排）。相对 PR #7（Home 并 Settings、菜单 3 格）合入后仍为 **4 格**（+Plans）；再加 Camera 为 **5 格**。另有 `components/plan_monitor`（HTTPS `/usage` + NVS Key，完整 Key 不进日志；SoftAP Set key 仍 TODO）。图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Plans 上 K0→菜单、Usage 上 K0→Plans；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
 
 ## 术语
 
@@ -30,12 +30,12 @@
 |---|---|
 | `components/board/` | 板级驱动：I²C0 + AW9523、ST7789、CHSC5432 触摸、SC7A20H 加速度、实体键 `board_keys.c` |
 | `components/media/` | 媒体层：SD 扫描、图片（PNG/JPEG/BMP）、MJPEG、音频（MP3/FLAC/WAV + ES8311）、txt 绘制、字库 |
-| `components/ui/` | LVGL：shell、菜单、Home、Gallery、Audio、Settings；本分支追加 Plans/Usage（页文件待卢基尼） |
-| `components/plan_monitor/` | OpenCode Go HTTPS `/usage` + JSON 解析 + NVS Key/缓存（完整 Key 不进日志）；SoftAP 灌 Key 待 Wi‑Fi |
+| `components/ui/` | LVGL：shell、菜单、Home、Gallery、Audio、Settings；Plans/Usage（`31473a0`）；K0 映射 `7fc6978` |
+| `components/plan_monitor/` | OpenCode Go HTTPS `/usage` + JSON 解析 + NVS Key/缓存（完整 Key 不进日志）；SoftAP 灌 Key 仍 TODO |
 | `main/` | 入口：初始化 board / media / ui，起 UI 刷新定时器 |
-| `assets/` | 图像素材（`EMBED_FILES`）与 `LICENSING*.md`；Plans 图标待补 |
+| `assets/` | 图像素材（`EMBED_FILES`）与 `LICENSING*.md`；含 `icon-plans` |
 | `docs/` | 中英分册（含 [用量](docs/用量.md)）；`docs/images/` README 截图 |
-| `simulator/` | 宿主模拟器；用量假夹具 `fixtures/` + `host_plan_monitor`（`7cb9db0`，假 Key `test-key*`，解析用真 `opencode_go_parse_body`） |
+| `simulator/` | 宿主模拟器；假夹具 + `host_plan_monitor`（`7cb9db0`）+ `host_usage_store`（`7fc6978`）；菜单 4 格断言与 `sim_ctl` Plans=5 / Usage=6（`b6d6a05`） |
 | `sdcard/` · `partitions.csv` · `sdkconfig.defaults` | 卡模板；`factory` 4 MB；含 `PLAN_MONITOR_OPENCODE_TIMEOUT_MS` |
 | `.artifacts/`（**工作区级，不入库**） | 构建/串口日志、探针脚本、评估报告，在仓库之外 |
 

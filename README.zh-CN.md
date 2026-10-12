@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单（本 tip 为 Home、Gallery、Audio、Settings）。分支 `feat/opencode-usage` 新增 **Plans** 磁贴做订阅用量（首期 OpenCode Go）；PR #7 把 Settings 并进 Home 后菜单为末格 Plans 的四格（再加 Camera 为五格）。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单：本 tip `feat/opencode-usage` 为 **Home / Gallery / Audio / Plans**（Settings 枚举保留、菜单不挂）。Plans 下做订阅用量（首期 OpenCode Go）；PR #7 把 Settings 并进 Home 后仍是末格 Plans 的四格（再加 Camera 为五格）。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
 
 | Audio（CD 唱片播放器） | 主菜单 | Gallery |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ flowchart LR
 | 二级 | [框架](docs/框架.md) · [English](docs/en/framework.md) | 分层、模块归属、接口契约、新增功能块步骤 |
 | 二级 | [板级](docs/板级.md) · [English](docs/en/board.md) | I²C、AW9523、引脚、上电顺序 |
 | 二级 | [显示与旋转](docs/显示与旋转.md) · [English](docs/en/display-and-rotation.md) | ST7789、触摸映射、重力方向 |
-| 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单与各页布局与操作（含 Plans / Usage 意图） |
+| 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单与各页布局与操作（含 Plans / Usage） |
 | 二级 | [用量](docs/用量.md) · [English](docs/en/usage.md) | Plans 磁贴、OpenCode Go `/usage`、NVS Key、隐私 |
 | 二级 | [媒体](docs/媒体.md) · [English](docs/en/media.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
 | 二级 | [器件](docs/器件.md) · [English](docs/en/components.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |
