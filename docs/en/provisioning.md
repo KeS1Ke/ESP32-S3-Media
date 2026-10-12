@@ -50,7 +50,8 @@ Note: the ESP32-S3 has one radio; in APSTA the hotspot follows the router's chan
 
 ## 9. Simulator
 - On the host, `wifi_prov_start()` starts a local HTTP server at **127.0.0.1:8732** with the same routes and the same `portal.html`; no DNS hijack, but probe paths still return 302.
-- Commands: `wifi prov start|stop`, `wifi prov seed <n>` (fixed RNG, reproducible AP name/password), `wifi clock +<s>` (advance the timeout). `wifi drop` / `wifi rssi` remain; `wifi import` is removed.
+- Commands: `wifi prov start|stop`, `wifi prov seed <n>` (fixed RNG, reproducible AP name/password), `wifi clock +<s>` (advance the timeout). `wifi aps` / `wifi drop` / `wifi rssi` remain; `wifi import` is removed.
+- The simulated NVS only XORs and hex-encodes values; that is not encryption, matching the unencrypted NVS on hardware. Status bits are in `simulator/PROTOCOL.md` v1.2: bits 2–4 Wi-Fi state, 5–6 signal bars, 7–9 provisioning state.
 - Frame flag bits: see `simulator/PROTOCOL.md` (owned by the simulator maintainer).
 
 ## 10. Licences
