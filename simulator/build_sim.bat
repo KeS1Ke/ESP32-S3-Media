@@ -83,6 +83,7 @@ rem C4819 code-page warnings for their Chinese comments.
 rem _CRT_SECURE_NO_WARNINGS silences only the sscanf/fopen deprecation notices.
 rem The remaining C4267 (size_t -> int) notices come from the firmware and
 rem third-party decoders, which the xtensa build compiles with its own flag set.
+rem ui_settings.c: Plan A forward stub; still listed in components/ui/CMakeLists.txt
 cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /Fe:"%HERE%\box3_sim.exe" /Fo:"%HERE%\obj\\" ^
    /Fm:"%HERE%\box3_sim.map" /Fd:"%HERE%\box3_sim.pdb" /DEBUG ^
