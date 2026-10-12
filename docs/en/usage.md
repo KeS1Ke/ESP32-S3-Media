@@ -45,14 +45,14 @@ Recommended order: Plans is always the **last** tile. The menu opens `PAGE_PLANS
 
 ### Usage detail (`ui_usage.c` @ `31473a0`)
 
-- Status: `Online · updated` / `Offline · cache` / `Offline` / `No key` / `Auth failed` / `Forbidden`
+- Status: `Online - updated` / `Offline - cache` / `Offline` / `No key` / `Auth failed` / `Forbidden`
 - Three windows: Rolling (5h) / Weekly / Monthly — `%`, 6 px bar, `resetsAt` (`--` / `—` when empty)
 - Bottom: **Refresh** (primary; 5 s cooldown) · **Set key** · **Clear**
 - Toasts: `Refreshing…` / `Updated` / `Key via SoftAP (TODO)` / `Key cleared`, etc.
 - Footnote: `Key stored on device · never shown in full`
 - Back → Plans → menu
 
-Landscape window strip ~42 px tall, portrait ~48; button width `(content_w - 16) / 3`.
+Landscape window strip ~32 px tall (`btn_y=-32`), portrait ~48; button width `(content_w - 16) / 3`.
 
 ## Component `plan_monitor`
 
