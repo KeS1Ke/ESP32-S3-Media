@@ -31,9 +31,9 @@ static const char *orientation_name(board_orient_t orientation)
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Menu:    touch only; physical keys are ignored.
             Home/Settings: K0=back
-   Wi-Fi:   K0 short=confirm (fires on release, only if not long), K0 long=back
-            (closes the keyboard first; ui_wifi_key_back() true = consumed),
-            K1=previous row, K2=next row */
+   Wi-Fi:   K0 short=Set up/Stop toggle or activate selected (fires on release,
+            only if not long), K0 long=back to menu (AP stays up),
+            K1/K2=move between Set up and Forget (design v2.0 §5) */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -98,7 +98,7 @@ static bool keys_long(board_key_t key)
     if (ui_page == PAGE_WIFI) {
         /* Confirm-non-long: once this fires, the release does not confirm. */
         if (key == BOARD_KEY_K0) {
-            if (!ui_wifi_key_back()) keys_go_menu();
+            keys_go_menu();
             return true;
         }
         return false;
