@@ -1,5 +1,5 @@
 idf_component_register(SRCS "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" "src/ui_home.c"
-                            "src/ui_gallery.c" "src/ui_audio.c" "src/ui_settings.c" "src/ui_shell.c"
+                            "src/ui_gallery.c" "src/ui_audio.c" "src/ui_camera.c" "src/ui_settings.c" "src/ui_shell.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
                        REQUIRES lvgl board media esp_lcd esp_timer esp_psram freertos
@@ -10,6 +10,7 @@ idf_component_register(SRCS "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" 
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-home.rgb565a8"
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-gallery.rgb565a8"
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-audio.rgb565a8"
+                                    "${CMAKE_SOURCE_DIR}/assets/icons/icon-camera.rgb565a8"
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-settings.rgb565a8")
 
 # LVGL draws every page through a per-pixel software renderer, and the project's

@@ -14,12 +14,12 @@ from sim_paths import firmware_root
 HERE = Path(__file__).resolve().parent
 ASSETS = firmware_root() / "assets"
 
-# The menu icons, in the order ui_menu.c binds them: one 66x66 RGB565A8 blob each
+# The five menu icons, in the order ui_menu.c binds them: one 66x66 RGB565A8 blob each
 # (66*66*2 bytes of colour, then 66*66 bytes of alpha), made by
 # assets/icons/make_icons.py.
 ICON_EDGE = 66
 ICON_BYTES = ICON_EDGE * ICON_EDGE * 3
-ICONS = ("home", "gallery", "audio", "settings")
+ICONS = ("home", "gallery", "audio", "camera", "settings")
 
 PAIRS = [
     ("jp16_bin", firmware_root() / "components" / "media" / "third_party" / "font" / "jp16.bin", 272420),

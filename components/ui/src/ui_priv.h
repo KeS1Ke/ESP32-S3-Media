@@ -24,7 +24,14 @@
 #define LV_OPA_85 217
 #endif
 
-typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } ui_page_t;
+typedef enum {
+    PAGE_MENU,
+    PAGE_HOME,
+    PAGE_GALLERY,
+    PAGE_AUDIO,
+    PAGE_SETTINGS,
+    PAGE_CAMERA  /* appended so ids 0..4 stay stable for frame.bin */
+} ui_page_t;
 
 /* Design tokens — ink paper + one warm accent (editorial, not glass / not navy flat).
    Near-white panels, charcoal type, terracotta accent (or cool teal via Settings). */
@@ -68,8 +75,8 @@ typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } u
 #define UI_AUDIO_REFRESH_MS 40
 
 extern lv_display_t *ui_display;
-extern lv_obj_t *ui_menu_buttons[4];
-extern lv_obj_t *ui_menu_icons[4];
+extern lv_obj_t *ui_menu_buttons[5];
+extern lv_obj_t *ui_menu_icons[5];
 extern board_orient_t ui_orientation;
 extern int ui_screen_w;
 extern int ui_screen_h;
@@ -119,6 +126,7 @@ extern int ui_audio_shown_state;
 extern int ui_gallery_button_mode;
 extern lv_obj_t *ui_settings_auto_switch;
 extern lv_timer_t *ui_home_timer;
+extern lv_timer_t *ui_camera_timer;
 extern lv_obj_t *ui_home_labels[4];
 extern lv_obj_t *ui_home_titles[4];
 extern bool ui_rebuild_requested;
@@ -133,7 +141,7 @@ extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];
 extern const uint8_t _binary_school_240x320_rgb565_end[];
 
-/* The four menu icons are one size and one format: 66x66 RGB565A8 blobs made by
+/* The five menu icons are one size and one format: 66x66 RGB565A8 blobs made by
    assets/icons/make_icons.py (66*66*2 bytes of colour, then 66*66 bytes of
    alpha). The blob holds a 56 px app tile plus 5 px of room for its baked drop
    shadow. Swapping the art means rerunning that script and keeping this edge
@@ -147,6 +155,8 @@ extern const uint8_t _binary_icon_gallery_rgb565a8_start[];
 extern const uint8_t _binary_icon_gallery_rgb565a8_end[];
 extern const uint8_t _binary_icon_audio_rgb565a8_start[];
 extern const uint8_t _binary_icon_audio_rgb565a8_end[];
+extern const uint8_t _binary_icon_camera_rgb565a8_start[];
+extern const uint8_t _binary_icon_camera_rgb565a8_end[];
 extern const uint8_t _binary_icon_settings_rgb565a8_start[];
 extern const uint8_t _binary_icon_settings_rgb565a8_end[];
 
@@ -184,6 +194,14 @@ void ui_create_home(void);
 void ui_create_gallery(void);
 void ui_gallery_apply_scale(void);
 void ui_create_audio(void);
+void ui_create_camera(void);
 void ui_create_settings(void);
+/* Create dispatch for inner pages (incl. PAGE_CAMERA). ui_shell should call this
+   from ui_show_page() instead of an in-file switch — Sanya owns open/close keys. */
+void ui_create_for_page(ui_page_t page);
+/* Capture feedback hook for Sanya's K0 short: bump shot counter + 150 ms flash. */
+void ui_camera_on_captured(void);
+void ui_camera_toggle_review(void);
+void ui_camera_cycle_fit(void);
 void ui_show_page(void);
 void ui_refresh_media(lv_timer_t *timer);

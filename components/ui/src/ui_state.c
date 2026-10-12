@@ -1,8 +1,8 @@
 #include "ui_priv.h"
 
 lv_display_t *ui_display;
-lv_obj_t *ui_menu_buttons[4];
-lv_obj_t *ui_menu_icons[4];
+lv_obj_t *ui_menu_buttons[5];
+lv_obj_t *ui_menu_icons[5];
 board_orient_t ui_orientation = BOARD_ORIENT_LANDSCAPE;
 int ui_screen_w = BOARD_LCD_WIDTH;
 int ui_screen_h = BOARD_LCD_HEIGHT;
@@ -49,6 +49,20 @@ int ui_audio_shown_state = -1;
 int ui_gallery_button_mode = -1;
 lv_obj_t *ui_settings_auto_switch;
 lv_timer_t *ui_home_timer;
+lv_timer_t *ui_camera_timer;
 lv_obj_t *ui_home_labels[4];
 lv_obj_t *ui_home_titles[4];
 bool ui_rebuild_requested;
+
+void ui_create_for_page(ui_page_t page)
+{
+    switch (page) {
+    case PAGE_HOME: ui_create_home(); break;
+    case PAGE_GALLERY: ui_create_gallery(); break;
+    case PAGE_AUDIO: ui_create_audio(); break;
+    case PAGE_CAMERA: ui_create_camera(); break;
+    case PAGE_SETTINGS: ui_create_settings(); break;
+    case PAGE_MENU:
+    default: break;
+    }
+}
