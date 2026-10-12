@@ -154,15 +154,6 @@ static void handle_command(char *line)
         } else if (strcmp(sub, "seed") == 0) host_wifi_prov_seed((unsigned)strtoul(rest, NULL, 10));
         else if (strcmp(sub, "clock") == 0) host_wifi_clock_advance(atoi(rest[0] == '+' ? rest + 1 : rest));
         else if (strcmp(sub, "enable") == 0) wifi_set_enabled(atoi(rest) != 0);
-        else if (strcmp(sub, "connect") == 0) {
-            char ssid[33] = { 0 }, pass[65] = { 0 };
-            int save = 1;
-            if (sscanf(rest, "%32s %64s %d", ssid, pass, &save) >= 1) {
-                if (strcmp(pass, "-") == 0) pass[0] = 0;
-                wifi_connect(ssid, pass, save != 0);
-            }
-            memset(pass, 0, sizeof(pass));
-        }
     } else if (strcmp(verb, "quit") == 0) {
         host_sim_request_quit();
     }

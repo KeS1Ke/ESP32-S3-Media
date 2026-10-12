@@ -61,7 +61,6 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | `wifi prov start\|stop` | `wifi prov start` | `wifi_prov_start()` / `wifi_prov_stop()`：开/关模拟 SoftAP 与本机门户 `http://127.0.0.1:8732/` |
 | `wifi prov seed <n>`（别名 `wifi seed <n>`） | `wifi prov seed 7` | 固定随机数，下次 `prov start` 生成的 AP 密码 / token 可复现 |
 | `wifi clock +<s>` | `wifi clock +301` | 把配网计时钟拨快 s 秒（测 5 分钟超时） |
-| `wifi connect <ssid> <pass\|-> [save]` | `wifi connect Lab - 0` | 仅 harness：调 `wifi_connect`（`-` = 开放网络，save 默认 1）。**密码会以明文出现在 events.jsonl**，只用测试密码 |
 | `wifi status` | `wifi status` | 把状态快照写到 `wifi_status.json`（state/ssid/rssi/ip/seq/扫描列表 + prov{state, ap_ssid, ap_pass_len, target_ssid, seconds_left, clients, portal_open}，**不含任何密码与 token**） |
 | `quit` | `quit` | 让模拟器退出（正常结束） |
 
