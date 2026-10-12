@@ -68,7 +68,7 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 
 ## HAL notes
 
-- The public header `components/camera/include/camera.h` is frozen: 320×240 little-endian RGB565 preview, double-buffered, `camera_grab` / `camera_release` must pair. Its comment still lists a `"uvc"` backend name; that is a frozen leftover — this firmware has no UVC backend.
+- The public header `components/camera/include/camera.h` is frozen: 320×240 little-endian RGB565 preview, double-buffered, `camera_grab` / `camera_release` must pair. A GC0308 capture returns an RGB565 copy (`is_jpeg=false`), which the upper layer encodes to JPEG. When picking the next `IMG_NNNN` number, old `.bmp` files in DCIM are counted too so new photos never collide with earlier BMP numbers (intentional).
 - DVP backend `camera_dvp.c`: `camera_info()` reports `backend = "dvp"`. esp32-camera delivers big-endian RGB565; the HAL byte-swaps every pixel before handing it to the UI.
 - Kconfig: DVP (GC0308) by default; `NONE` always reports no device.
 - Host backends are chosen with `BX3_CAM` (`host-pattern` / `host-file` / `host-v4l2`), see the [simulator README](../../simulator/README.md).
