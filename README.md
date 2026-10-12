@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. A fifth **Camera** page (UVC preview via BOX-3-DOCK) is designed — see [Camera](docs/en/camera.md); HAL is landing, full UX not yet accepted. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 | Audio (CD-player page) | Main menu | Gallery |
 | --- | --- | --- |
@@ -39,13 +39,14 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Framework](docs/en/framework.md) · [中文](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
 | 2 | [Board](docs/en/board.md) · [中文](docs/板级.md) | I²C, AW9523, pin map, power-up order |
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
-| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the four pages |
+| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the pages (Camera cross-linked) |
+| 2 | [Camera](docs/en/camera.md) · [中文](docs/摄像头.md) | Camera page contract: UVC preview, keys, DCIM save, Gallery second root (HAL landing; UX not yet accepted) |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera and the ES7210 microphone, neither of which is in the current boot chain. The chain covers the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). The GC0308 camera module notes there are **reference-only** (not routed as the BOX-3 capture path and not in the boot chain). The planned camera path is **UVC over BOX-3-DOCK USB-A**, not GC0308 / `esp32-camera` — see [Camera](docs/en/camera.md) and [Board · Camera and DOCK](docs/en/board.md#camera-and-dock). The ES7210 microphone is likewise not in the current boot chain. The chain today covers the display, touch, accelerometer, SD card and speaker.
 
 ## Build and flash
 
@@ -91,3 +92,7 @@ Two things are outside that grant and are documented separately in
 - the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, while
   the menu icons (Apache-2.0 Material Symbols) and the vinyl disc are produced by scripts under
   `assets/`.
+
+When the Camera UVC path is enabled it will also pull registry components whose licences are recorded
+in the same file (`usb_host_uvc` Apache-2.0; `esp_new_jpeg` Espressif MIT, product-scoped — verified
+2026-10-12).

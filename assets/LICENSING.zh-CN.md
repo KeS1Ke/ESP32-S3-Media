@@ -2,10 +2,11 @@
 
 本仓库**自己的源码**采用 MIT 许可证，见 [`../LICENSE`](../LICENSE)。
 
-另有三类内容**不在**这份 MIT 授权范围内，单独列在这里：
+另有四类内容**不在**这份 MIT 授权范围内，单独列在这里：
 
 - `components/media/third_party/` 下**随仓库携带的第三方源码**——各自保留自己的宽松许可
   （全部是公有领域或 MIT 类，因此与 MIT 兼容）；
+- Camera UVC 路径**计划拉取的 ESP 组件注册表依赖**（当前未进树；启用时由 `idf_component.yml` 拉取）——见下节；
 - 随固件与 SD 卡一起分发的**点阵字库**；
 - **图像素材**——一张 CC BY 3.0 插画（图库占位）带署名要求、一张用户提供并授权纳入本仓库的主菜单壁纸（非 CC），另有两套是我们自己生成的、无需署名。
 
@@ -26,6 +27,23 @@
 
 `pngle` 自带一份 `miniz`。本工程重命名了 `tinfl`/`mz_*` 符号，使 pngle 绑定到此处随源码编译的那一份、
 而不是第二份副本。这个重命名是唯一的本地修改。
+
+
+## 计划中的 Camera 组件（ESP 组件注册表）
+
+已于 **2026-10-12** 对照 [ESP Component Registry](https://components.espressif.com/) 核对。
+这些组件**未以源码形式 vendoring 进本仓库**；版本钉在 `components/camera/idf_component.yml`
+（`usb_host_uvc ^2.6.0`、`esp_new_jpeg ^1.0.2`），camera 组件进入构建图时由 IDF 组件管理器拉取。
+设计稿里原先写的「Apache-2.0，需核对」不能当作两个包的最终结论——二者许可不同。
+
+| 组件 | 注册表许可 | 与本项目 MIT 的兼容性 |
+| --- | --- | --- |
+| [`espressif/usb_host_uvc`](https://components.espressif.com/components/espressif/usb_host_uvc)（如 v2.6.0） | **Apache-2.0** | 在保留版权与 NOTICE 义务的前提下兼容。 |
+| [`espressif/esp_new_jpeg`](https://components.espressif.com/components/espressif/esp_new_jpeg)（如 v1.0.2） | **ESPRESSIF MIT License**（产品限定）——**不是** Apache-2.0，也**不是**无限制的通用 MIT | 仅在用于 **Espressif Systems 产品**时免费；所有副本或实质性部分须保留版权与许可声明。对本 BOX-3 固件（ESP32-S3）可用。**不要**把它写成无限制的 Apache-2.0 或通用 MIT。 |
+
+树内 JPEG 解码回退仍是 `components/media/third_party/tjpgd/` 下 ChaN 的 TJpgDec（见上表）；该路径不拉取 `esp_new_jpeg`。
+
+固件文档：[`docs/摄像头.md`](../docs/摄像头.md)、[`docs/板级.md`](../docs/板级.md#摄像头与-dock)。
 
 ## 点阵字库
 

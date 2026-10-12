@@ -48,6 +48,18 @@ Once configured it prints a three-line register snapshot (`AW9523 P0/P1/misc`). 
 
 The switch for the NS4150B amplifier is P0_5 on port 0, and is left to the audio initialisation so that this step does not rewrite the other bits of port 0.
 
+
+## Camera and DOCK
+
+> Design note (2026-10-12). UX contract: [Camera](camera.md); licences: [`assets/LICENSING.md`](../../assets/LICENSING.md).
+
+- **The BOX-3 main unit has no camera and no DVP connector.** The ESP32-S3 SoC has LCD_CAM / DVP, but those pins are not routed on this board. Official references: [esp-box hardware overview for BOX-3](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md), [esp-board-manager · ESP32-S3-BOX-3](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_box_3.html).
+- **BOX-3-SENSOR likewise has no camera** (temp/humidity, IR, radar, 18650, microSD).
+- **Official capture path:** the BOX-3-DOCK **USB Type-A** port, labelled "USB camera (maximum 720P)" — a **UVC** camera on the ESP32-S3 **USB-OTG host**, **not** GC0308 / `esp32-camera`. The GC0308 / J8 module notes in the Components handbook belong to other reference material; they are **not** in this firmware's boot chain and are not the default backend.
+- **Planned software backends:** `espressif/usb_host_uvc`; frames are usually MJPEG, decoded to RGB565 with `espressif/esp_new_jpeg` (or the in-tree tjpgd, slower). Components arrive via `idf_component.yml` when camera UVC is enabled — not vendored in-tree today.
+- **Caveat:** while acting as USB host, the OTG pins **GPIO19/20** are unavailable to USB-Serial-JTAG — console / flashing over that Type-C needs care (another port, external UART, or unplug UVC before flashing).
+- **DVP / esp32-camera:** only if someone hand-wires a DVP sensor to the DOCK Pmod GPIOs; there are not enough pins for 8-bit DVP plus clocks without giving up other peripherals — **not recommended**. Keep at most an optional Kconfig backend stub (off by default).
+
 ## Code
 
 - `components/board/include/board.h`
