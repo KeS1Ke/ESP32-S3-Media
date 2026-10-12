@@ -5,15 +5,16 @@
  *    de-duplicated by SSID, sorted by RSSI, capped at WIFI_SIM_MAX_SCAN (20);
  *  - wifi_scan_start() is async (~600 ms); while CONNECTED a scan keeps the
  *    state CONNECTED and only bumps wifi_status_seq() when it finishes;
- *  - wifi_connect(): 800 ms delay; password "wrong" (or unknown SSID / empty
+ *  - wifi_connect(): 800 ms delay; password "wrong" / "...wrong" (or unknown SSID / empty
  *    password on a secure AP) -> WIFI_ST_FAILED for never-connected creds;
  *  - `wifi drop` -> CONNECTING, reconnect with back-off 1 s doubling to 60 s,
  *    forever for saved / previously working credentials;
  *  - simulated NVS (namespace box3_wifi) in <sim dir>/nvs_box3_wifi.txt; the
  *    password is stored XOR-obfuscated + hex ("pass_obf="), never plaintext.
  *    QC: this is obfuscation, not encryption (same as real NVS w/o encryption);
- *  - wifi_init() does NOT read wifi.txt; wifi_import_cfgfile() is a stub
- *    (SD provisioning dropped, SoftAP v2 pending) returning ESP_ERR_NOT_FOUND;
+ *  - v2 (design §7/§10): no wifi.txt; wifi_init() with no NVS creds starts
+ *    provisioning. wifi_prov_start() runs a real local HTTP portal on
+ *    127.0.0.1:8732 (no DNS hijack on the host) -- see host_wifi_portal.c;
  *  - status.ip is network byte order; passwords appear only as *** in logs. */
 #include <ctype.h>
 #include <stdbool.h>
@@ -61,7 +62,15 @@ static int s_retries;
 static int s_backoff;
 static HANDLE s_thread;
 
-static void bump(void) { InterlockedIncrement(&s_seq); }
+void host_wifi_bump(void) { InterlockedIncrement(&s_seq); }
+static void bump(void) { host_wifi_bump(); }
+
+/* Simulated auth failure: "wrong", or (portal needs 8-63 chars) anything ending in "wrong". */
+static bool host_wifi_pass_is_wrong(const char *p)
+{
+    size_t n = strlen(p);
+    return n >= 5 && strcmp(p + n - 5, "wrong") == 0;
+}
 
 static void st_set(wifi_state_t st, const char *ssid, int8_t rssi, uint32_t ip)
 {
@@ -277,7 +286,7 @@ static void schedule_retry_locked(void)
 static void resolve_attempt_locked(void)
 {
     const wifi_ap_t *ap = find_ap_locked(s_ssid);
-    bool auth_ok = ap && strcmp(s_pass, "wrong") != 0 && !(ap->secure && !s_pass[0]);
+    bool auth_ok = ap && !host_wifi_pass_is_wrong(s_pass) && !(ap->secure && !s_pass[0]);
     if (auth_ok) {
         s_attempting = false;
         s_known_good = true;
@@ -288,7 +297,7 @@ static void resolve_attempt_locked(void)
         return;
     }
     const bool bad_pass = ap != NULL; /* AP present but auth failed */
-    if (s_known_good && !(bad_pass && strcmp(s_pass, "wrong") == 0)) {
+    if (s_known_good && !(bad_pass && host_wifi_pass_is_wrong(s_pass))) {
         schedule_retry_locked();
         return;
     }
@@ -300,6 +309,9 @@ static void resolve_attempt_locked(void)
     st_set(WIFI_ST_FAILED, s_ssid, 0, 0);
     printf("wifi: connect \"%s\" FAILED (%s)\n", s_ssid, bad_pass ? "auth" : "no AP");
 }
+
+void host_wifi_prov_tick(void);
+void host_wifi_portal_init(void);
 
 static DWORD WINAPI wifi_proc(LPVOID arg)
 {
@@ -324,6 +336,7 @@ static DWORD WINAPI wifi_proc(LPVOID arg)
             if (s_enabled && s_attempting) resolve_attempt_locked();
         }
         LeaveCriticalSection(&s_lock);
+        host_wifi_prov_tick();
         Sleep(20);
     }
     return 0;
@@ -354,15 +367,21 @@ esp_err_t wifi_init(void)
     host_wifi_set_aps(env && *env ? env : path);
     EnterCriticalSection(&s_lock);
     st_set(WIFI_ST_IDLE, "", 0, 0);
-    char ssid[33], pass[65];
+    char ssid[33] = "", pass[65] = "";
     if (store_load(ssid, pass)) {
         printf("wifi: NVS box3_wifi has \"%s\" (pass=***), auto-connect\n", ssid);
         start_connect_locked(ssid, pass);
         s_known_good = true;
     }
+    const bool have = ssid[0] != 0 && store_load(ssid, pass);
     zero(pass, sizeof(pass));
     LeaveCriticalSection(&s_lock);
     s_thread = CreateThread(NULL, 0, wifi_proc, NULL, 0, NULL);
+    host_wifi_portal_init();
+    if (!have) {
+        printf("wifi: no stored credentials -> provisioning\n");
+        wifi_prov_start();
+    }
     return s_thread ? ESP_OK : ESP_FAIL;
 }
 
@@ -453,10 +472,6 @@ esp_err_t wifi_forget(void)
     return ESP_OK;
 }
 
-/* SD wifi.txt provisioning dropped by the commander (SoftAP v2 pending): kept
-   only as a stub so the frozen wifi.h v1.0 links. Never touches the card. */
-esp_err_t wifi_import_cfgfile(void) { return ESP_ERR_NOT_FOUND; }
-
 void wifi_get_status(wifi_status_t *out)
 {
     if (!out) return;
@@ -505,6 +520,7 @@ int host_wifi_bars(const wifi_status_t *st)
 }
 
 /* `wifi status`: <sim dir>/wifi_status.json, never contains the password. */
+int host_wifi_portal_open(void);
 void host_wifi_dump_status(void)
 {
     wifi_status_t st;
@@ -521,7 +537,50 @@ void host_wifi_dump_status(void)
             (int)st.state, st.ssid, st.rssi, ip[0], ip[1], ip[2], ip[3], (unsigned)st.ip, (unsigned)wifi_status_seq());
     for (int i = 0; i < n; i++)
         fprintf(f, "%s{\"ssid\":\"%s\",\"rssi\":%d,\"secure\":%d}", i ? "," : "", aps[i].ssid, aps[i].rssi, aps[i].secure);
-    fprintf(f, "]}\n");
+    wifi_prov_status_t ps;
+    wifi_prov_get_status(&ps);
+    /* ap_pass is screen-only: never written to files */
+    fprintf(f, "],\"prov\":{\"state\":%d,\"ap_ssid\":\"%s\",\"ap_pass_len\":%u,\"target_ssid\":\"%s\",\"seconds_left\":%u,\"clients\":%u,\"portal_open\":%d}}\n",
+            (int)ps.state, ps.ap_ssid, (unsigned)strlen(ps.ap_pass), ps.target_ssid, (unsigned)ps.seconds_left,
+            (unsigned)ps.clients, host_wifi_portal_open());
     fclose(f);
     MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
+}
+
+/* ---------- helpers for host_wifi_portal.c ---------- */
+/* Simulated portal attempt: 1 = auth ok, 0 = wrong password, -1 = AP not found. */
+int host_wifi_probe_creds(const char *ssid, const char *pass)
+{
+    EnterCriticalSection(&s_lock);
+    const wifi_ap_t *ap = find_ap_locked(ssid);
+    int r = !ap ? -1 : (!host_wifi_pass_is_wrong(pass) && !(ap->secure && !pass[0])) ? 1 : 0;
+    LeaveCriticalSection(&s_lock);
+    return r;
+}
+
+/* Portal success: save to NVS and switch STA to the new network (APSTA kept the old one until now). */
+void host_wifi_adopt(const char *ssid, const char *pass)
+{
+    EnterCriticalSection(&s_lock);
+    store_save(ssid, pass);
+    snprintf(s_ssid, sizeof(s_ssid), "%s", ssid);
+    snprintf(s_pass, sizeof(s_pass), "%s", pass);
+    s_have_target = true;
+    s_known_good = true;
+    s_attempting = false;
+    s_retries = 0;
+    s_backoff = BACKOFF_MIN_MS;
+    const wifi_ap_t *ap = find_ap_locked(ssid);
+    st_set(WIFI_ST_CONNECTED, ssid, ap ? ap->rssi : -60, fake_ip(ssid));
+    LeaveCriticalSection(&s_lock);
+    printf("wifi: portal creds for \"%s\" (pass=***) saved to NVS, connected\n", ssid);
+}
+
+int host_wifi_ap_snapshot(wifi_ap_t *out, int max)
+{
+    EnterCriticalSection(&s_lock);
+    int n = s_ap_count < max ? s_ap_count : max;
+    memcpy(out, s_aps, sizeof(*out) * (size_t)n);
+    LeaveCriticalSection(&s_lock);
+    return n;
 }

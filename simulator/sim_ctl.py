@@ -15,7 +15,10 @@ Usage:
   python sim_ctl.py wifi aps <json|file>  # replace fake AP table (inline JSON array or path)
   python sim_ctl.py wifi drop             # simulate link loss (auto-reconnects)
   python sim_ctl.py wifi rssi <n>         # set RSSI of the current AP
-  python sim_ctl.py wifi scan|status|forget|import|enable <0|1>   # sim-only drivers
+  python sim_ctl.py wifi scan|status|forget|enable <0|1>   # sim-only drivers
+  python sim_ctl.py wifi prov start|stop  # SoftAP portal on http://127.0.0.1:8732/
+  python sim_ctl.py wifi prov seed <n>    # fix the RNG (AP password / token) for the next start
+  python sim_ctl.py wifi clock +<s>       # fast-forward the provisioning timeout clock
   python sim_ctl.py quit                  # stop the simulator
 """
 import json
@@ -30,6 +33,7 @@ EVENTS = HERE / "events.jsonl"
 
 MAGIC = b"BX3F"
 PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings", 5: "wifi"}
+PROV_STATES = {0: "off", 1: "waiting", 2: "client", 3: "connecting", 4: "done", 5: "failed", 6: "timeout"}
 WIFI_STATES = {0: "off", 1: "idle", 2: "scanning", 3: "connecting", 4: "connected", 5: "failed"}
 ORIENTS = {0: "landscape", 1: "portrait", 2: "landscape-inv", 3: "portrait-inv"}
 MODES = {0: "pics", 1: "video", 2: "text"}
@@ -48,6 +52,7 @@ def read_frame() -> tuple[dict, bytes]:
             "w": w, "h": h, "seq": seq, "page": PAGES.get(page, page), "orientation": ORIENTS.get(orient, orient),
             "sd": bool(flags & 1), "speaker": bool(flags & 2), "mode": MODES.get(mode, mode),
             "wifi": WIFI_STATES.get((flags >> 2) & 7, (flags >> 2) & 7), "wifi_bars": (flags >> 5) & 3,
+            "prov": PROV_STATES.get((flags >> 7) & 7, (flags >> 7) & 7),
         },
         data[32:],
     )
@@ -119,7 +124,13 @@ def main() -> int:
             send(f"wifi rssi {int(argv[2])}")
         elif sub == "enable" and len(argv) == 3:
             send(f"wifi enable {int(argv[2])}")
-        elif sub in ("drop", "scan", "forget", "import"):
+        elif sub == "prov" and len(argv) >= 3 and argv[2] in ("start", "stop"):
+            send(f"wifi prov {argv[2]}")
+        elif sub == "prov" and len(argv) == 4 and argv[2] == "seed":
+            send(f"wifi prov seed {int(argv[3])}")
+        elif sub == "clock" and len(argv) == 3:
+            send(f"wifi clock +{int(argv[2].lstrip('+'))}")
+        elif sub in ("drop", "scan", "forget"):
             send(f"wifi {sub}")
         elif sub == "status":
             out = HERE / "wifi_status.json"

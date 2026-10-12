@@ -98,7 +98,7 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"%ROOT%\components\media\third_party\font" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
    "%HERE%\host\host_audio.c" ^
-   "%HERE%\host\host_platform.c" "%HERE%\host\host_wifi.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
+   "%HERE%\host\host_platform.c" "%HERE%\host\host_wifi.c" "%HERE%\host\host_wifi_portal.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^

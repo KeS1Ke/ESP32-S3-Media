@@ -58,3 +58,5 @@ int host_wifi_set_aps(const char *json_or_path); /* entries, or -1 */
 void host_wifi_drop(void);
 void host_wifi_set_rssi(int rssi);
 void host_wifi_dump_status(void);
+void host_wifi_prov_seed(unsigned n);
+void host_wifi_clock_advance(int seconds);

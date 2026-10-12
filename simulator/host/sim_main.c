@@ -52,6 +52,10 @@ void host_sim_status(int *page, int *orientation, int *mode, int *flags)
         wifi_get_status(&ws);
         bits |= ((int)ws.state & 7) << 2;
         bits |= (host_wifi_bars(&ws) & 3) << 5;
+        /* v1.2: bits 7-9 wifi_prov_state_t */
+        wifi_prov_status_t ps;
+        wifi_prov_get_status(&ps);
+        bits |= ((int)ps.state & 7) << 7;
         *flags = bits;
     }
 }
@@ -139,7 +143,16 @@ static void handle_command(char *line)
         else if (strcmp(sub, "scan") == 0) wifi_scan_start();
         else if (strcmp(sub, "status") == 0) host_wifi_dump_status();
         else if (strcmp(sub, "forget") == 0) wifi_forget();
-        else if (strcmp(sub, "import") == 0) printf("wifi: import -> %s\n", esp_err_to_name(wifi_import_cfgfile()));
+        else if (strcmp(sub, "prov") == 0) {
+            char act[16] = { 0 };
+            unsigned n = 0;
+            if (sscanf(rest, "%15s %u", act, &n) >= 1) {
+                if (strcmp(act, "start") == 0) wifi_prov_start();
+                else if (strcmp(act, "stop") == 0) wifi_prov_stop();
+                else if (strcmp(act, "seed") == 0) host_wifi_prov_seed(n);
+            }
+        } else if (strcmp(sub, "seed") == 0) host_wifi_prov_seed((unsigned)strtoul(rest, NULL, 10));
+        else if (strcmp(sub, "clock") == 0) host_wifi_clock_advance(atoi(rest[0] == '+' ? rest + 1 : rest));
         else if (strcmp(sub, "enable") == 0) wifi_set_enabled(atoi(rest) != 0);
         else if (strcmp(sub, "connect") == 0) {
             char ssid[33] = { 0 }, pass[65] = { 0 };
@@ -265,8 +278,8 @@ int main(int argc, char **argv)
     board_init();
     printf("box3_sim: media_start\n");
     media_start(NULL, NULL);
-    /* main.c calls wifi_init() after media (SD mounted); wifi.txt import is the
-       shell's job, not wifi_init()'s. */
+    /* main.c calls wifi_init() after media; with no saved credentials it starts
+       SoftAP provisioning (wifi.h v2). */
     printf("box3_sim: wifi_init\n");
     wifi_init();
     printf("box3_sim: ui_start\n");

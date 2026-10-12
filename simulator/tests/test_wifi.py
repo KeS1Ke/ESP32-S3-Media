@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Wi-Fi acceptance harness (ESP32-BOX3-wifi-design.md §4) for box3_sim.
+"""Wi-Fi v2 acceptance harness (ESP32-BOX3-wifi-design.md v2.0 §10) for box3_sim.
 
-Drives host_wifi.c through sim commands (`wifi aps/scan/connect/drop/rssi/
-import/forget/status`) and checks frame.bin flags (PROTOCOL v1.1: bits 2-4
-wifi state, bits 5-6 bars) plus wifi_status.json. Steps that need the Wi-Fi
-page / on-screen keyboard are SKIPped with a reason, never faked.
+STA side is driven through sim commands (`wifi aps/drop/rssi/scan/status`),
+provisioning through the real local portal on 127.0.0.1:8732 and
+`wifi prov start|stop|seed`, `wifi clock +<s>`. frame.bin flags (PROTOCOL
+v1.2): bits 2-4 STA state, 5-6 bars, 7-9 prov state.
 
+The SoftAP password / token are never printed by this harness; it predicts
+them from the seeded RNG only to grep every output file for leaks.
 Run exclusively: python3 tests/test_wifi.py   (needs ../box3_sim built)
-Test passwords are dummies; they appear in events.jsonl by design.
 """
 from __future__ import annotations
 
+import http.client as httpc
 import json
-import os
+import re
 import struct
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,17 +32,37 @@ STATUS = SIM / "wifi_status.json"
 NVS = SIM / "nvs_box3_wifi.txt"
 SDCARD = SIM / "sdcard"
 LOG = SIM / "test_wifi_sim.log"
+PORT = 8732
+HOST = f"127.0.0.1:{PORT}"
 
-OFF, IDLE, SCANNING, CONNECTING, CONNECTED, FAILED = range(6)
-NAMES = ["OFF", "IDLE", "SCANNING", "CONNECTING", "CONNECTED", "FAILED"]
-SECRET = "s3cr3t-Pw!"
+IDLE, SCANNING, CONNECTING, CONNECTED, FAILED = 1, 2, 3, 4, 5
+P_OFF, P_WAIT, P_CLIENT, P_CONN, P_DONE, P_FAIL, P_TIMEOUT = range(7)
+STA_PASS = "Witch501-pass"
+SEEDS = [11, 22, 33, 44]
 
 results: list[tuple[str, str, str]] = []
+secrets: set[str] = {STA_PASS}
 
 
 def record(step, status, detail=""):
     results.append((step, status, detail))
     print(f"[{status}] {step}" + (f" — {detail}" if detail else ""), flush=True)
+
+
+# ---- RNG mirror of host_wifi_portal.c (only to know what must never leak) ----
+ALPHA = "23456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ"
+M64 = (1 << 64) - 1
+
+
+def predict(seed):
+    s = (0x9E3779B97F4A7C15 ^ seed) & M64 or 1
+    def rnd():
+        nonlocal s
+        s ^= (s << 13) & M64; s ^= s >> 7; s ^= (s << 17) & M64
+        return (s >> 16) & 0xFFFFFFFF
+    pw = "".join(ALPHA[rnd() % len(ALPHA)] for _ in range(8))
+    tok = "".join(f"{rnd() & 0xff:02x}" for _ in range(16))
+    return pw, tok
 
 
 def send(line):
@@ -55,14 +78,22 @@ def flags():
     if len(raw) < 32 or raw[:4] != b"BX3F":
         return None
     f = struct.unpack_from("<7I", raw, 4)[5]
-    return {"state": (f >> 2) & 7, "bars": (f >> 5) & 3, "raw": f}
+    return {"sta": (f >> 2) & 7, "bars": (f >> 5) & 3, "prov": (f >> 7) & 7}
+
+
+def wait_flag(key, want, timeout=6.0):
+    end = time.time() + timeout
+    fl = None
+    while time.time() < end:
+        fl = flags()
+        if fl and fl[key] == want:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def status(timeout=3.0):
-    try:
-        STATUS.unlink()
-    except FileNotFoundError:
-        pass
+    STATUS.unlink(missing_ok=True)
     send("wifi status")
     end = time.time() + timeout
     while time.time() < end:
@@ -73,27 +104,73 @@ def status(timeout=3.0):
     return None
 
 
-def wait_state(want, timeout=6.0):
+def http(method, path, body=None, host=HOST, raw_body=None):
+    c = httpc.HTTPConnection("127.0.0.1", PORT, timeout=3)
+    hdrs = {"Host": host}
+    data = raw_body
+    if body is not None:
+        data = urllib.parse.urlencode(body).encode()
+    if data is not None:
+        hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+    c.request(method, path, body=data, headers=hdrs)
+    r = c.getresponse()
+    out = (r.status, dict(r.getheaders()), r.read().decode("utf-8", "replace"))
+    c.close()
+    return out
+
+
+def post_connect(ssid, pw, token, host=HOST):
+    return http("POST", "/connect", {"ssid": ssid, "pass": pw, "token": token}, host=host)
+
+
+def portal_closed_never_202(token, ssid="Strike-Witches-501"):
+    """True if the port is closed or POST /connect does not return 202."""
+    try:
+        code = post_connect(ssid, STA_PASS, token)[0]
+    except OSError:
+        return True, "refused"
+    return code != 202, f"HTTP {code}"
+
+
+def wait_portal(up=True, timeout=4.0):
     end = time.time() + timeout
-    last = None
     while time.time() < end:
-        fl = flags()
-        last = fl
-        if fl and fl["state"] == want:
-            return fl
-        time.sleep(0.05)
-    return last
+        try:
+            http("GET", "/status")
+            ok = True
+        except OSError:
+            ok = False
+        if ok == up:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def get_token():
+    code, _, body = http("GET", "/")
+    m = re.findall(r"[0-9a-f]{32}", body)
+    return code, body, (m[0] if m else None)
+
+
+def wait_status_json(want, timeout=4.0):
+    end = time.time() + timeout
+    st = None
+    while time.time() < end:
+        st = json.loads(http("GET", "/status")[2])
+        if st["state"] == want:
+            return st
+        time.sleep(0.1)
+    return st
 
 
 def launch():
     FRAME.unlink(missing_ok=True)
-    log = open(LOG, "a")
     p = subprocess.Popen([str(EXE), "--dir", str(SIM), "--sdcard", str(SDCARD), "--fps", "30"],
-                         cwd=str(SIM), stdout=log, stderr=subprocess.STDOUT)
+                         cwd=str(SIM), stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
     end = time.time() + 12
     while time.time() < end and flags() is None and p.poll() is None:
         time.sleep(0.1)
-    time.sleep(0.5)  # let pump_events() take its first offset
+    time.sleep(0.6)
     return p
 
 
@@ -111,7 +188,7 @@ def step(name, fn):
         ok, detail = fn()
         record(name, "PASS" if ok else "FAIL", detail)
     except Exception as e:  # noqa: BLE001
-        record(name, "FAIL", f"exception {e!r}")
+        record(name, "FAIL", f"exception {type(e).__name__}: {e}")
 
 
 def main() -> int:
@@ -122,122 +199,235 @@ def main() -> int:
     if others:
         record("0.exclusive", "FAIL", f"another box3_sim is running (pids {others}); not killing it")
         return summary()
+    for s in SEEDS:
+        pw, tok = predict(s)
+        secrets.update({pw, tok})
     NVS.unlink(missing_ok=True)
     LOG.write_text("")
-    EVENTS.write_bytes(b"") if not EVENTS.exists() else None
+    ctx = {}
 
+    # The very first prov start happens inside wifi_init() before we can seed, so
+    # its token is learned from GET / and its AP password is unknown here; restart
+    # it immediately with a seed so every later session is predictable.
     p = launch()
     try:
         def s1():
             fl = flags()
             st = status()
-            return (fl is not None and fl["state"] == IDLE and st and st["state"] == IDLE,
-                    f"boot flags={fl} (no NVS -> IDLE)")
-        step("1.boot IDLE, flags bits 2-4 = wifi state", s1)
+            ok = fl and fl["sta"] == IDLE and fl["prov"] in (P_WAIT, P_CLIENT) and st["prov"]["portal_open"] == 1 \
+                and re.fullmatch(r"BOX3-[0-9A-F]{4}", st["prov"]["ap_ssid"]) and st["prov"]["ap_pass_len"] == 8 \
+                and st["prov"]["seconds_left"] > 290
+            return bool(ok), f"no NVS -> STA IDLE, prov={fl and fl['prov']}, ap={st['prov']['ap_ssid']}, pw len 8"
+        step("1.boot without creds auto-starts provisioning", s1)
 
         def s2():
-            send("wifi scan")
-            fl = wait_state(SCANNING, 2)
-            sawscan = fl and fl["state"] == SCANNING
-            fl2 = wait_state(IDLE, 3)
-            st = status()
-            rs = [a["rssi"] for a in st["scan"]] if st else []
-            return (bool(sawscan and fl2 and fl2["state"] == IDLE and len(rs) >= 2 and rs == sorted(rs, reverse=True)
-                         and len(rs) <= 20),
-                    f"SCANNING seen={bool(sawscan)}, {len(rs)} APs rssi={rs}")
-        step("2.scan async -> list sorted by RSSI (<=20)", s2)
+            code, body, tok0 = get_token()
+            ctx["tok_boot"] = tok0
+            secrets.add(tok0 or "")
+            send(f"wifi prov seed {SEEDS[0]}")
+            send("wifi prov stop")
+            time.sleep(0.3)
+            send("wifi prov start")
+            time.sleep(0.3)
+            code, body, tok = get_token()
+            ctx["tok"] = tok
+            exp = predict(SEEDS[0])[1]
+            ok = code == 200 and tok == exp and "{{TOKEN}}" not in body and tok != tok0
+            src = "portal.html" if "sim fallback" not in body else "built-in fallback page"
+            ctx["served_real"] = "sim fallback" not in body
+            return ok, f"200, token embedded and regenerated per start, {{{{TOKEN}}}} replaced ({src})"
+        step("2.GET / has fresh token per prov start", s2)
 
         def s3():
-            st = status()
-            ap = st["scan"][0]["ssid"]
-            send(f"wifi connect {ap} {SECRET} 1")
-            fl = wait_state(CONNECTING, 1.5)
-            t0 = time.time()
-            fl2 = wait_state(CONNECTED, 4)
-            dt = time.time() - t0
-            st = status()
-            ok = (fl and fl["state"] == CONNECTING and fl2 and fl2["state"] == CONNECTED and fl2["bars"] == 3
-                  and st["ssid"] == ap and st["ip"].startswith("192.168.4.") and 0.4 < dt < 2.5)
-            return ok, f"ssid={st['ssid']} ip={st['ip']} bars={fl2 and fl2['bars']} ~{dt:.2f}s"
-        step("3.pick AP + password -> CONNECTED, status-bar bits (bars=3)", s3)
-
-        record("3b.UI password entry + status-bar glyph pixels", "SKIP",
-               "on-screen keyboard dropped (SoftAP v2 pending); connect driven via `wifi connect`")
+            bad = []
+            for path in ("/generate_204", "/gen_204", "/hotspot-detect.html", "/library/test/success.html",
+                         "/connecttest.txt", "/ncsi.txt", "/redirect", "/canonical.html", "/success.txt", "/nope"):
+                code, h, _ = http("GET", path)
+                if code != 302 or h.get("Location") != "http://192.168.4.1/":
+                    bad.append((path, code))
+            code, h, _ = http("GET", "/", host="evil.example")
+            if code != 302:
+                bad.append(("/ forged host", code))
+            return not bad, f"10 probe/unknown paths + forged-Host GET -> 302 http://192.168.4.1/ bad={bad}"
+        step("3.captive probes 302", s3)
 
         def s4():
+            code, _, body = http("GET", "/scan", host="192.168.4.1")
+            js = json.loads(body)
+            rs = [a["rssi"] for a in js["aps"]]
+            send('wifi aps [{"ssid":"NewOne","rssi":-30,"secure":1}]')
+            time.sleep(0.3)
+            cached = [a["ssid"] for a in json.loads(http("GET", "/scan")[2])["aps"]]
+            send("wifi clock +11")
+            time.sleep(0.2)
+            fresh = [a["ssid"] for a in json.loads(http("GET", "/scan")[2])["aps"]]
+            send("wifi aps wifi_aps.json")
+            send("wifi clock +11")
+            time.sleep(0.3)
+            http("GET", "/scan")
+            ok = code == 200 and js["token"] == ctx["tok"] and rs == sorted(rs, reverse=True) and len(rs) == 6 \
+                and "NewOne" not in cached and fresh == ["NewOne"]
+            return ok, f"Host 192.168.4.1 ok, {len(rs)} APs sorted, token ok, 10 s cache honoured"
+        step("4./scan JSON + 10 s rescan limit", s4)
+
+        def s5():
+            t = ctx["tok"]
+            r_tok = post_connect("Strike-Witches-501", STA_PASS, "0" * 32)[0]
+            r_host = post_connect("Strike-Witches-501", STA_PASS, t, host="evil.example")[0]
+            r_boot = post_connect("Strike-Witches-501", STA_PASS, ctx["tok_boot"])[0]
+            r_big = http("POST", "/connect", raw_body=b"ssid=a&pass=" + b"x" * 300 + b"&token=" + t.encode())[0]
+            c400, _, b400 = post_connect("Strike-Witches-501", "short7!", t)
+            c400b, _, _ = post_connect("", STA_PASS, t)
+            ok = r_tok == 403 and r_host == 403 and r_boot == 403 and r_big == 413 and c400 == 400 \
+                and c400b == 400 and "short7!" not in b400
+            return ok, f"bad token {r_tok}, forged Host {r_host}, old token {r_boot}, 300B body {r_big}, short pass {c400} (not echoed), empty ssid {c400b}"
+        step("5.POST /connect 403/413/400 rules", s5)
+
+        def s6():
+            raw = http("GET", "/status", host="anything")[2]
+            st = json.loads(raw)
+            return ctx["tok"] not in raw and set(st) == {"state", "ip", "reason"}, f"/status={raw} (no Host check, no token)"
+        step("6./status shape, no token", s6)
+
+        # Sim auth-failure trigger: a password ending in "wrong" (the portal's
+        # 8-63 length rule rules out the bare "wrong"); unknown SSID -> no_ap.
+        def s7b():
+            t = ctx["tok"]
+            c1 = post_connect("Romagna-Base", "pass-wrong", t)[0]
+            c_busy = post_connect("Romagna-Base", "whatever123", t)[0]
+            st = wait_status_json("failed", 3)
+            fl_ok = wait_flag("prov", P_FAIL, 2)
+            open_ = wait_portal(True, 1)
+            c2 = post_connect("Ghost-Net", STA_PASS, t)[0]
+            st2 = wait_status_json("failed", 3)
+            time.sleep(0.2)
+            st2 = json.loads(http("GET", "/status")[2])
+            ok = c1 == 202 and c_busy == 409 and st["reason"] == "auth" and fl_ok and open_ and c2 == 202 \
+                and st2["reason"] == "no_ap"
+            return ok, f"202, 409 while connecting, failed/auth, AP still open, unknown SSID -> failed/{st2['reason']}"
+        step("7.wrong password -> FAILED(auth), AP stays open; 409; no_ap", s7b)
+
+        def s8():
+            t = ctx["tok"]
+            c = post_connect("Strike-Witches-501", STA_PASS, t)[0]
+            st = wait_status_json("connected", 3)
+            sta_ok = wait_flag("sta", CONNECTED, 2)
+            done = wait_flag("prov", P_DONE, 1)
+            still_open = wait_portal(True, 0.5)
+            closed = wait_portal(False, 5)
+            never, why = portal_closed_never_202(t)
+            raw = NVS.read_text() if NVS.exists() else ""
+            ok = c == 202 and st["state"] == "connected" and st["ip"].startswith("192.168.4.") and sta_ok and done \
+                and still_open and closed and never and "ns=box3_wifi" in raw and STA_PASS not in raw \
+                and "ssid=Strike-Witches-501" in raw
+            return ok, f"202 -> connected ip={st['ip']}, NVS written (obfuscated), portal closed after ~3 s, POST after close: {why}"
+        step("8.correct creds -> DONE, NVS, AP closes 3 s later, no 202 after", s8)
+
+        def s9():
             seq0 = status()["seq"]
             send("wifi scan")
             time.sleep(0.25)
-            mid = flags()["state"]
+            mid = flags()["sta"]
             time.sleep(0.8)
             st = status()
-            return mid == CONNECTED and st["state"] == CONNECTED and st["seq"] > seq0, \
-                f"state during scan={NAMES[mid]}, seq {seq0}->{st['seq']}"
-        step("4.scan while CONNECTED keeps CONNECTED, seq bumps", s4)
-
-        def s5():
             send("wifi rssi -80")
-            time.sleep(0.4)
-            fl = flags()
-            st = status()
+            time.sleep(0.3)
+            bars = flags()["bars"]
             send("wifi rssi -48")
-            return fl["bars"] == 1 and st["rssi"] == -80, f"bars={fl['bars']} rssi={st['rssi']}"
-        step("5.wifi rssi <n> -> bars", s5)
-
-        def s6():
             send("wifi drop")
-            fl = wait_state(CONNECTING, 1.5)
-            fl2 = wait_state(CONNECTED, 5)
-            return bool(fl and fl["state"] == CONNECTING and fl2 and fl2["state"] == CONNECTED), \
-                f"after drop {fl and NAMES[fl['state']]} -> {fl2 and NAMES[fl2['state']]}"
-        step("6.drop -> auto reconnect (back-off)", s6)
-
-        def s7():
-            st = status()
-            ap2 = st["scan"][1]["ssid"]
-            send(f"wifi connect {ap2} wrong 0")
-            fl = wait_state(FAILED, 4)
-            return bool(fl and fl["state"] == FAILED and fl["bars"] == 0), f"{ap2} with 'wrong' -> {fl and NAMES[fl['state']]}"
-        step("7.wrong password -> FAILED", s7)
-
-        def s8():
-            # restore saved good network then restart: NVS must auto-connect
-            st = status()
-            send(f"wifi connect {st['scan'][0]['ssid']} {SECRET} 1")
-            wait_state(CONNECTED, 4)
-            raw = NVS.read_text() if NVS.exists() else ""
-            return (NVS.exists() and SECRET not in raw and "ns=box3_wifi" in raw and "pass_obf=" in raw,
-                    f"{NVS.name} exists, password not plaintext")
-        step("8.NVS file box3_wifi, password obfuscated", s8)
+            dropped = wait_flag("sta", CONNECTING, 1.5)
+            back = wait_flag("sta", CONNECTED, 5)
+            ok = mid == CONNECTED and st["seq"] > seq0 and bars == 1 and dropped and back
+            return ok, f"scan keeps CONNECTED (seq {seq0}->{st['seq']}), rssi -80 -> {bars} bar, drop -> reconnect"
+        step("9.STA: scan while connected, rssi bars, drop -> auto reconnect", s9)
     finally:
         stop(p)
 
     p = launch()
     try:
-        def s9():
-            fl = wait_state(CONNECTED, 5)
-            return bool(fl and fl["state"] == CONNECTED), f"after restart -> {fl and NAMES[fl['state']]}"
-        step("9.restart -> auto-connect from simulated NVS", s9)
-
-        record("10.SD wifi.txt import", "SKIP",
-               "dropped by commander (SoftAP v2 pending); wifi_import_cfgfile() is a stub")
+        def s10():
+            ok = wait_flag("sta", CONNECTED, 5)
+            fl = flags()
+            return ok and fl["prov"] == P_OFF and not wait_portal(True, 0.5), f"restart -> CONNECTED from NVS, prov OFF, portal not listening"
+        step("10.restart -> auto-connect from NVS, no auto prov", s10)
 
         def s11():
-            send("wifi aps [{\"ssid\":\"OnlyOne\",\"rssi\":-55,\"secure\":0}]")
-            send("wifi scan")
-            time.sleep(1.0)
+            send(f"wifi prov seed {SEEDS[1]}")
+            send("wifi prov start")
+            up = wait_portal(True, 3)
+            _, _, t = get_token()
+            sta_kept = flags()["sta"] == CONNECTED
+            send("wifi clock +301")
+            to = wait_flag("prov", P_TIMEOUT, 3)
+            closed = wait_portal(False, 3)
+            never, why = portal_closed_never_202(t)
+            ok = up and t == predict(SEEDS[1])[1] and sta_kept and to and closed and never
+            return ok, f"APSTA keeps STA CONNECTED; clock +301 s -> TIMEOUT, portal closed, POST: {why}"
+        step("11.manual prov while connected; 5-min timeout closes AP", s11)
+
+        def s12():
+            send(f"wifi prov seed {SEEDS[2]}")
+            send("wifi prov start")
+            wait_portal(True, 3)
+            _, _, t = get_token()
+            codes = []
+            for i in range(5):
+                codes.append(post_connect("Ghost-Net", STA_PASS, t)[0])
+                end = time.time() + 3
+                while time.time() < end:
+                    try:
+                        if json.loads(http("GET", "/status")[2])["state"] == "failed":
+                            break
+                    except OSError:
+                        break
+                    time.sleep(0.1)
+            closed = wait_portal(False, 3)
+            wait_flag("prov", P_FAIL, 2)
+            wait_flag("sta", CONNECTED, 2)
+            fl = flags()
+            never, why = portal_closed_never_202(t)
+            ok = codes == [202] * 5 and closed and fl["prov"] == P_FAIL and never and fl["sta"] == CONNECTED
+            return ok, f"5 failed submits {codes} -> closed={closed} prov={fl['prov']} sta={fl['sta']}, POST: {why}"
+        step("12.5 failed submissions close the AP", s12)
+
+        def s13():
+            send(f"wifi prov seed {SEEDS[3]}")
+            send("wifi prov start")
+            wait_portal(True, 3)
             st = status()
-            send("wifi aps wifi_aps.json")
-            return [a["ssid"] for a in st["scan"]] == ["OnlyOne"], f"scan={st['scan']}"
-        step("11.wifi aps <json> replaces AP table", s11)
+            send("wifi prov stop")
+            closed = wait_portal(False, 3)
+            fl = flags()
+            ok = closed and fl["prov"] == P_OFF and st["prov"]["ap_pass_len"] == 8
+            return ok, "wifi prov stop -> portal closed, prov OFF"
+        step("13.prov stop closes the AP", s13)
     finally:
         stop(p)
 
-    log = LOG.read_text(errors="replace")
-    leaks = [s for s in (SECRET,) if s in log]
-    record("12.no password in sim log", "FAIL" if leaks else "PASS",
-           "leaked!" if leaks else "*** only")
+    def s14():
+        leaks = []
+        files = [p for p in SIM.iterdir() if p.is_file() and p.suffix in (".log", ".json", ".jsonl", ".txt", ".tmp")]
+        for f in files:
+            txt = f.read_text(errors="replace")
+            for s in secrets:
+                if s and s in txt:
+                    leaks.append(f"{f.name}")
+        return not leaks, f"{len(files)} files scanned for {len(secrets)} secrets (STA pass, 4 predicted SoftAP pw+token, boot token): leaks={sorted(set(leaks))}"
+    step("14.no plaintext password/SoftAP password/token in any sim output", s14)
+
+    record("15.screen shows QR + AP name/password", "SKIP",
+           "needs Settings -> Wi-Fi tap coordinates + pixel check of the QR area; not automated in this round (LV_USE_QRCODE now on in sim)")
+    ph = SIM.parent / "components/wifi/web/portal.html"
+    if not ph.exists():
+        record("16.portal.html served", "SKIP", "components/wifi/web/portal.html (卢基尼) not present; built-in fallback served")
+    else:
+        raw = ph.read_bytes()
+        ext = re.findall(rb"(?:src|href)\s*=\s*[\"']?https?://", raw)
+        ok = len(raw) <= 8192 and b"{{TOKEN}}" in raw and not ext and ctx.get("served_real")
+        record("16.portal.html served (<=8 KB, {{TOKEN}}, no external src/href)", "PASS" if ok else "FAIL",
+               f"{len(raw)} bytes, external refs={len(ext)}, served by sim={ctx.get('served_real')}")
     NVS.unlink(missing_ok=True)
+    STATUS.unlink(missing_ok=True)
     return summary()
 
 
