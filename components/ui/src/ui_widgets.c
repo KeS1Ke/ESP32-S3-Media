@@ -179,6 +179,10 @@ void ui_page_header(const char *title)
     lv_obj_set_style_bg_opa(tick, LV_OPA_COVER, 0);
     lv_obj_clear_flag(tick, LV_OBJ_FLAG_CLICKABLE);
 
+    /* Status bar Wi-Fi glyph, top-right of every inner page's masthead. */
+    lv_obj_t *wifi_icon = ui_wifi_status_icon_create(ui_root);
+    lv_obj_align(wifi_icon, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, 22);
+
     ui_entrance(back, 0, 0);
     ui_entrance(heading, 0, 20);
     ui_entrance(rule, 0, 40);
