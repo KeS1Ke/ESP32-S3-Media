@@ -50,6 +50,16 @@ static bool s_review_on;
 static uint16_t *s_review_buf;
 static int s_review_w;
 static int s_review_h;
+/* Orientation (UI-side pixel remap; GC0308 mount direction is unknown until
+   tested on hardware, so these are user toggles, HAL untouched). */
+static bool s_mirror;  /* horizontal */
+static bool s_flip;    /* vertical */
+static bool s_rotate;  /* 90 deg clockwise, for portrait */
+static uint16_t *s_xform_buf;
+static size_t s_xform_cap; /* pixels */
+static lv_obj_t *s_btn_mirror;
+static lv_obj_t *s_btn_flip;
+static lv_obj_t *s_btn_rotate;
 
 static void release_held(void)
 {
@@ -106,15 +116,16 @@ static void refresh_overlay(camera_state_t state)
     } else if (state == CAMERA_STATE_ERROR) {
         ui_set_text(s_overlay, "Camera error");
     } else {
-        ui_set_text(s_overlay, "No camera — connect UVC to DOCK");
+        ui_set_text(s_overlay, "Camera not ready — check GC0308 (J8)");
     }
 }
 
 static void refresh_shot_label(void)
 {
     if (!s_shot_label) return;
-    char text[40];
-    snprintf(text, sizeof(text), "Shots %d  %s", s_shot_count, s_fill_mode ? "fill" : "fit");
+    char text[64];
+    snprintf(text, sizeof(text), "Shots %d  %s%s%s%s", s_shot_count, s_fill_mode ? "fill" : "fit",
+             s_mirror ? "  M" : "", s_flip ? "  F" : "", s_rotate ? "  R90" : "");
     ui_set_text(s_shot_label, text);
 }
 
@@ -141,6 +152,72 @@ static bool snapshot_review_from_held(void)
         apply_review_scale();
     }
     return true;
+}
+
+/* Remap src into the UI-owned buffer. Returns NULL when no transform is on
+   (caller binds the camera frame directly) or on allocation failure. */
+static const uint16_t *transform_frame(const camera_frame_t *f, int *out_w, int *out_h)
+{
+    *out_w = f->width;
+    *out_h = f->height;
+    if (!s_mirror && !s_flip && !s_rotate) return NULL;
+    const size_t n = (size_t)f->width * (size_t)f->height;
+    if (!s_xform_buf || s_xform_cap < n) {
+        free(s_xform_buf);
+        s_xform_buf = (uint16_t *)heap_caps_malloc(n * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_xform_buf) s_xform_buf = (uint16_t *)malloc(n * sizeof(uint16_t));
+        s_xform_cap = s_xform_buf ? n : 0;
+        if (!s_xform_buf) return NULL;
+    }
+    const int w = f->width, h = f->height;
+    const uint16_t *src = (const uint16_t *)f->pixels;
+    uint16_t *dst = s_xform_buf;
+    if (!s_rotate) {
+        for (int y = 0; y < h; ++y) {
+            const int sy = s_flip ? (h - 1 - y) : y;
+            const uint16_t *row = src + (size_t)sy * w;
+            uint16_t *drow = dst + (size_t)y * w;
+            if (s_mirror) {
+                for (int x = 0; x < w; ++x) drow[x] = row[w - 1 - x];
+            } else {
+                memcpy(drow, row, (size_t)w * sizeof(uint16_t));
+            }
+        }
+    } else {
+        /* Mirror/flip apply in source space, then rotate 90 deg CW:
+           dst(dx,dy) with dst size h x w, dx in [0,h), dy in [0,w):
+           sx = dy, sy = h-1-dx. */
+        for (int dy = 0; dy < w; ++dy) {
+            uint16_t *drow = dst + (size_t)dy * h;
+            int sx = dy;
+            if (s_mirror) sx = w - 1 - sx;
+            for (int dx = 0; dx < h; ++dx) {
+                int sy = h - 1 - dx;
+                if (s_flip) sy = h - 1 - sy;
+                drow[dx] = src[(size_t)sy * w + sx];
+            }
+        }
+        *out_w = h;
+        *out_h = w;
+    }
+    return dst;
+}
+
+static void bind_preview(const camera_frame_t *frame)
+{
+    int w, h;
+    const uint16_t *px = transform_frame(frame, &w, &h);
+    if (!px) {
+        px = (const uint16_t *)frame->pixels;
+        w = frame->width;
+        h = frame->height;
+    }
+    ui_bind_rgb565(&s_preview_dsc, px, w, h);
+    if (s_preview) {
+        lv_image_set_src(s_preview, &s_preview_dsc);
+        lv_obj_set_size(s_preview, w, h);
+        apply_preview_scale();
+    }
 }
 
 static void camera_tick(lv_timer_t *timer)
@@ -183,13 +260,8 @@ static void camera_tick(lv_timer_t *timer)
     s_have_held = true;
     s_last_seq = frame.seq;
 
-    ui_bind_rgb565(&s_preview_dsc, frame.pixels, frame.width, frame.height);
-    if (s_preview) {
-        lv_image_set_src(s_preview, &s_preview_dsc);
-        lv_obj_set_size(s_preview, frame.width, frame.height);
-        apply_preview_scale();
-        lv_obj_remove_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
-    }
+    bind_preview(&frame);
+    if (s_preview) lv_obj_remove_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ui_camera_on_captured(void)
@@ -244,6 +316,65 @@ void ui_camera_cycle_fit(void)
     ESP_LOGI(TAG, "Preview mode %s", s_fill_mode ? "fill" : "fit");
 }
 
+static void refresh_toggle_btn(lv_obj_t *btn, bool on)
+{
+    if (!btn) return;
+    lv_obj_set_style_bg_color(btn, lv_color_hex(on ? 0x2E7D32 : 0x303030), 0);
+}
+
+static void orientation_changed(const char *what, bool on)
+{
+    refresh_toggle_btn(s_btn_mirror, s_mirror);
+    refresh_toggle_btn(s_btn_flip, s_flip);
+    refresh_toggle_btn(s_btn_rotate, s_rotate);
+    /* Re-render the held frame immediately so the change is visible even if
+       no new frame arrives (paused stream / same seq). */
+    if (s_have_held && s_held.pixels && !s_review_on) bind_preview(&s_held);
+    refresh_shot_label();
+    ESP_LOGI(TAG, "Preview %s %s", what, on ? "on" : "off");
+}
+
+void ui_camera_toggle_mirror(void)
+{
+    s_mirror = !s_mirror;
+    if (ui_page == PAGE_CAMERA) orientation_changed("mirror", s_mirror);
+}
+
+void ui_camera_toggle_flip(void)
+{
+    s_flip = !s_flip;
+    if (ui_page == PAGE_CAMERA) orientation_changed("flip", s_flip);
+}
+
+void ui_camera_toggle_rotate(void)
+{
+    s_rotate = !s_rotate;
+    if (ui_page == PAGE_CAMERA) orientation_changed("rotate90", s_rotate);
+}
+
+static void toggle_btn_cb(lv_event_t *e)
+{
+    void (*fn)(void) = (void (*)(void))lv_event_get_user_data(e);
+    if (fn) fn();
+}
+
+static lv_obj_t *make_toggle_btn(const char *text, int x, void (*fn)(void))
+{
+    lv_obj_t *btn = lv_obj_create(ui_root);
+    lv_obj_remove_style_all(btn);
+    lv_obj_set_size(btn, 44, 22);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_80, 0);
+    lv_obj_set_style_radius(btn, 4, 0);
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(btn, LV_ALIGN_TOP_RIGHT, x, UI_HEADER_H + 4);
+    lv_obj_t *lbl = ui_label(btn, text, 12, 0xEEEEEE);
+    lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(lbl);
+    lv_obj_add_event_cb(btn, toggle_btn_cb, LV_EVENT_CLICKED, (void *)fn);
+    return btn;
+}
+
 void ui_create_camera(void)
 {
     if (ui_camera_timer) {
@@ -258,6 +389,9 @@ void ui_create_camera(void)
     s_review_img = NULL;
     s_review_hint = NULL;
     s_flash = NULL;
+    s_btn_mirror = NULL;
+    s_btn_flip = NULL;
+    s_btn_rotate = NULL;
     s_flash_until_us = 0;
     s_review_on = false;
     /* Keep s_review_buf across page rebuilds so K1 can show the last shot. */
@@ -289,7 +423,7 @@ void ui_create_camera(void)
         memset(&s_review_dsc, 0, sizeof(s_review_dsc));
     }
 
-    s_overlay = ui_label(ui_root, "No camera — connect UVC to DOCK", 14, 0xEEEEEE);
+    s_overlay = ui_label(ui_root, "Camera not ready — check GC0308 (J8)", 14, 0xEEEEEE);
     lv_obj_set_style_bg_color(s_overlay, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_overlay, LV_OPA_60, 0);
     lv_obj_set_style_pad_hor(s_overlay, 10, 0);
@@ -316,6 +450,14 @@ void ui_create_camera(void)
     lv_obj_set_style_radius(s_shot_label, 4, 0);
     lv_obj_align(s_shot_label, LV_ALIGN_BOTTOM_MID, 0, -8);
     refresh_shot_label();
+
+    /* Compact tappable orientation row under the header (top-right). */
+    s_btn_rotate = make_toggle_btn("R90", -4, ui_camera_toggle_rotate);
+    s_btn_flip = make_toggle_btn("Flip", -52, ui_camera_toggle_flip);
+    s_btn_mirror = make_toggle_btn("Mir", -100, ui_camera_toggle_mirror);
+    refresh_toggle_btn(s_btn_mirror, s_mirror);
+    refresh_toggle_btn(s_btn_flip, s_flip);
+    refresh_toggle_btn(s_btn_rotate, s_rotate);
 
     s_flash = lv_obj_create(ui_root);
     lv_obj_remove_style_all(s_flash);

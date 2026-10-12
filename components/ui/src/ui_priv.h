@@ -203,5 +203,8 @@ void ui_create_for_page(ui_page_t page);
 void ui_camera_on_captured(void);
 void ui_camera_toggle_review(void);
 void ui_camera_cycle_fit(void);
+void ui_camera_toggle_mirror(void);
+void ui_camera_toggle_flip(void);
+void ui_camera_toggle_rotate(void);
 void ui_show_page(void);
 void ui_refresh_media(lv_timer_t *timer);
