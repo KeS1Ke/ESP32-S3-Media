@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "settings_store.h"
 
 static const char *TAG = "box3_menu";
 
@@ -29,7 +30,10 @@ static const char *orientation_name(board_orient_t orientation)
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Menu:    touch only; physical keys are ignored.
-            Home/Settings: K0=back */
+            Home/Settings: K0=back
+   Wi-Fi:   K0 short=confirm (fires on release, only if not long), K0 long=back
+            (closes the keyboard first; ui_wifi_key_back() true = consumed),
+            K1=previous row, K2=next row */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -61,6 +65,12 @@ static void keys_short(board_key_t key)
         if (key == BOARD_KEY_K0) keys_go_menu();
         return;
     }
+    if (ui_page == PAGE_WIFI) {
+        if (key == BOARD_KEY_K0) ui_wifi_key_confirm();
+        else if (key == BOARD_KEY_K1) ui_wifi_key_prev();
+        else if (key == BOARD_KEY_K2) ui_wifi_key_next();
+        return;
+    }
     if (ui_page == PAGE_GALLERY) {
         if (key == BOARD_KEY_K0) keys_go_menu();
         else if (key == BOARD_KEY_K1) media_view_step(-1);
@@ -85,6 +95,14 @@ static void keys_short(board_key_t key)
    have no long map, so a held key must still get its release action. */
 static bool keys_long(board_key_t key)
 {
+    if (ui_page == PAGE_WIFI) {
+        /* Confirm-non-long: once this fires, the release does not confirm. */
+        if (key == BOARD_KEY_K0) {
+            if (!ui_wifi_key_back()) keys_go_menu();
+            return true;
+        }
+        return false;
+    }
     if (ui_page == PAGE_GALLERY) {
         if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
             keys_gallery_zoom();
@@ -210,6 +228,7 @@ void ui_show_page(void)
     case PAGE_GALLERY: ui_create_gallery(); break;
     case PAGE_AUDIO: ui_create_audio(); break;
     case PAGE_SETTINGS: ui_create_settings(); break;
+    case PAGE_WIFI: ui_create_wifi(); break;
     default: ui_page = PAGE_MENU; ui_create_menu(); break;
     }
 }
@@ -255,6 +274,19 @@ static void accel_changed(void)
     if (ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
 }
 
+/* Settings page flips ui_auto_rotate / ui_accent_cyan directly; persist any
+   change from here so ui_settings.c needs no storage code. */
+static void settings_persist_tick(void)
+{
+    static bool s_rot, s_acc, s_init;
+    if (!s_init) { s_rot = ui_auto_rotate; s_acc = ui_accent_cyan; s_init = true; return; }
+    if (s_rot == ui_auto_rotate && s_acc == ui_accent_cyan) return;
+    s_rot = ui_auto_rotate;
+    s_acc = ui_accent_cyan;
+    const settings_t st = {.auto_rotate = s_rot, .accent_cyan = s_acc};
+    settings_store_save(&st);
+}
+
 static void lvgl_task(void *arg)
 {
     (void)arg;
@@ -268,6 +300,7 @@ static void lvgl_task(void *arg)
         uint32_t wait_ms = lv_timer_handler();
         ui_keys_tick();
         apply_pending();
+        settings_persist_tick();
 
         const int64_t now = esp_timer_get_time();
         if (!board_accel_ready() && now - last_recover >= 1000000) {
@@ -335,6 +368,13 @@ static void lvgl_tick(void *arg)
 
 void ui_start(void)
 {
+    {
+        settings_t st = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+        if (settings_store_load(&st) == ESP_OK) {
+            ui_auto_rotate = st.auto_rotate;
+            ui_accent_cyan = st.accent_cyan;
+        }
+    }
     ESP_ERROR_CHECK((size_t)(_binary_menu_bg_320x240_rgb565_end - _binary_menu_bg_320x240_rgb565_start) ==
                             BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
                         ? ESP_OK

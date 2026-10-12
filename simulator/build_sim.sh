@@ -34,7 +34,7 @@ CFLAGS_COMMON=(-std=gnu11 -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno
   -D_GNU_SOURCE -pthread
   -I"$HERE" -I"$HERE/shim" -I"$HERE/host"
   -I"$LVGL" -I"$LVGL/src"
-  -I"$ROOT/components/ui/include" -I"$ROOT/components/ui/src"
+  -I"$ROOT/components/ui/include" -I"$ROOT/components/ui/src" -I"$ROOT/components/settings_store/include"
   -I"$ROOT/components/board/include"
   -I"$ROOT/components/media/include" -I"$ROOT/components/media/src"
   -I"$ROOT/components/media/third_party"
@@ -107,6 +107,7 @@ SIM_SRCS=(
   "$HERE/host/host_media.c"
   "$AUDIO_SRC"
   "$HERE/host/host_platform.c"
+  "$HERE/host/host_settings_store.c"
   "$HERE/sim_vfs.c"
   "$HERE/host_assets.c"
   "$ROOT/components/ui/src/ui_state.c"
