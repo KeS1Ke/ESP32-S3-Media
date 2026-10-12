@@ -2,15 +2,15 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; on this branch the three icons open Home, Gallery and Audio (former Settings controls live on Home; after Camera merges the menu returns to four tiles). The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 | Audio (CD-player page) | Main menu | Gallery |
 | --- | --- | --- |
 | ![Audio page](docs/images/audio-landscape.png) | ![Main menu](docs/images/menu-landscape.png) | ![Gallery page](docs/images/gallery-landscape.png) |
 
-| Home | Settings |
-| --- | --- |
-| ![Home page](docs/images/home-landscape.png) | ![Settings page](docs/images/settings-landscape.png) |
+| Home (includes former Settings controls) |
+| --- |
+| ![Home page](docs/images/home-landscape.png) |
 
 Portrait (240×320 — the disc sits on top, the metadata below it):
 

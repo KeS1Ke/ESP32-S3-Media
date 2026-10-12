@@ -4,19 +4,19 @@
 
 [Back to overview](../../README.md)
 
-`components/ui` owns five screens: the main menu, Home, Gallery, Audio and Settings. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
+`components/ui` owns four screens: the main menu, Home, Gallery and Audio. On this branch (`feat/home-settings`, Plan A) the former Settings controls live on Home; the menu drops the Settings icon and has **three tiles** (Home / Gallery / Audio). After Camera merges, the menu returns to **four tiles** (plus Camera). The `PAGE_SETTINGS` enum value is kept (stable `frame.bin` / test page ids); if the shell still sees it, it redirects to `PAGE_HOME` and creates the unified page. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
 
 Widgets are created and deleted only in the LVGL task. Taps, back and accent-colour changes all record a request first, and the task clears the screen and rebuilds the current page. Rotation goes through the same rebuild path.
 
 ## Navigation and appearance
 
-The four icons of the main menu are ordered Home, Gallery, Audio, Settings. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages have a 42×42 `<` in the top-left corner that returns to the main menu.
+The three icons of the main menu are ordered Home, Gallery, Audio. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). `icon-settings` is not referenced by the menu on this branch (the asset file may remain). The main menu has no back button. Sub-pages have a 42×42 `<` in the top-left corner that returns to the main menu.
 
-Sub-page backgrounds run from `#0a0e1f` to `#101a38` as a gradient, cards are `#1a2140`, body text `#f5f7ff`, muted text `#6b7494` (`UI_TEXT_MUTED` — used by card titles, the Home card titles, the Gallery Info credit, the Audio status line, the `Vol` prefix and the device line), dim text `#a6b0d6` (`UI_TEXT_DIM` — used by the Gallery status line (including `Decoding N%`), `/ 总时长`, the volume percentage, and `Sensor offline` and the Accent note in Settings; do not confuse it with muted text, it is brighter). The accent colour defaults to pink `#ffa8cb` (dark end `#d96a9e`) and can be switched to cyan `#5ee8f2` (dark end `#2f8fdd`). Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. (The colour values follow the tokens in `components/ui/src/ui_priv.h`; `UI_TEXT_DIM`/`UI_TEXT_MUTED` are at `ui_priv.h:23-24`.)
+Sub-page backgrounds run from `#0a0e1f` to `#101a38` as a gradient, cards are `#1a2140`, body text `#f5f7ff`, muted text `#6b7494` (`UI_TEXT_MUTED` — used by card titles, the Home card titles, the Gallery Info credit, the Audio status line, the `Vol` prefix and the device line), dim text `#a6b0d6` (`UI_TEXT_DIM` — used by the Gallery status line (including `Decoding N%`), `/ 总时长`, the volume percentage, and `Sensor offline` and the Accent note on Home; do not confuse it with muted text, it is brighter). The accent colour defaults to pink `#ffa8cb` (dark end `#d96a9e`) and can be switched to cyan `#5ee8f2` (dark end `#2f8fdd`). Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. (The colour values follow the tokens in `components/ui/src/ui_priv.h`; `UI_TEXT_DIM`/`UI_TEXT_MUTED` are at `ui_priv.h:23-24`.)
 
 ### Entrance animation
 
-Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, dist, delay)` (`ui_widgets.c:170-192`) fades the style opacity from 0 to 255 over 220 ms while dropping `translate_y` from `dist` back to 0, and `delay` is each widget's own start offset. It only changes the style opacity / translate and takes no part in layout, so the page's 200 ms refresh timer does not fight the animation for position. `ui_page_header()` already sets it up for the back button, the title and the colour bar (`ui_widgets.c:221-223`); each page then adds it to its own cards, buttons and sliders in visual order: Home's four cards are staggered by 50 ms (`ui_home.c:96`), Gallery's box / mode button / three bottom buttons / Info run from 60 ms to 180 ms (`ui_gallery.c:138-143`), Audio's disc and ring enter together, its three transport buttons at 100 / 120 / 140 ms and its slider at 150 ms (`ui_audio.c:125-126`, `:240-242`, `:183`/`:233`), and Settings' two cards at 60 / 120 ms (`ui_settings.c:80-81`). The main menu has no entrance animation (there is no `ui_entrance()` call in `ui_menu.c`).
+Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, dist, delay)` (`ui_widgets.c:170-192`) fades the style opacity from 0 to 255 over 220 ms while dropping `translate_y` from `dist` back to 0, and `delay` is each widget's own start offset. It only changes the style opacity / translate and takes no part in layout, so the page's 200 ms refresh timer does not fight the animation for position. `ui_page_header()` already sets it up for the back button, the title and the colour bar (`ui_widgets.c:221-223`); each page then adds it to its own cards, buttons and sliders in visual order: Home's Display card at 40 ms, Sensor / Uptime / Storage titles at 60 / 90 / 120 ms and values at 70 / 100 / 130 ms, Auto rotate at 100 / 110 ms, Accent at 130 / 140 ms, device line at 160 ms (`ui_home.c`); Gallery's box / mode button / three bottom buttons / Info from 60 ms to 180 ms (`ui_gallery.c:138-143`); Audio's disc and ring together, three transport buttons at 100 / 120 / 140 ms and slider at 150 ms (`ui_audio.c:125-126`, `:240-242`, `:183`/`:233`). The main menu's three icons also enter: `ui_entrance(button, 8, 40 + i * 55)` (`ui_menu.c`).
 
 These values survive a rebuild and return to their defaults after a reset:
 
@@ -29,24 +29,33 @@ These values survive a rebuild and return to their defaults after a reset:
 | Auto rotate | On | UI |
 | Accent colour | Pink | UI |
 
-Auto rotate, accent colour and volume live only in this power-up's memory.
+Auto rotate, accent colour and volume live only in this power-up's memory. This branch does **not** wire `settings_store` persistence (wait for the commander or for Wi-Fi to land).
 
 ## Main menu
 
-The background is the user-provided wallpaper. Landscape places four transparent 66×66 touch buttons along the bottom; portrait uses a 196×160 translucent dock with 74×74 buttons in a 2×2 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
+The background is the user-provided wallpaper. Landscape places three transparent 66×66 touch buttons along the bottom (horizontal offsets −80 / 0 / +80); portrait uses a 240×96 translucent dock with three 74×74 buttons in a row (pitch 78, centred). Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
 
 ## Home
 
-Four status cards, refreshed roughly once a second. Two columns in landscape, four rows in portrait.
+The unified page title stays **Home**. Content sits in a scrollable `body` under the header (portrait uses compact metrics to fit; landscape can scroll a few pixels if needed). Top to bottom (`ui_home.c` @ `7e2618f`):
 
-| Card | Content |
-| --- | --- |
-| Display | Landscape, Portrait, Landscape 180, Portrait 180 |
-| SC7A20H | Online or Offline |
-| Uptime | minutes and seconds converted from `esp_timer_get_time()` |
-| SD / Mem | file counts for the four classes, and the remaining KB of 8-bit-accessible heap |
+1. **Status block** (refreshed roughly once a second): a Display hero card (pose name), then three hairline rows for Sensor (Online / Offline) / Uptime / Storage (SD summary + remaining KB of 8-bit-accessible heap).
+2. **Auto rotate**: a right-hand switch that genuinely turns orientation detection on and off; the note reads `Tilt to flip` when the sensor is online and `Sensor offline` when it is not. When the sensor is offline the switch **keeps its previous ON state and is greyed out and disabled**, and tapping it has no effect. If the sensor comes back online while the user is still on this page, the page is rebuilt and the switch becomes tappable again. With auto rotate off the 100 ms pose sampling stops, but the LVGL task still calls `board_accel_poll()` once at 1 Hz as a health probe (it only looks at the online state and does not trigger rotation), so if the sensor drops out while auto rotate is off, this page is likewise rebuilt and disables the switch once the dropout is detected.
+3. **Accent**: a right-hand primary button toggles Warm / Cool (pink / cyan accent); the note reads `Paper tint`. After the rebuild the borders and sliders use the new colour immediately.
+4. **Bottom device line**: `BOX3 / ST7789 / CHSC5432`.
 
-Leaving this page deletes the 1-second timer, so that it cannot write to labels that have already been cleared.
+**After Wi-Fi merges**, a **Wi-Fi ›** row will hang on this page (moved from `feat/wifi`'s former Settings), without a new menu tile; **this branch does not wire it**.
+
+Leaving this page deletes the 1-second status timer, so that it cannot write to labels that have already been cleared. Any path that still writes `PAGE_SETTINGS` should look identical to Home (shell redirect + `ui_create_settings()` forwarder) and must not crash.
+
+> **Folded into Home**: there is no independent Settings page; `PAGE_SETTINGS` is an enum placeholder only. Controls live in `ui_home.c`; `ui_settings.c` remains a one-line forwarder to `ui_create_home()`.
+
+### Acceptance on this branch (design §5)
+
+- Main menu has only Home / Gallery / Audio; no Settings icon.
+- On Home: status four + Auto rotate + Accent + device line; accent rebuilds immediately; with auto rotate off, pose no longer follows the board.
+- Sensor offline: switch greyed with correct copy; when it returns online while still on this page, the page rebuilds.
+- Any path that writes `PAGE_SETTINGS` shows the same screen as Home.
 
 ## Gallery
 
@@ -84,20 +93,12 @@ Dragging updates the percentage immediately and calls `media_audio_set_volume()`
 
 The upper progress bar is read-only because the media layer has no seek command. Volume uses touch; track changes and play/pause use the physical keys. Time, status, progress and title refresh from media snapshots every 200 ms.
 
-## Settings
-
-Two cards side by side in landscape, stacked in portrait.
-
-- Auto rotate: the switch genuinely turns orientation detection on and off. When the sensor is not online the switch **keeps its previous ON state and is greyed out and disabled**, the card reads `Sensor offline`, and tapping it has no effect. If the sensor comes back online while the user is still on this page, the page is rebuilt and the switch becomes tappable again. With auto rotate off the 100 ms pose sampling stops, but the LVGL task still calls `board_accel_poll()` once at 1 Hz as a health probe (it only looks at the online state and does not trigger rotation), so if the sensor drops out while auto rotate is off, this page is likewise rebuilt and disables the switch once the dropout is detected.
-- Accent: the button toggles between Pink and Cyan; after the rebuild the borders and sliders use the new colour immediately.
-- Bottom device line: `BOX3 | ST7789 | CHSC5432`.
-
 ## Code
 
-- `components/ui/src/ui_shell.c`
-- `components/ui/src/ui_menu.c`
-- `components/ui/src/ui_home.c`
+- `components/ui/src/ui_shell.c` (includes `PAGE_SETTINGS` → `PAGE_HOME` redirect)
+- `components/ui/src/ui_menu.c` (three tiles on this branch)
+- `components/ui/src/ui_home.c` (unified page: status + former Settings controls)
 - `components/ui/src/ui_gallery.c`
 - `components/ui/src/ui_audio.c`
-- `components/ui/src/ui_settings.c`
+- `components/ui/src/ui_settings.c` (one-line forwarder to `ui_create_home()`, kept so build lists still compile)
 - `components/ui/src/ui_widgets.c`

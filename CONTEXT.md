@@ -1,6 +1,6 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17，五页 UI（菜单 / Home / Gallery / Audio / Settings）+ 图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17，四画面 UI（菜单 / Home / Gallery / Audio；原 Settings 已并入 Home，本分支菜单 3 格）+ 图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
 
 ## 术语
 
@@ -29,7 +29,7 @@
 |---|---|
 | `components/board/` | 板级驱动：I²C0 + AW9523、ST7789、CHSC5432 触摸、SC7A20H 加速度、实体键 `board_keys.c` |
 | `components/media/` | 媒体层：SD 扫描、图片（PNG/JPEG/BMP）、MJPEG、音频（MP3/FLAC/WAV + ES8311）、txt 绘制、字库 |
-| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Home、Gallery、Audio、Settings、状态与键表 |
+| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Home（含原 Settings 控件）、Gallery、Audio、状态与键表；`PAGE_SETTINGS` 枚举保留并重定向到 Home |
 | `main/` | 入口：初始化 board / media / ui，起 UI 刷新定时器 |
 | `assets/` | 图像素材（`*.rgb565` 经 `EMBED_FILES` 进 flash）与 `LICENSING*.md` |
 | `docs/` | 中文分册 8 份；`docs/en/` 英文对照 8 份；`docs/images/` README 截图 |

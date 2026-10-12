@@ -47,14 +47,14 @@ Inside the ui component:
 | `ui_menu.c` | Main menu |
 | `ui_state.c` | Global state and widget pointer definitions (values that survive a rebuild) |
 | `ui_widgets.c` | All the shared widgets live here (the 11 prototypes at `ui_priv.h:139-163`): `ui_label()`, `ui_button()`, `ui_button_primary()` (solid primary button in the accent colour), `ui_icon_button()` (round bitmap button), `ui_card()` (card surface), `ui_button_set_text()`, `ui_set_text()` (writes back to the widget only when the text has changed), `ui_page_header()`, `ui_entrance()` (entrance animation), `ui_bind_rgb565()` / `ui_bind_rgb565a8()` (bitmap binding) |
-| `ui_home.c` | Feature block: Home |
+| `ui_home.c` | Feature block: Home (this branch folds in former Settings controls: Auto rotate / Accent / device line) |
 | `ui_gallery.c` | Feature block: Gallery |
 | `ui_audio.c` | Feature block: Audio; also holds the cross-page refresh `ui_refresh_media()` |
-| `ui_settings.c` | Feature block: Settings |
+| `ui_settings.c` | Former Settings; now a one-line forwarder to `ui_create_home()` (Lucchini `7e2618f`); the shell already redirects `PAGE_SETTINGS` to Home |
 
 ## Page (feature block) contract
 
-- The page enum `ui_page_t` (`ui_priv.h`): MENU / HOME / GALLERY / AUDIO / SETTINGS.
+- The page enum `ui_page_t` (`ui_priv.h`): MENU / HOME / GALLERY / AUDIO / SETTINGS. `PAGE_SETTINGS` **keeps its numeric value** (stable `frame.bin` / tests); `ui_show_page()` redirects it to `PAGE_HOME` and then `ui_create_home()`. The main menu on this branch only mounts HOME / GALLERY / AUDIO.
 - **The only path that builds a page is `ui_show_page()`**: clear the screen → reset the widget pointers the previous page registered → call `ui_create_<block>()` according to `ui_page`. Anywhere that wants a rebuild only sets `ui_rebuild_requested = true`, and `apply_pending()` in the lvgl task consumes it centrally.
 - Each feature block implements one `void ui_create_<block>(void)`:
   1. starts with `ui_page_header("<title>")` (except the main menu; it already encapsulates the back key);
@@ -101,11 +101,10 @@ Inside the ui component:
 | # | Feature block | Scope |
 | --- | --- | --- |
 | 1 | Boot, main menu and page shell | `main/main.c`, `ui_shell.c`, `ui_menu.c`, `ui_widgets.c`, `ui_state.c` |
-| 2 | Home | `ui_home.c` |
+| 2 | Home (includes former Settings controls) | `ui_home.c` (`ui_settings.c` forwarder) |
 | 3 | Gallery (page and view state) | `ui_gallery.c` + `ui_audio.c::ui_refresh_media()` |
 | 4 | Audio (page and audio chain) | `ui_audio.c`, `audio_dec.c`, `audio_out.c` |
-| 5 | Settings | `ui_settings.c` |
-| 6 | Media task core | `media.c`, `media_internal.h` |
-| 7 | Image and video pipelines | `picture.c`, `video.c` |
-| 8 | Text and font ROM pipeline | `text_draw.c` |
-| 9 | Board layer | `board.c`, `board_io.c`, `board_lcd.c`, `board_touch.c`, `board_accel.c` |
+| 5 | Media task core | `media.c`, `media_internal.h` |
+| 6 | Image and video pipelines | `picture.c`, `video.c` |
+| 7 | Text and font ROM pipeline | `text_draw.c` |
+| 8 | Board layer | `board.c`, `board_io.c`, `board_lcd.c`, `board_touch.c`, `board_accel.c` |

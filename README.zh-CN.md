@@ -2,15 +2,15 @@
 
 [English](README.md) · **中文**
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，四个图标分别打开 Home、Gallery、Audio、Settings。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单；本分支三个图标分别打开 Home、Gallery、Audio（原 Settings 控件已并入 Home；等 Camera 合入后菜单回到四格）。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
 
 | Audio（CD 唱片播放器） | 主菜单 | Gallery |
 | --- | --- | --- |
 | ![Audio 页](docs/images/audio-landscape.png) | ![主菜单](docs/images/menu-landscape.png) | ![Gallery 页](docs/images/gallery-landscape.png) |
 
-| Home | Settings |
-| --- | --- |
-| ![Home 页](docs/images/home-landscape.png) | ![Settings 页](docs/images/settings-landscape.png) |
+| Home（含原 Settings 控件） |
+| --- |
+| ![Home 页](docs/images/home-landscape.png) |
 
 竖屏（240×320，唱片在上、元信息在下）：
 
