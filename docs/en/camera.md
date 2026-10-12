@@ -15,7 +15,7 @@ The board is the ALIENTEK **ATK_DNESP32S3B3**, which has an **on-board** J8 came
 | Item | Contract |
 | --- | --- |
 | Page id | `PAGE_CAMERA = 5` (existing ids 0..4 — menu / Home / Gallery / Audio / Settings — unchanged) |
-| Main menu | Five entries: Home, Gallery, Audio, Settings, Camera; landscape 3+2, portrait 2×3; icon `assets/icons/icon-camera.rgb565a8` |
+| Main menu | Five entries: Home, Gallery, Audio, Camera, Settings; landscape 3+2, portrait 2×3; icon `assets/icons/icon-camera.rgb565a8` |
 | Back | Tap the header (same as Audio), or long-press K0 |
 | Enter / leave | `camera_open()` on entering, `camera_close()` on leaving |
 
