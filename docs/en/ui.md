@@ -134,7 +134,7 @@ Opened from Plans (`ui_usage.c` @ `31473a0`). Header title **OpenCode Go**.
 | Area | Content |
 | --- | --- |
 | Status | `No key` / `Online - updated` / `Auth failed` / `Forbidden` / `Offline - cache` / `Offline` |
-| Three windows | **Rolling (5h)** / **Weekly** / **Monthly**: trailing `%` (`--` if empty), full-width ×6 px bar, `resetsAt` (`—` if empty) |
+| Three windows | **Rolling (5h)** / **Weekly** / **Monthly**: trailing `%` (`--` if empty), full-width ×6 px bar; portrait shows `resetsAt` (`—` if empty); landscape hides the timestamp |
 | Bottom trio | **Refresh** (primary; 5 s cooldown toast `Wait 5s…`) · **Set key** · **Clear** |
 | Toast | e.g. `Refreshing…` / `Updated` / `Key via SoftAP (TODO)` / `Key cleared` |
 | Footnote | `Key stored on device · never shown in full` |
