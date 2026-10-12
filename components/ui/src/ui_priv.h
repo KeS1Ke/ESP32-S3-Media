@@ -24,7 +24,15 @@
 #define LV_OPA_85 217
 #endif
 
-typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } ui_page_t;
+typedef enum {
+    PAGE_MENU,
+    PAGE_HOME,
+    PAGE_GALLERY,
+    PAGE_AUDIO,
+    PAGE_SETTINGS, /* retained; may redirect Home after PR #7 merge */
+    PAGE_PLANS,    /* append-only: subscription plan list */
+    PAGE_USAGE     /* append-only: plan detail (first = OpenCode Go) */
+} ui_page_t;
 
 /* Design tokens — ink paper + one warm accent (editorial, not glass / not navy flat).
    Near-white panels, charcoal type, terracotta accent (or cool teal via Settings). */
@@ -149,6 +157,8 @@ extern const uint8_t _binary_icon_audio_rgb565a8_start[];
 extern const uint8_t _binary_icon_audio_rgb565a8_end[];
 extern const uint8_t _binary_icon_settings_rgb565a8_start[];
 extern const uint8_t _binary_icon_settings_rgb565a8_end[];
+extern const uint8_t _binary_icon_plans_rgb565a8_start[];
+extern const uint8_t _binary_icon_plans_rgb565a8_end[];
 
 /* size only picks a font bucket: >= 28 selects Montserrat 32, everything else
    Montserrat 14. No other sizes exist. */
@@ -185,5 +195,7 @@ void ui_create_gallery(void);
 void ui_gallery_apply_scale(void);
 void ui_create_audio(void);
 void ui_create_settings(void);
+void ui_create_plans(void);
+void ui_create_usage(void);
 void ui_show_page(void);
 void ui_refresh_media(lv_timer_t *timer);

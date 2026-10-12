@@ -43,6 +43,8 @@ TILES = {
     "gallery": {"top": (0xFF, 0xD6, 0x0A), "bottom": (0xFF, 0x9F, 0x0A), "glyph": 0.60},
     "audio": {"top": (0xFF, 0x64, 0x82), "bottom": (0xFA, 0x23, 0x3B), "glyph": 0.60},
     "settings": {"top": (0xB4, 0xBA, 0xC4), "bottom": (0x64, 0x68, 0x6F), "glyph": 0.60},
+    # Plans: teal/indigo subscriptions tile (Material-style stack + monitor).
+    "plans": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x58, 0x56, 0xD6), "glyph": 0.62},
 }
 ICONS = tuple(TILES)
 BLOB_BYTES = ICON_EDGE * ICON_EDGE * 3

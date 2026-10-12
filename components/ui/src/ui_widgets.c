@@ -153,8 +153,14 @@ void ui_entrance(lv_obj_t *obj, int dist, int delay)
 static void back_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    ui_page = PAGE_MENU;
-    ESP_LOGI(TAG, "Return to menu");
+    /* Usage nests under Plans; everything else returns to the icon menu. */
+    if (ui_page == PAGE_USAGE) {
+        ui_page = PAGE_PLANS;
+        ESP_LOGI(TAG, "Return to plans");
+    } else {
+        ui_page = PAGE_MENU;
+        ESP_LOGI(TAG, "Return to menu");
+    }
     ui_rebuild_requested = true;
 }
 

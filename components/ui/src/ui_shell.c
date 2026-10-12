@@ -10,6 +10,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+/* Host sim: compile Plans/Usage into this TU until 雪莉 adds
+   ui_plans.c / ui_usage.c to simulator/build_sim.sh SIM_SRCS. */
+#ifndef ESP_PLATFORM
+#include "ui_plans.c"
+#include "ui_usage.c"
+#endif
+
 static const char *TAG = "box3_menu";
 
 static const char *orientation_name(board_orient_t orientation)
@@ -65,8 +72,15 @@ static void keys_gallery_zoom(void)
 static void keys_short(board_key_t key)
 {
     if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS || ui_page == PAGE_PLANS) {
         if (key == BOARD_KEY_K0) keys_go_menu();
+        return;
+    }
+    if (ui_page == PAGE_USAGE) {
+        if (key == BOARD_KEY_K0) {
+            ui_page = PAGE_PLANS;
+            ui_rebuild_requested = true;
+        }
         return;
     }
     if (ui_page == PAGE_GALLERY) {
@@ -141,8 +155,16 @@ void ui_keys_tick(void)
 
         /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
         if ((down & bit) && key == BOARD_KEY_K0 &&
-            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS)) {
+            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS ||
+             ui_page == PAGE_PLANS)) {
             keys_go_menu();
+            s_armed &= ~bit;
+            s_long_done &= ~bit;
+            continue;
+        }
+        if ((down & bit) && key == BOARD_KEY_K0 && ui_page == PAGE_USAGE) {
+            ui_page = PAGE_PLANS;
+            ui_rebuild_requested = true;
             s_armed &= ~bit;
             s_long_done &= ~bit;
             continue;
@@ -218,9 +240,8 @@ void ui_show_page(void)
     case PAGE_GALLERY: ui_create_gallery(); break;
     case PAGE_AUDIO: ui_create_audio(); break;
     case PAGE_SETTINGS: ui_create_settings(); break;
-    /* TODO(卢基尼): case PAGE_PLANS: ui_create_plans(); break;
-     *               case PAGE_USAGE: ui_create_usage(); break;
-     * Append PAGE_PLANS / PAGE_USAGE at end of ui_page_t only — never reorder. */
+    case PAGE_PLANS: ui_create_plans(); break;
+    case PAGE_USAGE: ui_create_usage(); break;
     default: ui_page = PAGE_MENU; ui_create_menu(); break;
     }
 }
@@ -375,7 +396,7 @@ void ui_start(void)
         {"home", _binary_icon_home_rgb565a8_start, _binary_icon_home_rgb565a8_end},
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
-        {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
+        {"plans", _binary_icon_plans_rgb565a8_start, _binary_icon_plans_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {
         const size_t bytes = (size_t)(icon_assets[i].end - icon_assets[i].start);

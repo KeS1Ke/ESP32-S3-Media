@@ -2,11 +2,18 @@
 
 #include "esp_log.h"
 
+
+/* Host sim: IDF EMBED_FILES supplies icon-plans; until 雪莉
+   regenerates host_assets / gen_assets ICONS, embed here. */
+#ifndef ESP_PLATFORM
+#include "ui_icon_plans_blob.inc"
+#endif
+
 static const char *TAG = "box3_menu";
 
 /* Explicit index -> page table, so the click handlers and the button layout
    cannot drift apart. */
-static const ui_page_t menu_pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+static const ui_page_t menu_pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_PLANS};
 _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
                "menu_pages must match the button count");
 
@@ -21,7 +28,7 @@ static const uint8_t *const menu_icon_blobs[4] = {
     _binary_icon_home_rgb565a8_start,
     _binary_icon_gallery_rgb565a8_start,
     _binary_icon_audio_rgb565a8_start,
-    _binary_icon_settings_rgb565a8_start,
+    _binary_icon_plans_rgb565a8_start,
 };
 static lv_image_dsc_t menu_icon_dsc[4];
 
