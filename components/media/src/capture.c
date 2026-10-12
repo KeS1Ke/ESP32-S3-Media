@@ -12,6 +12,9 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#if defined(__unix__) || defined(__APPLE__) || defined(ESP_PLATFORM)
+#include <unistd.h>
+#endif
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -54,7 +57,7 @@ static int next_img_number(void)
         if (n > max_n) max_n = n;
     }
     closedir(dir);
-    if (max_n >= 9999) return 9999;
+    if (max_n >= 9999) return -1; /* IMG_9999 taken — caller must not overwrite */
     return max_n + 1;
 }
 
@@ -82,7 +85,12 @@ static esp_err_t write_jpeg(const char *path, const uint8_t *data, size_t len)
     }
     size_t wrote = fwrite(data, 1, len, fp);
     int err = ferror(fp);
-    fclose(fp);
+    if (fflush(fp) != 0) err = 1;
+#if defined(__unix__) || defined(__APPLE__) || defined(ESP_PLATFORM)
+    /* Best-effort durable flush to the SD card before close. */
+    if (fsync(fileno(fp)) != 0) err = 1;
+#endif
+    if (fclose(fp) != 0) err = 1;
     if (wrote != len || err) {
         ESP_LOGE(TAG, "write %s failed (%zu/%zu)", path, wrote, len);
         remove(path);
@@ -127,6 +135,10 @@ esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t
     if (err != ESP_OK) return err;
 
     const int num = next_img_number();
+    if (num < 1) {
+        ESP_LOGE(TAG, "DCIM full: IMG_9999 already exists, refusing overwrite");
+        return ESP_ERR_NO_MEM;
+    }
     char path[96];
     size_t saved_len = still->len;
 
