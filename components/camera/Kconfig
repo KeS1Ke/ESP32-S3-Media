@@ -1,0 +1,29 @@
+menu "BOX3 Camera"
+
+choice BOX3_CAMERA_BACKEND
+    prompt "Camera backend"
+    default BOX3_CAMERA_UVC
+    help
+        BOX-3 has no onboard camera. Default is a USB UVC camera on BOX-3-DOCK.
+        DVP is an optional stub for hand-wired sensors. NONE always reports
+        NO_DEVICE (useful for builds without USB host).
+
+config BOX3_CAMERA_UVC
+    bool "USB UVC (BOX-3-DOCK)"
+    help
+        usb_host_uvc + MJPEG decode to RGB565 320x240 preview.
+
+config BOX3_CAMERA_DVP
+    bool "DVP / esp32-camera (optional stub)"
+    help
+        Optional DVP backend. Off by default; returns NO_DEVICE / NOT_SUPPORTED
+        until a hand-wired sensor path is filled in.
+
+config BOX3_CAMERA_NONE
+    bool "None (stub, always NO_DEVICE)"
+    help
+        Compile a stub that never opens a device. Use when USB host is unused.
+
+endchoice
+
+endmenu
