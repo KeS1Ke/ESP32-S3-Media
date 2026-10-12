@@ -5,25 +5,22 @@
 static const char *TAG = "box3_menu";
 
 /* Explicit index -> page table, so the click handlers and the button layout
-   cannot drift apart. */
-static const ui_page_t menu_pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+   cannot drift apart. Plan A Home+Settings merge: Settings tile removed. */
+static const ui_page_t menu_pages[3] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO};
 _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
                "menu_pages must match the button count");
 
 /* One image per button. The art is an iOS-style app tile -- gradient, squircle,
    white Material Symbols glyph and a baked drop shadow -- composited by
    assets/icons/make_icons.py into 66x66 RGB565A8 blobs and embedded through
-   EMBED_FILES. The picture *is* the button: ui_create_menu() keeps the button
-   itself transparent, where it used to be a dark translucent card around an
-   LVGL symbol glyph. The descriptors are static because lv_image_set_src()
-   keeps the pointer. */
-static const uint8_t *const menu_icon_blobs[4] = {
+   EMBED_FILES. icon-settings stays on disk / embedded for shell size checks
+   but is no longer referenced by the menu. */
+static const uint8_t *const menu_icon_blobs[3] = {
     _binary_icon_home_rgb565a8_start,
     _binary_icon_gallery_rgb565a8_start,
     _binary_icon_audio_rgb565a8_start,
-    _binary_icon_settings_rgb565a8_start,
 };
-static lv_image_dsc_t menu_icon_dsc[4];
+static lv_image_dsc_t menu_icon_dsc[3];
 
 /* Icon tiles stay transparent; press dims slightly (no transform — host LVGL). */
 static const lv_style_prop_t menu_press_props[] = {LV_STYLE_OPA, LV_STYLE_PROP_INV};
@@ -60,12 +57,12 @@ void ui_create_menu(void)
     lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
     lv_obj_move_background(image);
 
-    static const int x_offsets[4] = {-111, -37, 37, 111};
+    static const int x_offsets[3] = {-80, 0, 80};
     const bool portrait = ui_screen_h > ui_screen_w;
     lv_obj_t *parent = screen;
     if (portrait) {
         lv_obj_t *dock = lv_obj_create(screen);
-        lv_obj_set_size(dock, 196, 160);
+        lv_obj_set_size(dock, 240, 96);
         lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -8);
         lv_obj_set_style_radius(dock, 24, 0);
         lv_obj_set_style_bg_color(dock, lv_color_hex(UI_MENU_DOCK_BG), 0);
@@ -78,11 +75,11 @@ void ui_create_menu(void)
         lv_obj_clear_flag(dock, LV_OBJ_FLAG_SCROLLABLE);
         parent = dock;
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         lv_obj_t *button = lv_button_create(parent);
         ui_menu_buttons[i] = button;
         lv_obj_set_size(button, portrait ? 74 : 66, portrait ? 74 : 66);
-        if (portrait) lv_obj_align(button, LV_ALIGN_CENTER, (i % 2 ? 41 : -41), (i / 2 ? 38 : -38));
+        if (portrait) lv_obj_align(button, LV_ALIGN_CENTER, (i - 1) * 78, 0);
         else lv_obj_align(button, LV_ALIGN_BOTTOM_MID, x_offsets[i], -12);
         /* The button is the touch target only: background, border and shadow all
            stay off so the tile picture is the entire visual. */

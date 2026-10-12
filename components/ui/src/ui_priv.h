@@ -68,8 +68,8 @@ typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } u
 #define UI_AUDIO_REFRESH_MS 40
 
 extern lv_display_t *ui_display;
-extern lv_obj_t *ui_menu_buttons[4];
-extern lv_obj_t *ui_menu_icons[4];
+extern lv_obj_t *ui_menu_buttons[3];
+extern lv_obj_t *ui_menu_icons[3];
 extern board_orient_t ui_orientation;
 extern int ui_screen_w;
 extern int ui_screen_h;
@@ -133,7 +133,7 @@ extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];
 extern const uint8_t _binary_school_240x320_rgb565_end[];
 
-/* The four menu icons are one size and one format: 66x66 RGB565A8 blobs made by
+/* The menu icons are one size and one format: 66x66 RGB565A8 blobs made by
    assets/icons/make_icons.py (66*66*2 bytes of colour, then 66*66 bytes of
    alpha). The blob holds a 56 px app tile plus 5 px of room for its baked drop
    shadow. Swapping the art means rerunning that script and keeping this edge
