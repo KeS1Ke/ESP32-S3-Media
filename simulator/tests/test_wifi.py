@@ -212,7 +212,12 @@ def main() -> int:
     p = launch()
     try:
         def s1():
-            fl = flags()
+            fl = None
+            t0 = time.time()
+            while fl is None and time.time() - t0 < 6.0:   # wait for first frame.bin
+                fl = flags()
+                if fl is None:
+                    time.sleep(0.05)
             st = status()
             ok = fl and fl["sta"] == IDLE and fl["prov"] in (P_WAIT, P_CLIENT) and st["prov"]["portal_open"] == 1 \
                 and re.fullmatch(r"BOX3-[0-9A-F]{4}", st["prov"]["ap_ssid"]) and st["prov"]["ap_pass_len"] == 8 \
