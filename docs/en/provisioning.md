@@ -55,3 +55,15 @@ Note: the ESP32-S3 has one radio; in APSTA the hotspot follows the router's chan
 
 ## 10. Licences
 lwIP (BSD-3-Clause) and the Nayuki QR Code generator bundled in LVGL `lv_qrcode` (MIT); see `assets/LICENSING.md`.
+
+## 11. Interface details (from Aila's de2fc13 contract)
+- `POST /connect` codes: 202 accepted; 403 bad token or Host; 400 bad input; 409 already connecting; 413 body > 256 B. Empty `pass` means an open network.
+- `GET /status`: `{"state":"waiting|connecting|connected|failed","ip":"..","reason":"auth|no_ap|timeout|other|"}`; no Host check; never includes the token.
+- `GET /scan`: `{"aps":[{"ssid","rssi","secure"}],"token"}`; at least 10 s between rescans.
+- `/`, `/connect` and `/scan` require Host to be exactly `192.168.4.1`.
+- The token is regenerated from the hardware RNG on every AP start and compared in constant time; the password is zeroed after parsing and never echoed; the AP password is never written to NVS or files; neither password nor token is logged.
+- Setup page `components/wifi/web/portal.html`: ≤ 8 KB, Chinese/English, no external resources.
+- The simulator's 8732 server accepts Host `127.0.0.1:8732` or `192.168.4.1`; any other Host gets 302 for GET and 403 for POST. `wifi clock` fast-forwards for timeout tests.
+
+## 12. Verification status
+Firmware provisioning has **not** yet been through `idf.py build` or a real-phone test; the behaviour above comes from the design and the code contract and is to be confirmed on hardware (including captive-portal pop-up per OS and screenshots).
