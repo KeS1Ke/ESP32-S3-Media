@@ -368,6 +368,9 @@ static void h_status(sock_t c)
 
 static void h_connect(sock_t c, const char *body, size_t blen, bool host_good)
 {
+    /* same order as firmware wifi_portal.c: Host -> empty(400) -> size(413) -> token(403) */
+    if (!host_good) { text(c, 403, "bad host"); return; }
+    if (blen == 0) { text(c, 400, "empty body"); return; }
     if (blen > MAX_BODY) { text(c, 413, "body too large"); return; }
     char tok[80] = "", ssid[40] = "", pass[80] = "";
     plock();
@@ -376,7 +379,7 @@ static void h_connect(sock_t c, const char *body, size_t blen, bool host_good)
     memcpy(cur, s_token, sizeof(cur));
     punlock();
     const int tl = form_get(body, "token", tok, sizeof(tok));
-    if (!open || !host_good || tl != 32 || !ct_eq(tok, cur)) {
+    if (!open || tl != 32 || !ct_eq(tok, cur)) {
         pzero(cur, sizeof(cur));
         text(c, 403, "forbidden");
         return;

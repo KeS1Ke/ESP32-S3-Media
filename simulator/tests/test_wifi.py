@@ -283,9 +283,12 @@ def main() -> int:
             r_big = http("POST", "/connect", raw_body=b"ssid=a&pass=" + b"x" * 300 + b"&token=" + t.encode())[0]
             c400, _, b400 = post_connect("Strike-Witches-501", "short7!", t)
             c400b, _, _ = post_connect("", STA_PASS, t)
+            r_empty = http("POST", "/connect", raw_body=b"")[0]
+            r_empty_host = http("POST", "/connect", raw_body=b"", host="evil.example")[0]
             ok = r_tok == 403 and r_host == 403 and r_boot == 403 and r_big == 413 and c400 == 400 \
-                and c400b == 400 and "short7!" not in b400
-            return ok, f"bad token {r_tok}, forged Host {r_host}, old token {r_boot}, 300B body {r_big}, short pass {c400} (not echoed), empty ssid {c400b}"
+                and c400b == 400 and "short7!" not in b400 \
+                and r_empty == 400 and r_empty_host == 403
+            return ok, f"bad token {r_tok}, forged Host {r_host}, old token {r_boot}, 300B body {r_big}, short pass {c400} (not echoed), empty ssid {c400b}, empty body {r_empty}, empty body+bad Host {r_empty_host}"
         step("5.POST /connect 403/413/400 rules", s5)
 
         def s6():
