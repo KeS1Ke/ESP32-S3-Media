@@ -375,36 +375,49 @@ void ui_create_wifi(void)
     lv_obj_align(s_forget, LV_ALIGN_BOTTOM_RIGHT, -m, -8);
     lv_obj_add_event_cb(s_forget, forget_event, LV_EVENT_CLICKED, NULL);
 
-    /* Provisioning view: QR left (portrait: top), AP info right, Stop. */
+    /* Provisioning view.
+     * Landscape (view 320x148): QR left; right column is one flex column
+     *   [6 labels][grow spacer][Stop], so Stop can never cover the status line.
+     *   6 x montserrat_14 (16 px) + 5 x 1 px pad + spacer + 32 px Stop <= 144.
+     * Portrait (view 240x228): QR top-left (smaller), Stop to its right,
+     *   bottom-aligned with the QR; labels below both: 4+112+6+101 = 223 <= 228. */
     s_prov = view_box(vtop);
     lv_obj_add_flag(s_prov, LV_OBJ_FLAG_HIDDEN);
-    const int qs = 120;
+    const int qb = 4;                          /* QR white quiet-zone border */
+    const int qs = portrait ? 104 : 120;
+    const int qt = qs + 2 * qb;                /* outer QR size */
+    const int stop_h = 32;
 #if LV_USE_QRCODE
     s_qr = lv_qrcode_create(s_prov);
     lv_qrcode_set_size(s_qr, qs);
     lv_qrcode_set_dark_color(s_qr, lv_color_black());
     lv_qrcode_set_light_color(s_qr, lv_color_white());
     lv_obj_set_style_border_color(s_qr, lv_color_white(), 0);
-    lv_obj_set_style_border_width(s_qr, 4, 0);
+    lv_obj_set_style_border_width(s_qr, qb, 0);
 #else   /* simulator lv_conf without LV_USE_QRCODE: same-size placeholder */
     s_qr = lv_obj_create(s_prov);
     lv_obj_remove_style_all(s_qr);
-    lv_obj_set_size(s_qr, qs, qs);
+    lv_obj_set_size(s_qr, qt, qt);
     lv_obj_set_style_bg_color(s_qr, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_qr, LV_OPA_COVER, 0);
     lv_obj_t *ql = ui_label(s_qr, "QR", 14, 0x000000);
     lv_obj_center(ql);
 #endif
-    lv_obj_align(s_qr, portrait ? LV_ALIGN_TOP_MID : LV_ALIGN_TOP_LEFT, portrait ? 0 : m, 4);
+    lv_obj_align(s_qr, LV_ALIGN_TOP_LEFT, m, 4);
 
     lv_obj_t *col = lv_obj_create(s_prov);
     lv_obj_remove_style_all(col);
-    int cw = portrait ? ui_screen_w - 2 * m : ui_screen_w - qs - 3 * m - 8;
-    lv_obj_set_size(col, cw, LV_SIZE_CONTENT);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+    int cw = portrait ? ui_screen_w - 2 * m : ui_screen_w - qt - 2 * m - 8;
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, 2, 0);
-    if (portrait) lv_obj_align(col, LV_ALIGN_TOP_MID, 0, qs + 16);
-    else lv_obj_align(col, LV_ALIGN_TOP_LEFT, qs + 2 * m + 8, 0);
+    lv_obj_set_style_pad_row(col, 1, 0);
+    if (portrait) {
+        lv_obj_set_size(col, cw, LV_SIZE_CONTENT);
+        lv_obj_align(col, LV_ALIGN_TOP_LEFT, m, 4 + qt + 6);
+    } else {
+        lv_obj_set_size(col, cw, ui_screen_h - vtop - 4 - 4);
+        lv_obj_align(col, LV_ALIGN_TOP_RIGHT, -m, 0);
+    }
     ui_label(col, "Hotspot", 12, UI_TEXT_DIM);
     s_ap_name = ui_label(col, "", 20, UI_TEXT);
     ui_label(col, "Password", 12, UI_TEXT_DIM);
@@ -414,8 +427,21 @@ void ui_create_wifi(void)
     lv_obj_set_width(s_prov_state, cw);
     lv_label_set_long_mode(s_prov_state, LV_LABEL_LONG_DOT);
 
-    s_stop = ui_button(s_prov, LV_SYMBOL_STOP " Stop", 120, 36);
-    lv_obj_align(s_stop, LV_ALIGN_BOTTOM_RIGHT, -m, -8);
+    if (portrait) {
+        s_stop = ui_button(s_prov, LV_SYMBOL_STOP " Stop", ui_screen_w - 2 * m - qt - 8, stop_h);
+        lv_obj_align(s_stop, LV_ALIGN_TOP_RIGHT, -m, 4 + qt - stop_h);
+    } else {
+        lv_obj_t *spacer = lv_obj_create(col);
+        lv_obj_remove_style_all(spacer);
+        lv_obj_set_width(spacer, 1);
+        lv_obj_set_flex_grow(spacer, 1);
+        lv_obj_t *row = lv_obj_create(col);   /* right-aligns Stop in the column */
+        lv_obj_remove_style_all(row);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(row, cw, stop_h);
+        s_stop = ui_button(row, LV_SYMBOL_STOP " Stop", 120, stop_h);
+        lv_obj_align(s_stop, LV_ALIGN_RIGHT_MID, 0, 0);
+    }
     lv_obj_add_event_cb(s_stop, stop_event, LV_EVENT_CLICKED, NULL);
 
     s_sel = SEL_SETUP;
