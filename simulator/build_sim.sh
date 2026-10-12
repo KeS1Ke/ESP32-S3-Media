@@ -40,7 +40,9 @@ CFLAGS_COMMON=(-std=gnu11 -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno
   -I"$ROOT/components/media/third_party"
   -I"$ROOT/components/media/third_party/tjpgd"
   -I"$ROOT/components/media/third_party/pngle"
-  -I"$ROOT/components/media/third_party/font")
+  -I"$ROOT/components/media/third_party/font"
+  -I"$ROOT/components/plan_monitor/include"
+  -I"$HERE/third_party/cJSON")
 
 mkdir -p "$HERE/obj/lvgl"
 
@@ -123,6 +125,9 @@ SIM_SRCS=(
   "$ROOT/components/media/third_party/pngle/pngle.c"
   "$ROOT/components/media/third_party/pngle/miniz.c"
   "$ROOT/components/media/third_party/tjpgd/tjpgd.c"
+  "$HERE/host/host_plan_monitor.c"
+  "$ROOT/components/plan_monitor/src/opencode_go_parse.c"
+  "$HERE/third_party/cJSON/cJSON.c"
 )
 
 if [[ ! -f "$HERE/host_assets.c" ]]; then
@@ -143,3 +148,21 @@ fi
   }
 
 echo "BUILD OK -> $HERE/box3_sim"
+
+# Focused host unit test for OpenCode Go JSON fixtures (no LVGL / no network).
+echo "[test] compiling test_opencode_parse ..."
+"$CC" "${CFLAGS_COMMON[@]}" \
+  -o "$HERE/test_opencode_parse" \
+  "$HERE/host/test_opencode_parse.c" \
+  "$ROOT/components/plan_monitor/src/opencode_go_parse.c" \
+  "$HERE/third_party/cJSON/cJSON.c" \
+  >"$HERE/build-test-parse.log" 2>&1 || {
+    echo "test_opencode_parse build failed, see build-test-parse.log" >&2
+    tail -40 "$HERE/build-test-parse.log" >&2
+    exit 1
+  }
+( cd "$HERE" && ./test_opencode_parse fixtures ) || {
+    echo "test_opencode_parse FAILED" >&2
+    exit 1
+  }
+

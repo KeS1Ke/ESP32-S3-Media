@@ -3,6 +3,7 @@
 obj/
 *.exe
 box3_sim
+test_opencode_parse
 spike
 *.pdb
 *.ilk

@@ -96,6 +96,8 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"%ROOT%\components\media\third_party\tjpgd" ^
    /I"%ROOT%\components\media\third_party\pngle" ^
    /I"%ROOT%\components\media\third_party\font" ^
+   /I"%ROOT%\components\plan_monitor\include" ^
+   /I"%HERE%\third_party\cJSON" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
    "%HERE%\host\host_audio.c" ^
    "%HERE%\host\host_platform.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
@@ -108,6 +110,24 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    "%ROOT%\components\media\third_party\pngle\pngle.c" ^
    "%ROOT%\components\media\third_party\pngle\miniz.c" ^
    "%ROOT%\components\media\third_party\tjpgd\tjpgd.c" ^
+   "%HERE%\host\host_plan_monitor.c" ^
+   "%ROOT%\components\plan_monitor\src\opencode_go_parse.c" ^
+   "%HERE%\third_party\cJSON\cJSON.c" ^
    "%HERE%\obj\lvgl.lib" winmm.lib
 if errorlevel 1 exit /b 1
 echo BUILD OK
+rem Focused host unit test for OpenCode Go JSON fixtures (no LVGL / no network).
+echo [test] compiling test_opencode_parse ...
+cl /nologo /std:c11 /O2 /W3 /MD /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
+   /Fe:"%HERE%\test_opencode_parse.exe" /Fo:"%HERE%\obj\" ^
+   /I"%HERE%" /I"%HERE%\shim" /I"%HERE%\host" ^
+   /I"%ROOT%\components\plan_monitor\include" ^
+   /I"%HERE%\third_party\cJSON" ^
+   "%HERE%\host\test_opencode_parse.c" ^
+   "%ROOT%\components\plan_monitor\src\opencode_go_parse.c" ^
+   "%HERE%\third_party\cJSON\cJSON.c"
+if errorlevel 1 exit /b 1
+pushd "%HERE%"
+test_opencode_parse.exe fixtures
+if errorlevel 1 (popd & exit /b 1)
+popd
