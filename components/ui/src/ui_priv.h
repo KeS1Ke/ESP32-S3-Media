@@ -188,10 +188,8 @@ void ui_create_settings(void);
 /* Wi-Fi page (ui_wifi.c). Hooks for ui_shell key handling. */
 void ui_create_wifi(void);
 lv_obj_t *ui_wifi_status_icon_create(lv_obj_t *parent);
-bool ui_wifi_keyboard_open(void);
 void ui_wifi_key_next(void);
 void ui_wifi_key_prev(void);
 void ui_wifi_key_confirm(void);
-bool ui_wifi_key_back(void);
 void ui_show_page(void);
 void ui_refresh_media(lv_timer_t *timer);
