@@ -11,6 +11,8 @@ Usage:
   python sim_ctl.py drag <x1> <y1> <x2> <y2>
   python sim_ctl.py orient <0-3>          # 0 landscape 1 portrait 2 landscape-inv 3 portrait-inv
   python sim_ctl.py key esc|k0|k1|k2      # raw key pulse (short); page map in ui_shell / PR #3
+  python sim_ctl.py key <name> hold <ms>  # hold key for ms (long-press); sleeps hold+50ms
+  python sim_ctl.py cam unplug|plug       # simulate UVC disconnect / reconnect (BX3_CAM)
   python sim_ctl.py state                 # decode the frame header
   python sim_ctl.py quit                  # stop the simulator
 """
@@ -25,7 +27,7 @@ FRAME = HERE / "frame.bin"
 EVENTS = HERE / "events.jsonl"
 
 MAGIC = b"BX3F"
-PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings"}
+PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings", 5: "camera"}
 ORIENTS = {0: "landscape", 1: "portrait", 2: "landscape-inv", 3: "portrait-inv"}
 MODES = {0: "pics", 1: "video", 2: "text"}
 
@@ -104,6 +106,24 @@ def main() -> int:
             return 2
         send(f"key {name}")
         print(f"key {name}")
+        return 0
+    if cmd == "key" and len(argv) == 4 and argv[2].lower() == "hold":
+        name = argv[1].lower()
+        if name not in ("esc", "k0", "k1", "k2"):
+            print("key name must be esc|k0|k1|k2")
+            return 2
+        hold_ms = int(argv[3])
+        send(f"key {name} hold {hold_ms}")
+        time.sleep(hold_ms / 1000.0 + 0.05)
+        print(f"key {name} hold {hold_ms}")
+        return 0
+    if cmd == "cam" and len(argv) == 2:
+        what = argv[1].lower()
+        if what not in ("unplug", "plug"):
+            print("cam verb must be unplug|plug")
+            return 2
+        send(f"cam {what}")
+        print(f"cam {what}")
         return 0
     if cmd == "quit":
         send("quit")

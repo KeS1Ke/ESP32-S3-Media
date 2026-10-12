@@ -112,12 +112,30 @@ static void handle_command(char *line)
         host_sim_set_orientation(a);
     } else if (strcmp(verb, "key") == 0) {
         char name[16] = { 0 };
-        if (sscanf(line, "%*s %15s", name) == 1) {
+        char hold_tok[16] = { 0 };
+        int hold_ms = 0;
+        const int n = sscanf(line, "%*s %15s %15s %d", name, hold_tok, &hold_ms);
+        if (n >= 1) {
             /* Map to BOX3 physical keys so ui_keys_tick() sees the same path as hardware.
-               esc/k0 = K0 (back), k1 = prev/focus-up, k2 = next/confirm. */
-            if (strcmp(name, "esc") == 0 || strcmp(name, "k0") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K0));
-            else if (strcmp(name, "k1") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K1));
-            else if (strcmp(name, "k2") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K2));
+               esc/k0 = K0 (back), k1 = prev/focus-up, k2 = next/confirm.
+               Optional: "key k0 hold 600" keeps level set for long-press. */
+            uint32_t mask = 0;
+            if (strcmp(name, "esc") == 0 || strcmp(name, "k0") == 0) mask = BOARD_KEY_MASK(BOARD_KEY_K0);
+            else if (strcmp(name, "k1") == 0) mask = BOARD_KEY_MASK(BOARD_KEY_K1);
+            else if (strcmp(name, "k2") == 0) mask = BOARD_KEY_MASK(BOARD_KEY_K2);
+            if (mask != 0) {
+                if (n >= 3 && strcmp(hold_tok, "hold") == 0 && hold_ms > 0) {
+                    host_sim_post_key_hold(mask, (uint32_t)hold_ms);
+                } else {
+                    host_sim_post_key(mask);
+                }
+            }
+        }
+    } else if (strcmp(verb, "cam") == 0) {
+        char what[16] = { 0 };
+        if (sscanf(line, "%*s %15s", what) == 1) {
+            if (strcmp(what, "unplug") == 0) host_sim_cam_unplug();
+            else if (strcmp(what, "plug") == 0) host_sim_cam_plug();
         }
     } else if (strcmp(verb, "quit") == 0) {
         host_sim_request_quit();

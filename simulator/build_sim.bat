@@ -76,6 +76,10 @@ if "%NEED_LVGL%"=="1" (
 )
 
 echo [2/2] compiling simulator and firmware sources ...
+rem Prefer firmware camera.h when present; always add simulator\include as fallback.
+set "CAM_INC="
+if exist "%ROOT%\components\camera\include\camera.h" set "CAM_INC=/I%ROOT%\components\camera\include"
+
 rem /W3 is on for these sources: at /W0 MSVC silently assumes an undeclared
 rem function returns int, which truncated heap pointers to 32 bits once already.
 rem /utf-8 matches how GCC compiles the same sources on the board and drops the
@@ -96,7 +100,9 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"%ROOT%\components\media\third_party\tjpgd" ^
    /I"%ROOT%\components\media\third_party\pngle" ^
    /I"%ROOT%\components\media\third_party\font" ^
+   %CAM_INC% /I"%HERE%\include" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
+   "%HERE%\host\host_camera.c" ^
    "%HERE%\host\host_audio.c" ^
    "%HERE%\host\host_platform.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
