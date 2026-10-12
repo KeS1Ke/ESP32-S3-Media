@@ -29,7 +29,15 @@ static const char *orientation_name(board_orient_t orientation)
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Menu:    touch only; physical keys are ignored.
-            Home/Settings: K0=back */
+            Home/Settings: K0=back
+
+   TODO(feat/opencode-usage · 卢基尼 PAGE_PLANS / PAGE_USAGE — append-only enums):
+   When ui_priv.h gains PAGE_PLANS + PAGE_USAGE (do NOT renumber existing PAGE_*):
+     - PAGE_PLANS: K0 short → PAGE_MENU (same as Home); no long map
+     - PAGE_USAGE: K0 short → PAGE_PLANS (not MENU); no long map
+     - Wire those cases in keys_short() and the K0 immediate-back branch below
+     - ui_show_page switch: PAGE_PLANS → ui_create_plans(); PAGE_USAGE → ui_create_usage()
+   Key material: components/plan_monitor usage_store_* (NVS); never log full API keys. */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -210,6 +218,9 @@ void ui_show_page(void)
     case PAGE_GALLERY: ui_create_gallery(); break;
     case PAGE_AUDIO: ui_create_audio(); break;
     case PAGE_SETTINGS: ui_create_settings(); break;
+    /* TODO(卢基尼): case PAGE_PLANS: ui_create_plans(); break;
+     *               case PAGE_USAGE: ui_create_usage(); break;
+     * Append PAGE_PLANS / PAGE_USAGE at end of ui_page_t only — never reorder. */
     default: ui_page = PAGE_MENU; ui_create_menu(); break;
     }
 }

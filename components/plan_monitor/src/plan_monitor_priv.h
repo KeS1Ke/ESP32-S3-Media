@@ -1,3 +1,3 @@
 #pragma once
 #include <stddef.h>
-void plan_monitor_secure_zero(void *p, size_t n);
+/* plan_monitor_secure_zero is declared in plan_monitor.h (public). */

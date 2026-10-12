@@ -1,5 +1,6 @@
-/* ESP32-BOX3 plan monitor — OpenCode Go usage client (first plan backend).
- * HTTP GET /zen/go/v1/usage + JSON parse. Key storage / UI / portal are elsewhere. */
+/* ESP32-BOX3 plan monitor — OpenCode Go usage client + NVS store (first plan).
+ * HTTP GET /zen/go/v1/usage + JSON parse + per-plan API key / cache in NVS.
+ * UI pages / SoftAP portal / menu icons live elsewhere. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -11,6 +12,12 @@ extern "C" {
 
 #define PLAN_ID_OPENCODE_GO   "opencode_go"
 #define USAGE_RESETS_AT_MAX   40   /* ISO-8601 from API, excl. NUL */
+
+/* SoftAP / design §5: pasted keys are 8..256 bytes. */
+#define USAGE_API_KEY_MIN     8
+#define USAGE_API_KEY_MAX     256
+/* "••••" (12 UTF-8 bytes) + 4 tail chars + NUL */
+#define USAGE_KEY_MASK_MAX    17
 
 typedef enum {
     USAGE_WIN_OK = 0,
@@ -40,6 +47,9 @@ typedef enum {
     OPENCODE_GO_PARSE                  /* body missing usage windows */
 } opencode_go_result_t;
 
+/* Wipe sensitive buffers (volatile byte loop). Use after usage_store_get_key. */
+void plan_monitor_secure_zero(void *p, size_t n);
+
 /* Parse a /usage JSON body (host-testable). Does not log. */
 esp_err_t opencode_go_parse_body(const char *json, size_t len, usage_snapshot_t *out);
 
@@ -50,6 +60,36 @@ esp_err_t opencode_go_parse_body(const char *json, size_t len, usage_snapshot_t 
  * (if non-NULL) explains Auth / Forbidden / HTTP / Parse / No key. */
 esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
                             int timeout_ms, opencode_go_result_t *result);
+
+/* ---------- NVS store (namespace "box3_pm", keys k_<plan_id> / c_<plan_id>) ----------
+ * Independent from Wi-Fi (box3_wifi) and settings (box3_set). Never logs full keys.
+ * get_key returns a caller-owned copy — wipe with plan_monitor_secure_zero after use.
+ *
+ * TODO(wifi SoftAP): captive portal should POST into usage_store_set_key() when
+ * feat/wifi merges; until then only this API writes keys (no SD / no sdkconfig key). */
+
+esp_err_t usage_store_init(void);
+
+bool usage_store_has_key(const char *plan_id);
+
+/* Copy key into out (cap includes NUL). ESP_ERR_NOT_FOUND if missing/empty.
+ * On success logs only plan_id + length — never the secret. */
+esp_err_t usage_store_get_key(const char *plan_id, char *out, size_t cap);
+
+/* len is the key byte length (no NUL). Rejects len outside [MIN,MAX] or embedded NUL. */
+esp_err_t usage_store_set_key(const char *plan_id, const char *key, size_t len);
+
+esp_err_t usage_store_clear_key(const char *plan_id);
+
+/* UI-safe mask: "••••" + last 4 chars when key length >= 4, else "••••". Never logs. */
+void usage_store_mask_key(const char *key, char *out, size_t cap);
+
+/* Optional last-good usage snapshot (offline UI). fetched_unix may be 0. */
+esp_err_t usage_store_save_cache(const char *plan_id, const usage_snapshot_t *snap,
+                                 int64_t fetched_unix);
+esp_err_t usage_store_load_cache(const char *plan_id, usage_snapshot_t *out,
+                                 int64_t *fetched_unix);
+esp_err_t usage_store_clear_cache(const char *plan_id);
 
 #ifdef __cplusplus
 }
