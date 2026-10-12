@@ -29,7 +29,7 @@ static const char *orientation_name(board_orient_t orientation)
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Menu:    touch only; physical keys are ignored.
-            Home/Settings: K0=back */
+   Home:    K0=back (PAGE_SETTINGS redirects here; same key map) */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -81,8 +81,8 @@ static void keys_short(board_key_t key)
     }
 }
 
-/* Returns true only when a long-press action actually ran. Home / Settings
-   have no long map, so a held key must still get its release action. */
+/* Returns true only when a long-press action actually ran. Home (and any
+   residual PAGE_SETTINGS) have no long map, so a held key still gets release. */
 static bool keys_long(board_key_t key)
 {
     if (ui_page == PAGE_GALLERY) {
@@ -131,7 +131,7 @@ void ui_keys_tick(void)
             continue;
         }
 
-        /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
+        /* Gallery / Home (Settings redirects to Home): K0 is immediate back. */
         if ((down & bit) && key == BOARD_KEY_K0 &&
             (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS)) {
             keys_go_menu();
@@ -196,6 +196,11 @@ void ui_show_page(void)
     lv_obj_clean(lv_screen_active());
     ui_root = lv_screen_active();
     lv_obj_clear_flag(ui_root, LV_OBJ_FLAG_SCROLLABLE);
+    /* Plan A Home+Settings merge: keep PAGE_SETTINGS in the enum (frame.bin /
+       tests), but always create the unified Home page. */
+    if (ui_page == PAGE_SETTINGS) {
+        ui_page = PAGE_HOME;
+    }
     if (ui_page == PAGE_MENU) {
         ui_create_menu();
         return;
@@ -209,7 +214,7 @@ void ui_show_page(void)
     case PAGE_HOME: ui_create_home(); break;
     case PAGE_GALLERY: ui_create_gallery(); break;
     case PAGE_AUDIO: ui_create_audio(); break;
-    case PAGE_SETTINGS: ui_create_settings(); break;
+    case PAGE_SETTINGS: ui_create_home(); break; /* defensive; redirected above */
     default: ui_page = PAGE_MENU; ui_create_menu(); break;
     }
 }
@@ -252,7 +257,10 @@ static void apply_pending(void)
 
 static void accel_changed(void)
 {
-    if (ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+    /* Settings controls live on the unified Home page; rebuild when the
+       accelerometer comes back so Auto rotate can undim. PAGE_SETTINGS is
+       kept for any residual path before the shell redirect. */
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
 }
 
 static void lvgl_task(void *arg)
@@ -301,7 +309,7 @@ static void lvgl_task(void *arg)
         } else if (!ui_auto_rotate || !board_accel_ready()) {
             candidate_since_us = 0;
             tracked_valid = false;
-            /* With auto rotate off nothing else polls the sensor, so Settings would
+            /* With auto rotate off nothing else polls the sensor, so Home would
                keep showing Online after the chip dropped off the bus. One poll per
                second only refreshes the online flag; the pose result is discarded. */
             if (board_accel_ready() && !ui_auto_rotate && now - last_sample >= 1000000) {
