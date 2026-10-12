@@ -6,8 +6,8 @@ Four other things are **not** covered by that MIT grant and are listed here inst
 
 - **bundled third-party source** under `components/media/third_party/` — each file keeps its own
   permissive licence (they are all public-domain or MIT-class, so they are MIT-compatible);
-- **planned ESP Component Registry dependencies** for the Camera UVC path (not in-tree today; pulled
-  via `idf_component.yml` when enabled) — see below;
+- **camera dependencies** — `espressif/esp32-camera` pulled from the ESP Component Registry, and the
+  simulator-only `stb_image_write.h` — see below;
 - **bitmap fonts** shipped with the firmware and on the SD card;
 - **artwork** — one CC BY 3.0 illustration (gallery placeholder) that carries an attribution requirement,
   a user-supplied menu wallpaper authorized by the owner for this repository (not under CC),
@@ -33,23 +33,16 @@ project's MIT licence; the copyright notices are retained in the files themselve
 copy compiled from source here rather than to a second copy. That rename is the only local edit.
 
 
-## Planned Camera components (ESP Component Registry)
+## Camera dependencies
 
-Verified **2026-10-12** against the [ESP Component Registry](https://components.espressif.com/).
-These are **not vendored as source in this repository**; versions are declared in
-`components/camera/idf_component.yml` (`usb_host_uvc ^2.6.0`, `esp_new_jpeg ^1.0.2`) and are
-fetched by the IDF component manager when the camera component is in the build graph. Do not treat the design note's earlier "Apache-2.0, verify" shorthand as the
-final word for both packages — the two licences differ.
+Verified **2026-10-12**.
 
-| Component | Registry licence | Compatibility with this project's MIT |
-| --- | --- | --- |
-| [`espressif/usb_host_uvc`](https://components.espressif.com/components/espressif/usb_host_uvc) (e.g. v2.6.0) | **Apache-2.0** | Compatible when copyright and NOTICE obligations are retained. |
-| [`espressif/esp_new_jpeg`](https://components.espressif.com/components/espressif/esp_new_jpeg) (e.g. v1.0.2) | **ESPRESSIF MIT License** (product-scoped) — **not** Apache-2.0 and **not** unrestricted generic MIT | Free of charge **only for use on Espressif Systems products**. Retain the copyright and permission notice in all copies or substantial portions. Compatible for this BOX-3 firmware (ESP32-S3). **Do not** describe it as unrestricted Apache-2.0 or generic MIT. |
+| Component | Where | Licence | Notes |
+| --- | --- | --- | --- |
+| [`espressif/esp32-camera`](https://components.espressif.com/components/espressif/esp32-camera) `^2.1.8` | Firmware; declared in `components/camera/idf_component.yml`, fetched by the IDF component manager (not vendored) | **Apache-2.0** (registry licence page for v2.1.8) | GC0308 DVP driver and `frame2jpg` JPEG encoder. Compatible with the project's MIT when the licence text and copyright / NOTICE obligations are retained in distributions. |
+| `simulator/host/stb_image_write.h` v1.16 | **Simulator only** (host JPEG encoder for captures); not compiled into the firmware | **Public domain (Unlicense) or MIT**, author's choice (Sean Barrett; licence block at the end of the header) | Unmodified; the licence text stays in the file. |
 
-In-tree fallback for JPEG decode remains ChaN's TJpgDec under `components/media/third_party/tjpgd/`
-(see the table above); that path does not pull `esp_new_jpeg`.
-
-Firmware docs: [`docs/en/camera.md`](../docs/en/camera.md), [`docs/en/board.md`](../docs/en/board.md#camera-and-dock).
+Firmware docs: [`docs/en/camera.md`](../docs/en/camera.md), [`docs/en/board.md`](../docs/en/board.md#on-board-camera-gc0308-j8).
 
 ## Bitmap fonts
 

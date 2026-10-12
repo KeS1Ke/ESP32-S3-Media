@@ -4,71 +4,87 @@
 
 [Back to overview](../../README.md) · [UI](ui.md) · [Board](board.md)
 
-> **Status (2026-10-12):** This page records the **design contract** for the camera module (API, page, keys, save path, hardware). The `components/camera` HAL skeleton is landing (`camera.h` / stub / DVP stub, etc.); the UI preview page, UVC backend and host `host_camera` may still be merging in parallel. Until acceptance, treat the menu as the existing four entries. Behaviour follows this document and the design note. Source of truth: `/workspace/ESP32-BOX3-camera-design.md` beside the tree.
+> **Status (2026-10-12):** branch `feat/camera` has the HAL (`components/camera`, DVP + GC0308), the preview page `ui_camera.c`, capture-to-SD `capture.c` and the host simulator backend; **not yet accepted on real hardware** — pending checks are listed at the end. Design source: `/workspace/ESP32-BOX3-camera-gc0308-rework.md` beside the tree.
 
-## Hardware path (summary)
+## Hardware
 
-The BOX-3 **main unit has no camera** and no DVP connector; BOX-3-SENSOR likewise has no camera. The official capture path is the **BOX-3-DOCK USB Type-A** port with a UVC camera up to 720P (ESP32-S3 USB-OTG host), **not** GC0308 / `esp32-camera`. Pins, caveats and the optional DVP stub are in [Board · Camera and DOCK](board.md#camera-and-dock).
-
-Planned backends: `espressif/usb_host_uvc` (frames are usually MJPEG) plus `espressif/esp_new_jpeg` to RGB565 (or the in-tree tjpgd, which is slower). Licence conclusions are in [`assets/LICENSING.md`](../../assets/LICENSING.md).
+The board is the ALIENTEK **ATK_DNESP32S3B3**, which has an **on-board** J8 camera socket fitted with a TYS-SM30W-V1 module (GC0308, DVP parallel). The driver is `espressif/esp32-camera` (`^2.1.8`), producing QVGA 320×240 RGB565. Pins, power and SCCB are in [Board · On-board camera GC0308 (J8)](board.md#on-board-camera-gc0308-j8); the datasheet digest is in [Components · GC0308](components.md#gc0308-camera-sensor-enabled). Licences: [`assets/LICENSING.md`](../../assets/LICENSING.md).
 
 ## Page and navigation
 
 | Item | Contract |
 | --- | --- |
-| Page id | `PAGE_CAMERA = 5` (existing ids 0..4 — menu / Home / Gallery / Audio / Settings — **stay stable**) |
-| Main menu | Grows to **5** entries: Home, Gallery, Audio, Settings, Camera; landscape 3+2, portrait 2×3; new asset `assets/icon-camera.rgb565a8` (original, code-drawn art only) |
-| Back | Tap the header to return to the menu (same as Audio) |
-| Enter / leave | `camera_open()` on entering this page, `camera_close()` on leaving (shell visibility hooks) |
+| Page id | `PAGE_CAMERA = 5` (existing ids 0..4 — menu / Home / Gallery / Audio / Settings — unchanged) |
+| Main menu | Five entries: Home, Gallery, Audio, Settings, Camera; landscape 3+2, portrait 2×3; icon `assets/icons/icon-camera.rgb565a8` |
+| Back | Tap the header (same as Audio), or long-press K0 |
+| Enter / leave | `camera_open()` on entering, `camera_close()` on leaving |
 
 ## Preview
 
-- Full-screen preview: an LVGL timer (~33 ms) calls `camera_grab()` and feeds RGB565 into an `lv_canvas` or image dsc.
-- Preview is always delivered at **320×240** (landscape full screen); portrait crops / rotates to **240×320**.
-- Preview mode: `fit` (letterbox) and `fill` (cover-crop), cycled by a short K2 press.
+- An LVGL timer (~33 ms) calls `camera_grab()` and draws the RGB565 frame full-screen.
+- Frames are always **320×240**; portrait crops to **240×320**.
+- A short K2 press toggles `fit` (letterbox) and `fill` (cover-crop).
+
+### Orientation toggles
+
+Three touch toggles in the top-right corner, shown green when on:
+
+| Toggle | Effect |
+| --- | --- |
+| `Mir` | Horizontal mirror |
+| `Flip` | Vertical flip |
+| `R90` | Rotate 90° clockwise (for portrait) |
+
+These toggles act **only on the UI display layer**. The K1 review thumbnail and the photos saved to the card keep the sensor's raw orientation. The module's real mounting orientation in J8 has not been confirmed on hardware; the toggles are there to correct it in the field.
 
 ## Status overlay
 
 | Overlay | Meaning |
 | --- | --- |
-| No device | Text `No camera — connect UVC to DOCK` (`CAMERA_STATE_NO_DEVICE`, etc.) |
-| Shot counter | Shows saved count / sequence hints |
-| White flash | ~**150 ms** full-screen white flash on a successful capture |
+| Not ready | `Camera not ready — check GC0308 (J8)` (`CAMERA_STATE_NO_DEVICE` / `ERROR`, e.g. no answer at 0x21) |
+| Shot counter and orientation marks | Number of saved shots; active toggles shown as `M` / `F` / `R90` |
+| White flash | ~150 ms full-screen white flash on a successful capture |
 
 ## Keys
 
-Long-press threshold matches the current shell (~400 ms). Within one poll, keys are still handled in the order K1 → K2 → K0.
+Long-press threshold matches the shell (~400 ms).
 
 | Key | Action |
 | --- | --- |
-| K0 short | Capture (`camera_capture_still` → media task saves asynchronously) |
+| K0 short | Capture |
 | K0 long | Back to the main menu |
-| K1 short | Toggle last-shot thumbnail review |
-| K2 short | Cycle preview mode fit / fill |
+| K1 short | Toggle last-shot thumbnail review (`No shot yet — press K0` if none) |
+| K2 short | Cycle preview fit / fill |
 | K1 / K2 long | Reserved |
 
-The main menu itself remains touch-only: K0/K1/K2 do not navigate there (unchanged).
+The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 
-## Save path and Gallery
+## Capture and save
 
-- Path: `/sdcard/DCIM/IMG_NNNN.JPG`. `NNNN` is the highest existing number on the card + 1; `DCIM` is added to the mkdir list at start.
-- JPEG is passed through when the backend supplies native MJPEG; otherwise the target encodes RGB565 via esp_new_jpeg; the host may fall back to 24-bit BMP when no encoder is present.
-- Save runs on the media task (async request + completion flag), never on the LVGL thread.
-- Gallery Pics mode treats **DCIM** as a second picture root alongside the existing `PICTURE` directory.
+- `camera_capture_still()` returns a **320×240 RGB565** copy (`is_jpeg = false`).
+- The media task encodes it to JPEG with esp32-camera's `frame2jpg` at **quality 80** and saves `/sdcard/DCIM/IMG_NNNN.JPG`; `NNNN` is the highest existing number + 1. Saving is asynchronous on the media task and never blocks the LVGL thread.
+- The simulator follows the same flow with `stb_image_write.h` (RGB565 → RGB888 → JPEG, quality 80).
+- Gallery's Pics mode treats `DCIM` as a second picture root alongside `PICTURE`.
 
-## HAL contract (for implementers)
+## HAL notes
 
-Target public header: `components/camera/include/camera.h`. Rules of thumb:
+- The public header `components/camera/include/camera.h` is frozen: 320×240 little-endian RGB565 preview, double-buffered, `camera_grab` / `camera_release` must pair. Its comment still lists a `"uvc"` backend name; that is a frozen leftover — this firmware has no UVC backend.
+- DVP backend `camera_dvp.c`: `camera_info()` reports `backend = "dvp"`. esp32-camera delivers big-endian RGB565; the HAL byte-swaps every pixel before handing it to the UI.
+- Kconfig: DVP (GC0308) by default; `NONE` always reports no device.
+- Host backends are chosen with `BX3_CAM` (`host-pattern` / `host-file` / `host-v4l2`), see the [simulator README](../../simulator/README.md).
 
-- `CAMERA_FRAME_W/H` = 320×240; double-buffered; `camera_grab` / `camera_release` must pair — never grab twice without a release.
-- No LVGL inside the camera component; UI-thread calls must not block more than ~1 ms except `camera_capture_still`.
-- States: `CLOSED` / `OPENING` / `STREAMING` / `NO_DEVICE` / `ERROR`.
-- Backends: UVC by default (`CONFIG_BOX3_CAMERA_UVC`); optional DVP stub (off by default); `NONE` always returns no device. Host backends use `BX3_CAM` — see the [simulator README](../../simulator/README.md).
+## Pending checks on real hardware
 
-## Related code (once landed)
+- GPIO45 / GPIO46 are strapping pins: does the board cold-boot cleanly with the module driving them?
+- Image orientation (decides whether the toggle defaults need changing).
+- Preview tearing with Wi-Fi on (the esp32-camera README warns that RGB written straight to PSRAM can drop data).
+- SCCB shares I2C0 without taking `board_i2c_lock()`; single transactions are serialised by the `i2c_master` driver, but concurrency with touch reads, volume writes and the audio bus-reset recovery must be tested.
 
-- `components/camera/` — HAL + UVC / DVP / stub
-- `components/ui/src/ui_camera.c` — preview page
-- `components/ui/src/ui_menu.c` — five-entry menu and icon
-- `components/ui/src/ui_shell.c` — this page's key map and open/close
-- `components/media/src/capture.c` — DCIM save
+## Code
+
+- `components/camera/` (`camera_dvp.c`, `camera_stub.c`)
+- `components/ui/src/ui_camera.c`
+- `components/ui/src/ui_menu.c`
+- `components/ui/src/ui_shell.c`
+- `components/media/src/capture.c`
+- `simulator/host/host_camera.c`

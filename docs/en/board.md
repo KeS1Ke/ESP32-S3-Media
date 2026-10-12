@@ -40,6 +40,7 @@ Read and write according to the register semantics in the datasheet (`instructio
 | Pin | Result |
 | --- | --- |
 | P1_7 | Releases the CHSC5432 reset |
+| P1_6 | Turns on VDD_2V8 (GC0308 camera supply), kept on |
 | P1_5 | Turns on VDDA_3V3 (the analogue supply for the audio codec and the microphone ADC, RT9193-33 enable) |
 | P1_4 | VBAT_EN |
 | P1_0 | Pulled low, turns the backlight on |
@@ -49,16 +50,28 @@ Once configured it prints a three-line register snapshot (`AW9523 P0/P1/misc`). 
 The switch for the NS4150B amplifier is P0_5 on port 0, and is left to the audio initialisation so that this step does not rewrite the other bits of port 0.
 
 
-## Camera and DOCK
+## On-board camera GC0308 (J8)
 
-> Design note (2026-10-12). UX contract: [Camera](camera.md); licences: [`assets/LICENSING.md`](../../assets/LICENSING.md).
+This board (ALIENTEK ATK_DNESP32S3B3) has an on-board J8 camera socket fitted with a TYS-SM30W-V1 module (GC0308, DVP parallel). The driver is `espressif/esp32-camera` (`^2.1.8`), with the backend in `components/camera/src/camera_dvp.c`; the page and save path are in [Camera](camera.md). Pins come from the local schematic extraction (`instruction/`, not committed).
 
-- **The BOX-3 main unit has no camera and no DVP connector.** The ESP32-S3 SoC has LCD_CAM / DVP, but those pins are not routed on this board. Official references: [esp-box hardware overview for BOX-3](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md), [esp-board-manager · ESP32-S3-BOX-3](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_box_3.html).
-- **BOX-3-SENSOR likewise has no camera** (temp/humidity, IR, radar, 18650, microSD).
-- **Official capture path:** the BOX-3-DOCK **USB Type-A** port, labelled "USB camera (maximum 720P)" — a **UVC** camera on the ESP32-S3 **USB-OTG host**, **not** GC0308 / `esp32-camera`. The GC0308 / J8 module notes in the Components handbook belong to other reference material; they are **not** in this firmware's boot chain and are not the default backend.
-- **Planned software backends:** `espressif/usb_host_uvc`; frames are usually MJPEG, decoded to RGB565 with `espressif/esp_new_jpeg` (or the in-tree tjpgd, slower). Components arrive via `idf_component.yml` when camera UVC is enabled — not vendored in-tree today.
-- **Caveat:** while acting as USB host, the OTG pins **GPIO19/20** are unavailable to USB-Serial-JTAG — console / flashing over that Type-C needs care (another port, external UART, or unplug UVC before flashing).
-- **DVP / esp32-camera:** only if someone hand-wires a DVP sensor to the DOCK Pmod GPIOs; there are not enough pins for 8-bit DVP plus clocks without giving up other peripherals — **not recommended**. Keep at most an optional Kconfig backend stub (off by default).
+| Signal | GPIO / source | Notes |
+| --- | --- | --- |
+| D0–D5 | GPIO7, 8, 9, 10, 11, 12 | |
+| D6 / D7 | GPIO4 / GPIO5 | |
+| PCLK | GPIO45 | strapping pin |
+| VSYNC | GPIO6 | |
+| HREF (net CAM_LREF) | GPIO46 | strapping pin |
+| XCLK / MCLK | On-board Y2 24 MHz crystal through R46 | `pin_xclk = -1`; `xclk_freq_hz` still set to 24 MHz |
+| PWDN | Not found on any GPIO / expander pin in the schematic | `pin_pwdn = -1` |
+| RESET | AW9523 P1_7 (TP_CAM_RESET, shared with the CHSC5432 touch reset) | `pin_reset = -1`, software reset only |
+| SCCB | Shares I²C0 (GPIO2 / GPIO3), address `0x21` | `pin_sccb_sda/scl = -1`, `sccb_i2c_port = 0` |
+| 2.8 V supply | AW9523 P1_6 (VDD_2V8_EN, U4 RT9193-28) | Driven high by `board_io_init()` and kept on |
+
+- Output is QVGA 320×240 RGB565. esp32-camera delivers big-endian; the HAL byte-swaps each pixel to little-endian.
+- None of the 11 DVP GPIOs were used by the firmware before, so there is no conflict.
+- SCCB transfers do not take `board_i2c_lock()`; single transactions are serialised by the `i2c_master` driver.
+
+Pending on real hardware: clean cold boot with GPIO45/46; image orientation; preview tearing with Wi-Fi on; SCCB concurrency with touch reads, volume writes and the audio bus-reset recovery.
 
 ## Code
 

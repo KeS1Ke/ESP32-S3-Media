@@ -5,7 +5,7 @@
 > 这份文档只写**状态、证据、待办和坑**，给"下次继续"用。怎么用看 [README.md](README.md)，
 > 文件与 HTTP 约定看 [PROTOCOL.md](PROTOCOL.md)。日期：2026-10-06。
 
-> 2026-10-12：摄像头宿主后端（`BX3_CAM` / `cam` / page id 5）的用法与能验边界写在 [README.md](README.md#摄像头页设计中2026-10-12)，本文不重复。
+> 2026-10-12：摄像头宿主后端（`BX3_CAM` / `cam` / page id 5）的用法与能验边界写在 [README.md](README.md#摄像头页2026-10-12)，本文不重复。
 
 ## 0. 现在的状态
 

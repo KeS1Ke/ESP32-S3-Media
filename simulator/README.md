@@ -83,37 +83,36 @@ python sim_ctl.py click 200 192 # 横屏音量 50%
 
 旧 CD 播放器的传输按钮和滑动条坐标已不适用。修改源码后须重新构建模拟器。
 
-### 摄像头页（设计中，2026-10-12）
+### 摄像头页（2026-10-12）
 
-主机摄像头后端由环境变量选择（落地后由 `host/host_camera.c` 实现；今日树里可能尚无该文件）：
+宿主摄像头后端 `host/host_camera.c` 顶替固件的 DVP/GC0308 后端（`camera_dvp.c`），由环境变量选择：
 
-| 变量 | 含义 |
-| --- | --- |
-| `BX3_CAM=pattern` | **默认**：确定性活动色条 + seq 计数，便于对像素断言 |
-| `BX3_CAM=file:<dir>` | 从目录读 JPEG/PNG（走树内图片解码器） |
-| `BX3_CAM=v4l2:/dev/videoN` | 可选；本 Linux box 通常没有 `/dev/video*` |
-
-模拟器命令（设计；实现归模拟器侧）：
+| 变量 | `camera_info().backend` | 含义 |
+| --- | --- | --- |
+| `BX3_CAM=pattern` | `host-pattern` | **默认**：确定性活动色条 + seq 计数，便于对像素断言 |
+| `BX3_CAM=file:<dir>` | `host-file` | 从目录读 JPEG/PNG（走树内图片解码器） |
+| `BX3_CAM=v4l2:/dev/videoN` | `host-v4l2` | 可选；本 Linux box 通常没有 `/dev/video*` |
 
 ```powershell
-python sim_ctl.py cam unplug   # 进入 NO_DEVICE，应出现 "No camera — connect UVC to DOCK"
+python sim_ctl.py cam unplug   # 进入 NO_DEVICE，应出现 "Camera not ready — check GC0308 (J8)"
 python sim_ctl.py cam plug     # 恢复取流
 ```
 
-`frame.bin` 头里的页面 id：既有 0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings；**Camera = 5**（追加，不改动 0..4）。约定细节见 [PROTOCOL.md](PROTOCOL.md)（实现侧会补 page id 5 与 `cam` 命令）。
+`frame.bin` 头里的页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings / **5 Camera**，见 [PROTOCOL.md](PROTOCOL.md)。
 
-**按键限制**：`sim_ctl.py key` 目前只发短脉冲，**不能**用它验证长按。Camera 页的 K0 长按 = 返回，必须上板，或等将来增加 `key <k> hold <ms>`（见设计稿）。
+K0 短按拍照：宿主用 `stb_image_write.h` 把 320×240 RGB565 转 RGB888 再编成 JPEG（质量 80），写到 `sdcard/DCIM/IMG_NNNN.JPG`，与固件的 `frame2jpg` 流程对应。
 
-| 模拟器**能**验（落地后） | **不能**验 |
+**按键限制**：`sim_ctl.py key` 只发短脉冲，不能验证长按。Camera 页 K0 长按 = 返回，要用 `key … hold <ms>`（若当前 sim_ctl 已提供）或上板验证。
+
+| 模拟器能验 | 不能验 |
 | --- | --- |
-| 点 Camera 图标进页（page==5）、pattern 下 seq 推进、已知坐标色值 | 真 UVC 枚举 / 带宽 / MJPEG 协商 |
-| `cam unplug`/`plug` 的无设备叠加与恢复 | OTG 占用 GPIO19/20 时 Type-C 控制台冲突 |
-| K0 短按写出 `sdcard/DCIM/IMG_NNNN.*`、Gallery 能看到 | esp_new_jpeg 在目标上的耗时与 PSRAM 压力 |
-| `orient 1` 竖屏 240×320 预览裁切 | 长按返回（除非有 `key hold`） |
-| 反复进出页的泄漏粗查（日志堆计数） | xtensa 栈 / 实机 USB host 稳定性 |
+| 点 Camera 图标进页（page==5）、pattern 下 seq 推进、已知坐标色值 | GC0308 寄存器初始化、SCCB 与 I²C0 上其它器件的并发 |
+| `cam unplug`/`plug` 的未就绪叠加与恢复 | DVP 时序、GPIO45/46 strapping 对冷启动的影响 |
+| K0 短按写出 `sdcard/DCIM/IMG_NNNN.JPG`、Gallery 能看到 | 目标上 `frame2jpg` 的耗时与 PSRAM 压力 |
+| 镜像 / 翻转 / 旋转 90° 开关、`orient 1` 竖屏裁切 | 模组真实安装方向、开 Wi-Fi 时预览是否花屏 |
+| 反复进出页的泄漏粗查（日志堆计数） | xtensa 栈与实机帧率 |
 
-固件侧 UX / 硬件说明：[摄像头](../docs/摄像头.md)、[板级 · 摄像头与 DOCK](../docs/板级.md#摄像头与-dock)。
-
+固件侧说明：[摄像头](../docs/摄像头.md)、[板级 · 板载摄像头 GC0308（J8）](../docs/板级.md#板载摄像头-gc0308j8)。
 
 ## 声音：模拟喇叭接到电脑扬声器
 
@@ -328,8 +327,8 @@ loop=…/s tick=…/s`，掉帧时第一眼看这行就知道卡在哪一段（�
 反过来，模拟器**能**替真机验"UI + 解码器 + 状态机"这一层：页面布局与控件、触摸事件与姿态切换、
 图像缩放/裁切、文本分页与标题渲染、有卡/无卡、音乐播放状态机（时长/进度/暂停/切歌/续播/音量），
 以及打开板级模型后的 dB 音量台阶、底噪与上电冲击、DAC 时钟偏差、DMA 饿死量化。
-摄像头页落地后还可验宿主 `BX3_CAM` 预览、DCIM 存盘与 `cam unplug`/`plug`（见上文「摄像头页」）；
-真 UVC / OTG / 目标 JPEG 加速仍只能上板。
+摄像头页还可验宿主 `BX3_CAM` 预览、DCIM 存盘与 `cam unplug`/`plug`（见上文「摄像头页」）；
+GC0308 / DVP / SCCB 并发与目标 JPEG 编码耗时只能上板。
 操作者按这条线分工：`docs/notes/待办与已知问题.md` §3 的 9 条实机测试方案（烧录后看什么、怎么复现）
 **必须上板**；旧文档 §4 的 26 条独立核验大多落在这一层，原文归档在工作区级 `.artifacts/archive/`。
 
