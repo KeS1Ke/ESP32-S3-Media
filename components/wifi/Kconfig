@@ -7,25 +7,23 @@ config WIFI_MAX_SCAN
     help
         Scan list is de-duplicated by SSID and sorted by RSSI; this caps its length.
 
-config WIFI_CFGFILE_PATH
-    string "SD provisioning file"
-    default "/sdcard/wifi.txt"
+config WIFI_PROV_TIMEOUT_S
+    int "Provisioning AP auto-off (s)"
+    range 30 3600
+    default 300
     help
-        Plain-text file with ssid= / password= lines, imported into NVS by
-        wifi_import_cfgfile(). SD must already be mounted (media component).
+        SoftAP + portal close automatically if nobody provisions within this time.
 
-config WIFI_CFGFILE_DELETE
-    bool "Delete the provisioning file after a successful import"
-    default y
+config WIFI_PROV_AP_PREFIX
+    string "Provisioning AP SSID prefix"
+    default "BOX3-"
     help
-        Removes the plaintext password from the SD card once stored in NVS.
+        SSID is prefix + last 2 bytes of the STA MAC in hex (e.g. BOX3-A1B2).
 
-config WIFI_CFGFILE_IMPORT_ON_INIT
-    bool "Try importing the provisioning file in wifi_init()"
-    default n
-    help
-        Off by default: the shell owns the SD import flow and calls
-        wifi_import_cfgfile() after the card is mounted.
+config WIFI_PROV_MAX_CLIENTS
+    int "Provisioning AP max stations"
+    range 1 4
+    default 2
 
 config WIFI_CONNECT_RETRIES
     int "Attempts before new credentials are reported FAILED"

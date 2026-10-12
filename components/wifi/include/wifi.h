@@ -1,4 +1,4 @@
-/* ESP32-BOX3 Wi-Fi STA HAL -- API v1.0 (FROZEN, see ESP32-BOX3-wifi-design.md §2).
+/* ESP32-BOX3 Wi-Fi HAL -- API v2 (FROZEN, see ESP32-BOX3-wifi-design.md §7).
  * Changes require whole-team agreement + QC review. */
 #pragma once
 #include <stdbool.h>
@@ -13,15 +13,29 @@ typedef enum { WIFI_ST_OFF, WIFI_ST_IDLE, WIFI_ST_SCANNING, WIFI_ST_CONNECTING,
 typedef struct { char ssid[33]; int8_t rssi; uint8_t secure; } wifi_ap_t;
 typedef struct { wifi_state_t state; char ssid[33]; int8_t rssi; uint32_t ip; } wifi_status_t;
 
-esp_err_t wifi_init(void);                       /* nvs/netif/event loop，自动连已存凭据 */
+typedef enum { WIFI_PROV_OFF, WIFI_PROV_WAITING, WIFI_PROV_CLIENT, WIFI_PROV_CONNECTING,
+               WIFI_PROV_DONE, WIFI_PROV_FAILED, WIFI_PROV_TIMEOUT } wifi_prov_state_t;
+typedef struct {
+    wifi_prov_state_t state;
+    char ap_ssid[33];
+    char ap_pass[16];          /* 仅供屏幕显示 */
+    char target_ssid[33];      /* 用户在网页上选的 */
+    uint16_t seconds_left;
+    uint8_t clients;
+} wifi_prov_status_t;
+
+esp_err_t wifi_init(void);                      /* 无凭据时自动 wifi_prov_start() */
 esp_err_t wifi_set_enabled(bool on);
-esp_err_t wifi_scan_start(void);                 /* 异步 */
+esp_err_t wifi_scan_start(void);
 int       wifi_scan_results(wifi_ap_t *out, int max);
-esp_err_t wifi_connect(const char *ssid, const char *pass, bool save);
+esp_err_t wifi_connect(const char *ssid, const char *pass, bool save);  /* 内部/门户用，UI 不再调用 */
 esp_err_t wifi_forget(void);
-esp_err_t wifi_import_cfgfile(void);            /* 读 SD wifi.txt → NVS，成功返回 ESP_OK */
-void      wifi_get_status(wifi_status_t *out);   /* 线程安全快照，UI 轮询 */
-uint32_t  wifi_status_seq(void);                 /* 变化计数，UI 去重 */
+void      wifi_get_status(wifi_status_t *out);
+uint32_t  wifi_status_seq(void);                /* STA 与 prov 任一变化都 +1 */
+
+esp_err_t wifi_prov_start(void);                /* 开 APSTA + DNS + HTTP；已开则重置计时 */
+esp_err_t wifi_prov_stop(void);
+void      wifi_prov_get_status(wifi_prov_status_t *out);
 
 #ifdef __cplusplus
 }
