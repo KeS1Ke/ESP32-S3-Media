@@ -89,7 +89,7 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /FI"%HERE%\sim_vfs_prefix.h" ^
    /I"%HERE%" /I"%HERE%\shim" /I"%HERE%\host" ^
    /I"%LVGL%" /I"%LVGL%\src" ^
-   /I"%ROOT%\components\ui\include" /I"%ROOT%\components\ui\src" ^
+   /I"%ROOT%\components\ui\include" /I"%ROOT%\components\ui\src" /I"%ROOT%\components\wifi\include" ^
    /I"%ROOT%\components\board\include" ^
    /I"%ROOT%\components\media\include" /I"%ROOT%\components\media\src" ^
    /I"%ROOT%\components\media\third_party" ^
@@ -98,11 +98,12 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"%ROOT%\components\media\third_party\font" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
    "%HERE%\host\host_audio.c" ^
-   "%HERE%\host\host_platform.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
+   "%HERE%\host\host_platform.c" "%HERE%\host\host_wifi.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^
    "%ROOT%\components\ui\src\ui_settings.c" "%ROOT%\components\ui\src\ui_shell.c" ^
+   "%ROOT%\components\ui\src\ui_wifi.c" ^
    "%ROOT%\components\media\src\picture.c" "%ROOT%\components\media\src\text_draw.c" ^
    "%ROOT%\components\media\src\audio_dec.c" ^
    "%ROOT%\components\media\third_party\pngle\pngle.c" ^

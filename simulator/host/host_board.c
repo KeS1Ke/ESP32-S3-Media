@@ -308,7 +308,18 @@ static void publish_capture(void)
         memcpy(s_out, s_capture, (size_t)w * (size_t)h * sizeof(uint16_t));
     }
     LeaveCriticalSection(&s_frame_lock);
-    if (!ready) return;
+    if (!ready) {
+        /* Header-only change (e.g. the Wi-Fi state bits in flags) with no LVGL
+           refresh: republish the last pixels so frame.bin readers still see it. */
+        if (!s_have_last) return;
+        int pg = 0, ori = 0, md = 0, fl = 0;
+        host_sim_status(&pg, &ori, &md, &fl);
+        if (fl == s_pub_header[5] && pg == s_pub_header[3] && ori == s_pub_header[4] && md == s_pub_header[6])
+            return;
+        w = s_last_w;
+        h = s_last_h;
+        memcpy(s_out, s_last, (size_t)w * (size_t)h * sizeof(uint16_t));
+    }
 
     int page = 0;
     int orientation = 0;

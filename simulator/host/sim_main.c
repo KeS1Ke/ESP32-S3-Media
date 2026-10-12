@@ -22,6 +22,9 @@
 #include "host_sim.h"
 #include "ui.h"      /* ui_start(): without this it is implicitly declared as int */
 #include "ui_priv.h"
+#include "wifi.h"
+
+int host_wifi_bars(const wifi_status_t *st);
 
 static char s_dir[MAX_PATH];
 static volatile LONG s_quit;
@@ -44,6 +47,11 @@ void host_sim_status(int *page, int *orientation, int *mode, int *flags)
         int bits = 0;
         if (media_sd_ready()) bits |= 1;
         if (media_audio_hw_ready()) bits |= 2;
+        /* PROTOCOL v1.1: bits 2-4 wifi_state_t, bits 5-6 signal bars (0-3). */
+        wifi_status_t ws;
+        wifi_get_status(&ws);
+        bits |= ((int)ws.state & 7) << 2;
+        bits |= (host_wifi_bars(&ws) & 3) << 5;
         *flags = bits;
     }
 }
@@ -119,6 +127,29 @@ static void handle_command(char *line)
             else if (strcmp(name, "k1") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K1));
             else if (strcmp(name, "k2") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K2));
         }
+    } else if (strcmp(verb, "wifi") == 0) {
+        char sub[16] = { 0 };
+        int off = 0;
+        if (sscanf(line, "%*s %15s %n", sub, &off) < 1) return;
+        const char *rest = off > 0 ? line + off : "";
+        if (strcmp(sub, "aps") == 0) host_wifi_set_aps(rest);
+        else if (strcmp(sub, "drop") == 0) host_wifi_drop();
+        else if (strcmp(sub, "rssi") == 0) host_wifi_set_rssi(atoi(rest));
+        /* Sim-only drivers for the harness until the Wi-Fi page is wired up. */
+        else if (strcmp(sub, "scan") == 0) wifi_scan_start();
+        else if (strcmp(sub, "status") == 0) host_wifi_dump_status();
+        else if (strcmp(sub, "forget") == 0) wifi_forget();
+        else if (strcmp(sub, "import") == 0) printf("wifi: import -> %s\n", esp_err_to_name(wifi_import_cfgfile()));
+        else if (strcmp(sub, "enable") == 0) wifi_set_enabled(atoi(rest) != 0);
+        else if (strcmp(sub, "connect") == 0) {
+            char ssid[33] = { 0 }, pass[65] = { 0 };
+            int save = 1;
+            if (sscanf(rest, "%32s %64s %d", ssid, pass, &save) >= 1) {
+                if (strcmp(pass, "-") == 0) pass[0] = 0;
+                wifi_connect(ssid, pass, save != 0);
+            }
+            memset(pass, 0, sizeof(pass));
+        }
     } else if (strcmp(verb, "quit") == 0) {
         host_sim_request_quit();
     }
@@ -144,7 +175,7 @@ static void pump_events(void)
         return;
     }
     host_fseek64(f, s_events_offset, SEEK_SET);
-    char line[256];
+    char line[2048];
     while (fgets(line, sizeof(line), f)) {
         /* A line without its terminator may still be mid-write: leave it for the
            next pass instead of acting on half a command. */
@@ -234,6 +265,10 @@ int main(int argc, char **argv)
     board_init();
     printf("box3_sim: media_start\n");
     media_start(NULL, NULL);
+    /* main.c calls wifi_init() after media (SD mounted); wifi.txt import is the
+       shell's job, not wifi_init()'s. */
+    printf("box3_sim: wifi_init\n");
+    wifi_init();
     printf("box3_sim: ui_start\n");
     host_sim_set_fps(fps_lock); /* before ui_start(): the presenter starts with the display */
     host_sim_set_fps_probe(fps_probe);

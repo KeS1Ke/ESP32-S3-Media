@@ -52,3 +52,9 @@ int host_platform_tick_rate(void);
    ui_shell.c's loop can call lv_timer_handler(), which is the ceiling on the display
    refresh rate. Only used by the --fps-probe report. */
 int host_platform_loop_rate(void);
+
+/* host_wifi.c: simulator back end of components/wifi (wifi.h v1.0) + sim hooks. */
+int host_wifi_set_aps(const char *json_or_path); /* entries, or -1 */
+void host_wifi_drop(void);
+void host_wifi_set_rssi(int rssi);
+void host_wifi_dump_status(void);

@@ -107,6 +107,7 @@ SIM_SRCS=(
   "$HERE/host/host_media.c"
   "$AUDIO_SRC"
   "$HERE/host/host_platform.c"
+  "$HERE/host/host_wifi.c"
   "$HERE/host/host_settings_store.c"
   "$HERE/sim_vfs.c"
   "$HERE/host_assets.c"

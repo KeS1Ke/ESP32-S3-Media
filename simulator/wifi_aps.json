@@ -1,0 +1,8 @@
+[
+  {"ssid": "Strike-Witches-501", "rssi": -48, "secure": 1},
+  {"ssid": "Romagna-Base", "rssi": -63, "secure": 1},
+  {"ssid": "Karlsland-HQ", "rssi": -70, "secure": 1},
+  {"ssid": "Guest-Open", "rssi": -75, "secure": 0},
+  {"ssid": "Suomus-Night", "rssi": -82, "secure": 1},
+  {"ssid": "Orussia-Recon", "rssi": -88, "secure": 1}
+]

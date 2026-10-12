@@ -1,4 +1,4 @@
-# BOX3 渲染模拟窗口 — 接口约定 v1
+# BOX3 渲染模拟窗口 — 接口约定 v1.1
 
 本项目当前**没有开发板**（这是 2026-10-05 写这份文档时的状态；固件 `docs/` 里的实机实测数据
 采集于 2026-09-27～09-30，两者不冲突）。这个模拟窗口让固件的真实 UI 代码（`components/ui/src/*.c` +
@@ -25,9 +25,9 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | 4 | uint32 | 宽（横屏 320，竖屏 240） |
 | 8 | uint32 | 高（横屏 240，竖屏 320） |
 | 12 | uint32 | 帧序号 seq，每发布一帧 +1（可用来判断有无新帧） |
-| 16 | uint32 | 页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings |
+| 16 | uint32 | 页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings / 5 Wi-Fi（feat/wifi） |
 | 20 | uint32 | 姿态：0 横屏 / 1 竖屏 / 2 横屏倒置 / 3 竖屏倒置 |
-| 24 | uint32 | 标志位：bit0 = 有 SD 内容；bit1 = 扬声器在线（waveOut 设备已打开；打不开时音频页显示 `Speaker offline`） |
+| 24 | uint32 | 标志位：bit0 = 有 SD 内容；bit1 = 扬声器在线（waveOut 设备已打开；打不开时音频页显示 `Speaker offline`）；**v1.1** bit2–4 = Wi-Fi 状态 `wifi_state_t`（0 OFF / 1 IDLE / 2 SCANNING / 3 CONNECTING / 4 CONNECTED / 5 FAILED）；bit5–6 = 信号格数 0–3（仅 CONNECTED 时非 0：RSSI ≥ −60 → 3，≥ −72 → 2，其余 1）；其余位保留为 0。v1 读者只看 bit0/bit1，不受影响 |
 | 28 | uint32 | 图库模式：0 Pics / 1 Video / 2 Text |
 | 32 | uint16[] | 宽×高 个 RGB565 小端像素 |
 
@@ -54,6 +54,12 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | `up` | `up` | 抬起 |
 | `orient <0-3>` | `orient 1` | 模拟把板子转成该姿态（0 横屏 / 1 竖屏 / 2 横屏倒置 / 3 竖屏倒置） |
 | `key <name>` | `key esc` | 可选：`esc` 回主菜单（备用通道） |
+| `wifi aps <json\|path>` | `wifi aps [{"ssid":"A","rssi":-50,"secure":1}]` | 替换假 AP 表（行内 JSON 数组，或相对模拟器目录的文件路径；按 SSID 去重、按 RSSI 排序，扫描最多 20 条）。默认表 `simulator/wifi_aps.json`，可用环境变量 `BX3_WIFI_APS` 指定 |
+| `wifi drop` | `wifi drop` | 模拟断线：CONNECTED → CONNECTING，退避 1 s 起倍增至 60 s 自动重连 |
+| `wifi rssi <n>` | `wifi rssi -75` | 设当前 AP 的 RSSI（dBm，夹到 −127…0） |
+| `wifi scan` / `wifi forget` / `wifi import` / `wifi enable <0\|1>` | `wifi import` | 仅模拟器/harness 用：直接调 `wifi_scan_start` / `wifi_forget` / `wifi_import_cfgfile`（桩） / `wifi_set_enabled` |
+| `wifi connect <ssid> <pass\|-> [save]` | `wifi connect Lab - 0` | 仅 harness：调 `wifi_connect`（`-` = 开放网络，save 默认 1）。**密码会以明文出现在 events.jsonl**，只用测试密码 |
+| `wifi status` | `wifi status` | 把状态快照写到 `wifi_status.json`（state/ssid/rssi/ip/seq/扫描列表，**不含密码**） |
 | `quit` | `quit` | 让模拟器退出（正常结束） |
 
 坐标越界由模拟器夹到屏幕范围内，页面不必自己夹。
@@ -113,3 +119,12 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
   中位约 32 ms（触摸路径约 49 ms，含 host 侧为防丢拍多报的两拍按下）。
 - 板上的真实上限另有两处（模拟器**不**模拟）：SPI 40 MHz 下全屏 320×240 一帧 ≈30.7 ms（全屏重绘
   ≈32 fps，局部刷新才跟得上面板）；固件 `CONFIG_LV_DEF_REFR_PERIOD=33`（≈30 fps 目标刷新率）。
+
+## Wi-Fi 模拟（v1.1，`host/host_wifi.c`）
+
+- 实现冻结的 `components/wifi/include/wifi.h` v1.0（include 路径上 `components/wifi/include` 在前）。
+- 连接延时 800 ms；密码 `wrong`（或 SSID 不在表中 / 加密 AP 空密码）对新凭据给 `WIFI_ST_FAILED`；已保存或连过的网络断线后无限退避重连。
+- 已连接时扫描保持 CONNECTED，扫描结束 `wifi_status_seq()` +1；`status.ip` 网络字节序（192.168.4.x）。
+- 模拟 NVS（命名空间 `box3_wifi`）：`<--dir>/nvs_box3_wifi.txt`，密码 XOR 混淆后十六进制存（`pass_obf=`，**混淆不是加密**）。重启后 `wifi_init()` 自动连。
+- `wifi_init()` 不读 `wifi.txt`；SD `wifi.txt` 配网已取消（SoftAP v2 待定），`wifi_import_cfgfile()` 仅为符合冻结头文件的桩，返回 `ESP_ERR_NOT_FOUND`。
+- 日志里密码只显示 `***`。
