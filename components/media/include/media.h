@@ -99,8 +99,8 @@ void media_view_halt(void);
 void media_view_bound(int frame_id);
 
 /* ---- Camera capture → /sdcard/DCIM ---------------------------------------
-   萨尼娅 owns this API. Writes IMG_NNNN.JPG (JPEG passthrough) or IMG_NNNN.BMP
-   (RGB565 → 24-bit BMP fallback when no JPEG encoder is present). NNNN is the
+   萨尼娅 owns this API. Always writes IMG_NNNN.JPG: a JPEG still is passed
+   through, an RGB565 still is encoded to JPEG (quality 80). NNNN is the
    highest existing IMG_* number in DCIM plus one. Gallery scans DCIM as a
    second picture root. Prefer calling from the media task, not the LVGL thread. */
 

@@ -1111,75 +1111,53 @@ static int host_next_img_number(void)
     return max_n + 1;
 }
 
-static void put_le16(uint8_t *p, uint16_t v)
+/* stb_image_write v1.16 (public domain / MIT, vendored in simulator/host). Host
+   twin of the target's fmt2jpg path: RGB565 LE -> RGB888 -> baseline JPEG q80. */
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#define STBI_WRITE_NO_STDIO
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "stb_image_write.h"
+#pragma GCC diagnostic pop
+
+#define CAPTURE_JPEG_QUALITY 80
+
+static void host_jpeg_sink(void *ctx, void *data, int size)
 {
-    p[0] = (uint8_t)(v & 0xff);
-    p[1] = (uint8_t)((v >> 8) & 0xff);
+    FILE *fp = (FILE *)ctx;
+    if (size > 0 && fwrite(data, 1, (size_t)size, fp) != (size_t)size) {
+        /* ferror() is checked by the caller. */
+    }
 }
 
-static void put_le32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v & 0xff);
-    p[1] = (uint8_t)((v >> 8) & 0xff);
-    p[2] = (uint8_t)((v >> 16) & 0xff);
-    p[3] = (uint8_t)((v >> 24) & 0xff);
-}
-
-static esp_err_t host_write_bmp_rgb565(const char *vpath, const uint16_t *pixels, int width, int height)
+static esp_err_t host_write_jpeg_rgb565(const char *vpath, const uint16_t *pixels, int width, int height)
 {
     if (!pixels || width <= 0 || height <= 0) return ESP_ERR_INVALID_ARG;
-    const int row_bytes = width * 3;
-    const int stride = (row_bytes + 3) & ~3;
-    const uint32_t pixel_bytes = (uint32_t)stride * (uint32_t)height;
-    const uint32_t file_size = 14 + 40 + pixel_bytes;
-
+    const size_t count = (size_t)width * (size_t)height;
+    uint8_t *rgb = (uint8_t *)malloc(count * 3);
+    if (!rgb) return ESP_ERR_NO_MEM;
+    for (size_t i = 0; i < count; ++i) {
+        const uint16_t pix = pixels[i];
+        const int r = (pix >> 11) & 0x1f, g = (pix >> 5) & 0x3f, b = pix & 0x1f;
+        rgb[i * 3 + 0] = (uint8_t)((r * 255) / 31);
+        rgb[i * 3 + 1] = (uint8_t)((g * 255) / 63);
+        rgb[i * 3 + 2] = (uint8_t)((b * 255) / 31);
+    }
     FILE *fp = fopen(vpath, "wb");
     if (!fp) {
+        free(rgb);
         printf("W (box3_media) open %s failed: errno=%d\n", vpath, errno);
         return ESP_FAIL;
     }
-
-    uint8_t hdr[54];
-    memset(hdr, 0, sizeof(hdr));
-    hdr[0] = 'B';
-    hdr[1] = 'M';
-    put_le32(hdr + 2, file_size);
-    put_le32(hdr + 10, 54);
-    put_le32(hdr + 14, 40);
-    put_le32(hdr + 18, (uint32_t)width);
-    put_le32(hdr + 22, (uint32_t)height);
-    put_le16(hdr + 26, 1);
-    put_le16(hdr + 28, 24);
-    put_le32(hdr + 34, pixel_bytes);
-    if (fwrite(hdr, 1, sizeof(hdr), fp) != sizeof(hdr)) {
-        fclose(fp);
+    const int ok = stbi_write_jpg_to_func(host_jpeg_sink, fp, width, height, 3, rgb, CAPTURE_JPEG_QUALITY);
+    const int ferr = ferror(fp);
+    fclose(fp);
+    free(rgb);
+    if (!ok || ferr) {
+        remove(vpath);
         return ESP_FAIL;
     }
-
-    uint8_t *row = (uint8_t *)calloc(1, (size_t)stride);
-    if (!row) {
-        fclose(fp);
-        return ESP_ERR_NO_MEM;
-    }
-    for (int y = height - 1; y >= 0; --y) {
-        const uint16_t *src = pixels + (size_t)y * (size_t)width;
-        for (int x = 0; x < width; ++x) {
-            const uint16_t pix = src[x];
-            const int r = (pix >> 11) & 0x1f;
-            const int g = (pix >> 5) & 0x3f;
-            const int b = pix & 0x1f;
-            row[x * 3 + 0] = (uint8_t)((b * 255) / 31);
-            row[x * 3 + 1] = (uint8_t)((g * 255) / 63);
-            row[x * 3 + 2] = (uint8_t)((r * 255) / 31);
-        }
-        if (fwrite(row, 1, (size_t)stride, fp) != (size_t)stride) {
-            free(row);
-            fclose(fp);
-            return ESP_FAIL;
-        }
-    }
-    free(row);
-    fclose(fp);
     return ESP_OK;
 }
 
@@ -1191,8 +1169,8 @@ esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t
     char path[96];
     esp_err_t err;
 
+    snprintf(path, sizeof(path), "%s/%s%04d.JPG", CAPTURE_DIR, CAPTURE_PREFIX, num);
     if (still->is_jpeg) {
-        snprintf(path, sizeof(path), "%s/%s%04d.JPG", CAPTURE_DIR, CAPTURE_PREFIX, num);
         FILE *fp = fopen(path, "wb");
         if (!fp) return ESP_FAIL;
         size_t wrote = fwrite(still->data, 1, still->len, fp);
@@ -1202,14 +1180,13 @@ esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t
         if (still->width <= 0 || still->height <= 0) return ESP_ERR_INVALID_ARG;
         const size_t need = (size_t)still->width * (size_t)still->height * sizeof(uint16_t);
         if (still->len < need) return ESP_ERR_INVALID_SIZE;
-        snprintf(path, sizeof(path), "%s/%s%04d.BMP", CAPTURE_DIR, CAPTURE_PREFIX, num);
-        err = host_write_bmp_rgb565(path, (const uint16_t *)still->data, still->width, still->height);
+        err = host_write_jpeg_rgb565(path, (const uint16_t *)still->data, still->width, still->height);
     }
 
     if (err != ESP_OK) return err;
     if (path_out && path_out_len > 0) snprintf(path_out, path_out_len, "%s", path);
     printf("I (box3_media) capture saved %s (%zu bytes, %s)\n", path, still->len,
-           still->is_jpeg ? "jpeg" : "bmp");
+           still->is_jpeg ? "jpeg" : "rgb565->jpeg");
     /* Rescan so Gallery sees the new file on the next media pass. */
     rescan();
     return ESP_OK;
