@@ -100,7 +100,7 @@ python sim_ctl.py cam plug     # 恢复取流
 
 `frame.bin` 头里的页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings / **5 Camera**，见 [PROTOCOL.md](PROTOCOL.md)。
 
-K0 短按拍照：宿主用 `stb_image_write.h` 把 320×240 RGB565 转 RGB888 再编成 JPEG（质量 80），写到 `sdcard/DCIM/IMG_NNNN.JPG`，与固件的 `frame2jpg` 流程对应。
+K0 短按拍照：宿主用 `stb_image_write.h` 把 320×240 RGB565 转 RGB888 再编成 JPEG（质量 80），写到 `sdcard/DCIM/IMG_NNNN.JPG`，与固件的 `fmt2jpg` 流程对应。
 
 **按键限制**：`sim_ctl.py key` 只发短脉冲，不能验证长按。Camera 页 K0 长按 = 返回，要用 `key … hold <ms>`（若当前 sim_ctl 已提供）或上板验证。
 
@@ -108,7 +108,7 @@ K0 短按拍照：宿主用 `stb_image_write.h` 把 320×240 RGB565 转 RGB888 �
 | --- | --- |
 | 点 Camera 图标进页（page==5）、pattern 下 seq 推进、已知坐标色值 | GC0308 寄存器初始化、SCCB 与 I²C0 上其它器件的并发 |
 | `cam unplug`/`plug` 的未就绪叠加与恢复 | DVP 时序、GPIO45/46 strapping 对冷启动的影响 |
-| K0 短按写出 `sdcard/DCIM/IMG_NNNN.JPG`、Gallery 能看到 | 目标上 `frame2jpg` 的耗时与 PSRAM 压力 |
+| K0 短按写出 `sdcard/DCIM/IMG_NNNN.JPG`、Gallery 能看到 | 目标上 `fmt2jpg` 的耗时与 PSRAM 压力 |
 | 镜像 / 翻转 / 旋转 90° 开关、`orient 1` 竖屏裁切 | 模组真实安装方向、开 Wi-Fi 时预览是否花屏 |
 | 反复进出页的泄漏粗查（日志堆计数） | xtensa 栈与实机帧率 |
 

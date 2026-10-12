@@ -39,7 +39,7 @@ Verified **2026-10-12**.
 
 | Component | Where | Licence | Notes |
 | --- | --- | --- | --- |
-| [`espressif/esp32-camera`](https://components.espressif.com/components/espressif/esp32-camera) `^2.1.8` | Firmware; declared in `components/camera/idf_component.yml`, fetched by the IDF component manager (not vendored) | **Apache-2.0** (registry licence page for v2.1.8) | GC0308 DVP driver and `frame2jpg` JPEG encoder. Compatible with the project's MIT when the licence text and copyright / NOTICE obligations are retained in distributions. |
+| [`espressif/esp32-camera`](https://components.espressif.com/components/espressif/esp32-camera) `^2.1.8` | Firmware; declared in `components/camera/idf_component.yml`, fetched by the IDF component manager (not vendored) | **Apache-2.0** (registry licence page for v2.1.8) | GC0308 DVP driver and `fmt2jpg` JPEG encoder. Compatible with the project's MIT when the licence text and copyright / NOTICE obligations are retained in distributions. |
 | `simulator/host/stb_image_write.h` v1.16 | **Simulator only** (host JPEG encoder for captures); not compiled into the firmware | **Public domain (Unlicense) or MIT**, author's choice (Sean Barrett; licence block at the end of the header) | Unmodified; the licence text stays in the file. |
 
 Firmware docs: [`docs/en/camera.md`](../docs/en/camera.md), [`docs/en/board.md`](../docs/en/board.md#on-board-camera-gc0308-j8).

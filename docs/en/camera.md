@@ -62,7 +62,7 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 ## Capture and save
 
 - `camera_capture_still()` returns a **320×240 RGB565** copy (`is_jpeg = false`).
-- The media task encodes it to JPEG with esp32-camera's `frame2jpg` at **quality 80** and saves `/sdcard/DCIM/IMG_NNNN.JPG`; `NNNN` is the highest existing number + 1. Saving is asynchronous on the media task and never blocks the LVGL thread.
+- The media task encodes it to JPEG with esp32-camera's `fmt2jpg` at **quality 80** and saves `/sdcard/DCIM/IMG_NNNN.JPG`; `NNNN` is the highest existing number + 1. Saving is asynchronous on the media task and never blocks the LVGL thread.
 - The simulator follows the same flow with `stb_image_write.h` (RGB565 → RGB888 → JPEG, quality 80).
 - Gallery's Pics mode treats `DCIM` as a second picture root alongside `PICTURE`.
 

@@ -35,7 +35,7 @@
 
 | 组件 | 位置 | 许可 | 备注 |
 | --- | --- | --- | --- |
-| [`espressif/esp32-camera`](https://components.espressif.com/components/espressif/esp32-camera) `^2.1.8` | 固件；声明在 `components/camera/idf_component.yml`，由 IDF 组件管理器拉取（不随仓库携带） | **Apache-2.0**（注册表 v2.1.8 许可页） | GC0308 DVP 驱动与 `frame2jpg` JPEG 编码。分发时保留许可文本与版权 / NOTICE 义务即与本项目 MIT 兼容。 |
+| [`espressif/esp32-camera`](https://components.espressif.com/components/espressif/esp32-camera) `^2.1.8` | 固件；声明在 `components/camera/idf_component.yml`，由 IDF 组件管理器拉取（不随仓库携带） | **Apache-2.0**（注册表 v2.1.8 许可页） | GC0308 DVP 驱动与 `fmt2jpg` JPEG 编码。分发时保留许可文本与版权 / NOTICE 义务即与本项目 MIT 兼容。 |
 | `simulator/host/stb_image_write.h` v1.16 | **仅模拟器**（宿主拍照 JPEG 编码），不编进固件 | **公有领域（Unlicense）或 MIT**，由使用者择一（Sean Barrett；许可写在头文件末尾） | 未修改；许可文本保留在文件内。 |
 
 固件文档：[`docs/摄像头.md`](../docs/摄像头.md)、[`docs/板级.md`](../docs/板级.md#板载摄像头-gc0308j8)。
