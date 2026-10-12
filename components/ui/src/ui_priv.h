@@ -24,7 +24,7 @@
 #define LV_OPA_85 217
 #endif
 
-typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS } ui_page_t;
+typedef enum { PAGE_MENU, PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS, PAGE_WIFI } ui_page_t;
 
 /* Design tokens — ink paper + one warm accent (editorial, not glass / not navy flat).
    Near-white panels, charcoal type, terracotta accent (or cool teal via Settings). */
@@ -185,5 +185,13 @@ void ui_create_gallery(void);
 void ui_gallery_apply_scale(void);
 void ui_create_audio(void);
 void ui_create_settings(void);
+/* Wi-Fi page (ui_wifi.c). Hooks for ui_shell key handling. */
+void ui_create_wifi(void);
+lv_obj_t *ui_wifi_status_icon_create(lv_obj_t *parent);
+bool ui_wifi_keyboard_open(void);
+void ui_wifi_key_next(void);
+void ui_wifi_key_prev(void);
+void ui_wifi_key_confirm(void);
+bool ui_wifi_key_back(void);
 void ui_show_page(void);
 void ui_refresh_media(lv_timer_t *timer);

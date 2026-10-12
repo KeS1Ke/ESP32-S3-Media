@@ -19,6 +19,13 @@ static void accent_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
+static void wifi_row_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    ui_page = PAGE_WIFI;
+    ui_rebuild_requested = true;
+}
+
 static void style_switch(lv_obj_t *sw)
 {
     lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -72,6 +79,24 @@ void ui_create_settings(void)
     lv_obj_align(accent_button, LV_ALIGN_TOP_RIGHT, -margin, top + row_h + 10);
     lv_obj_add_event_cb(accent_button, accent_event, LV_EVENT_CLICKED, NULL);
 
+    lv_obj_t *div2 = ui_hairline(ui_root, content_w);
+    lv_obj_set_pos(div2, margin, top + 2 * row_h);
+
+    /* Wi-Fi › row: whole row is the tap target, opens PAGE_WIFI. */
+    lv_obj_t *wifi_row = lv_obj_create(ui_root);
+    lv_obj_remove_style_all(wifi_row);
+    lv_obj_set_size(wifi_row, content_w, row_h - 2);
+    lv_obj_set_pos(wifi_row, margin, top + 2 * row_h + 1);
+    lv_obj_add_flag(wifi_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(wifi_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(wifi_row, wifi_row_event, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *t2 = ui_label(wifi_row, "Wi-Fi", 14, UI_TEXT);
+    lv_obj_align(t2, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *wifi_icon = ui_wifi_status_icon_create(wifi_row);
+    lv_obj_align(wifi_icon, LV_ALIGN_RIGHT_MID, -20, 0);
+    lv_obj_t *chev = ui_label(wifi_row, LV_SYMBOL_RIGHT, 14, UI_TEXT_MUTED);
+    lv_obj_align(chev, LV_ALIGN_RIGHT_MID, 0, 0);
+
     lv_obj_t *rule = ui_hairline(ui_root, content_w);
     lv_obj_align(rule, LV_ALIGN_BOTTOM_MID, 0, -34);
 
@@ -82,5 +107,6 @@ void ui_create_settings(void)
     ui_entrance(ui_settings_auto_switch, 0, 50);
     ui_entrance(t1, 0, 70);
     ui_entrance(accent_button, 0, 80);
+    ui_entrance(wifi_row, 0, 100);
     ui_entrance(device, 0, 120);
 }
