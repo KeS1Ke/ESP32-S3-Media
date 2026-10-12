@@ -10,7 +10,9 @@
 #include "esp_timer.h"
 
 /* Weak fallbacks for grab/release/info when host_camera / camera_stub are not
-   linked yet. Strong definitions from those files win at link time. */
+   linked yet. Strong definitions from those files win at link time.
+   MSVC has no weak: host_camera.c provides the strong defs in the Windows sim. */
+#if !defined(_MSC_VER)
 __attribute__((weak)) void camera_info(camera_info_t *out)
 {
     if (!out) return;
@@ -26,6 +28,7 @@ __attribute__((weak)) bool camera_grab(camera_frame_t *out, uint32_t last_seq)
     return false;
 }
 __attribute__((weak)) void camera_release(const camera_frame_t *frame) { (void)frame; }
+#endif /* !_MSC_VER */
 
 static const char *TAG = "box3_camera";
 

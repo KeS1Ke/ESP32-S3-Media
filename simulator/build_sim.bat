@@ -76,9 +76,6 @@ if "%NEED_LVGL%"=="1" (
 )
 
 echo [2/2] compiling simulator and firmware sources ...
-rem Prefer firmware camera.h when present; always add simulator\include as fallback.
-set "CAM_INC="
-if exist "%ROOT%\components\camera\include\camera.h" set "CAM_INC=/I%ROOT%\components\camera\include"
 
 rem /W3 is on for these sources: at /W0 MSVC silently assumes an undeclared
 rem function returns int, which truncated heap pointers to 32 bits once already.
@@ -100,7 +97,7 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"%ROOT%\components\media\third_party\tjpgd" ^
    /I"%ROOT%\components\media\third_party\pngle" ^
    /I"%ROOT%\components\media\third_party\font" ^
-   %CAM_INC% /I"%HERE%\include" ^
+   /I"%ROOT%\components\camera\include" /I"%HERE%\include" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
    "%HERE%\host\host_camera.c" ^
    "%HERE%\host\host_audio.c" ^
@@ -108,7 +105,8 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^
-   "%ROOT%\components\ui\src\ui_settings.c" "%ROOT%\components\ui\src\ui_shell.c" ^
+   "%ROOT%\components\ui\src\ui_camera.c" "%ROOT%\components\ui\src\ui_settings.c" ^
+   "%ROOT%\components\ui\src\ui_shell.c" ^
    "%ROOT%\components\media\src\picture.c" "%ROOT%\components\media\src\text_draw.c" ^
    "%ROOT%\components\media\src\audio_dec.c" ^
    "%ROOT%\components\media\third_party\pngle\pngle.c" ^

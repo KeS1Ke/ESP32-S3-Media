@@ -20,7 +20,10 @@ static const char *TAG = "box3_menu";
 #endif
 
 /* Weak camera_* so the shell links before 雪莉's host_camera.c / 艾拉's stub
-   is in the simulator link line. A strong definition from those files wins. */
+   is in the simulator link line. A strong definition from those files wins.
+   MSVC has no __attribute__((weak)): omit stubs there (host_camera + ui_camera
+   supply the strong defs in build_sim.bat). */
+#if !defined(_MSC_VER)
 esp_err_t __attribute__((weak)) camera_open(void) { return ESP_ERR_NOT_SUPPORTED; }
 void __attribute__((weak)) camera_close(void) {}
 camera_state_t __attribute__((weak)) camera_state(void) { return CAMERA_STATE_NO_DEVICE; }
@@ -48,6 +51,7 @@ void __attribute__((weak)) ui_create_camera(void) {}
 void __attribute__((weak)) ui_camera_on_captured(void) {}
 void __attribute__((weak)) ui_camera_toggle_review(void) {}
 void __attribute__((weak)) ui_camera_cycle_fit(void) {}
+#endif /* !_MSC_VER */
 
 static bool s_camera_live;
 

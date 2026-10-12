@@ -27,6 +27,7 @@ if not exist "%HERE%\obj\lvgl.lib" (
   exit /b 1
 )
 
+
 cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /Fe:"%HERE%\box3_sim.exe" /Fo:"%HERE%\obj\\" ^
    /Fm:"%HERE%\box3_sim.map" /Fd:"%HERE%\box3_sim.pdb" /DEBUG ^
@@ -40,13 +41,16 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"%ROOT%\components\media\third_party\tjpgd" ^
    /I"%ROOT%\components\media\third_party\pngle" ^
    /I"%ROOT%\components\media\third_party\font" ^
+   /I"%ROOT%\components\camera\include" /I"%HERE%\include" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
+   "%HERE%\host\host_camera.c" ^
    "%HERE%\host\host_audio.c" ^
    "%HERE%\host\host_platform.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^
-   "%ROOT%\components\ui\src\ui_settings.c" "%ROOT%\components\ui\src\ui_shell.c" ^
+   "%ROOT%\components\ui\src\ui_camera.c" "%ROOT%\components\ui\src\ui_settings.c" ^
+   "%ROOT%\components\ui\src\ui_shell.c" ^
    "%ROOT%\components\media\src\picture.c" "%ROOT%\components\media\src\text_draw.c" ^
    "%ROOT%\components\media\src\audio_dec.c" ^
    "%ROOT%\components\media\third_party\pngle\pngle.c" ^
