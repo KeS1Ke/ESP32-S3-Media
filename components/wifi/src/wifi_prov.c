@@ -164,7 +164,7 @@ static esp_err_t ap_up(void)
     wifi_secure_zero(&ap, sizeof(ap));
     wifi_secure_zero(pass, sizeof(pass));
     if (err != ESP_OK) return err;
-    ESP_LOGI(TAG, "AP \"%s\" up on ch %u (pass=***, token=%.4s…)", s_st.ap_ssid, ch, s_token);
+    ESP_LOGI(TAG, "AP \"%s\" up on ch %u (pass=***, token=***)", s_st.ap_ssid, ch);
     return ESP_OK;
 }
 

@@ -147,7 +147,9 @@ static esp_err_t h_status(httpd_req_t *req)
 static esp_err_t h_connect(httpd_req_t *req)
 {
     if (!host_ok(req)) return send_status(req, "403 Forbidden", "bad host");
-    if (req->content_len == 0 || req->content_len > BODY_MAX)
+    if (req->content_len == 0)
+        return send_status(req, "400 Bad Request", "empty body");
+    if (req->content_len > BODY_MAX)
         return send_status(req, "413 Payload Too Large", "body too large");
     char body[BODY_MAX + 1];
     size_t got = 0;
