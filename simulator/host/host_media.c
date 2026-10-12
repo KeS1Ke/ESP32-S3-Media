@@ -804,8 +804,8 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 
 bool media_sd_ready(void) { return InterlockedCompareExchange(&s_sd_ready, 0, 0) != 0; }
 
-/* The speaker is part of "can this play at all", which is what the settings page and
-   the frame header read. */
+/* The speaker is part of "can this play at all", which is what the Home status
+   board (Plan A: Settings merged in) and the frame header read. */
 bool media_audio_hw_ready(void) { return audio_hw_ok(); }
 
 void media_sd_summary(char *buffer, size_t length)

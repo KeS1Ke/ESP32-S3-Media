@@ -25,6 +25,8 @@ FRAME = HERE / "frame.bin"
 EVENTS = HERE / "events.jsonl"
 
 MAGIC = b"BX3F"
+# Numeric ids match ui_page_t (PAGE_SETTINGS=4 kept). Shell redirects Settings→Home
+# before create, so a live frame after that path reports page "home", not "settings".
 PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings"}
 ORIENTS = {0: "landscape", 1: "portrait", 2: "landscape-inv", 3: "portrait-inv"}
 MODES = {0: "pics", 1: "video", 2: "text"}

@@ -52,7 +52,7 @@ python web\sim_server.py --port 8731
 ```powershell
 python sim_ctl.py state            # 打印当前帧头（分辨率/页面/姿态/图库模式）
 python sim_ctl.py shot out.png 2   # 当前帧存 PNG（2 倍最近邻放大）
-python sim_ctl.py click 123 200    # 点主菜单第二个图标（Gallery）
+python sim_ctl.py click 160 195    # 点主菜单第二个图标（Gallery；3 格横屏中心）
 python sim_ctl.py orient 1         # 模拟竖屏
 python sim_ctl.py key esc          # 回主菜单
 python sim_ctl.py quit
@@ -60,13 +60,21 @@ python sim_ctl.py quit
 
 ### 主菜单与音频页操作（2026-10-08）
 
-当前源码的主菜单仅触摸，K0/K1/K2 不导航，也不显示按键焦点框。点击四个图标进入页面；进入 Audio 后 K1 上一首、K2 下一首、K0 播放/暂停，去抖后的每次按下执行一次，按住与松开不追加动作。点击页头返回菜单。
+当前源码的主菜单仅触摸，K0/K1/K2 不导航，也不显示按键焦点框。主菜单 3 格：Home / Gallery / Audio（Settings 已并入 Home，枚举 `PAGE_SETTINGS` 保留但壳层重定向到 Home）。点击三个图标进入页面；进入 Audio 后 K1 上一首、K2 下一首、K0 播放/暂停，去抖后的每次按下执行一次，按住与松开不追加动作。点击页头返回菜单。
+
+主菜单图标中心（`ui_menu.c` Plan A，66×66 横屏 / 74×74 竖屏）：
+
+| 图标 | 横屏 320×240 | 竖屏 240×320 |
+| --- | --- | --- |
+| Home | (80,195) | (42,264) |
+| Gallery | (160,195) | (120,264) |
+| Audio | (240,195) | (198,264) |
 
 音量为独立水平滑动条，和曲名、状态、百分比文字及底部提示分开。以下是当前 Montserrat 14 字体下的坐标；倒置姿态沿用对应横竖屏坐标。
 
 | 控件 | 横屏 320×240 | 竖屏 240×320 |
 | --- | --- | --- |
-| 主菜单 Audio 图标中心 | (197,195) | (79,270) |
+| 主菜单 Audio 图标中心 | (240,195) | (198,264) |
 | 音量滑动条中心行 | y=192，x=104→296 对应 0→100% | y=256，x=104→216 对应 0→100% |
 | 50% 落点 | (200,192) | (160,256) |
 | 扩展触摸范围 | x=88..311，y=172..211 | x=88..231，y=236..275 |
@@ -74,7 +82,7 @@ python sim_ctl.py quit
 滑动条可点击定位或水平拖动；范围为 0–100%，操作时实时更新 `Vol N%`。转屏或切页后保留音量。音量行根据底部提示的实际字体高度排布，因此换字体后应读取控件坐标，不直接复用本表。
 
 ```powershell
-python sim_ctl.py click 197 195  # 横屏触摸进入 Audio
+python sim_ctl.py click 240 195  # 横屏触摸进入 Audio
 python sim_ctl.py key k0        # 播放 / 暂停
 python sim_ctl.py key k2        # 下一首
 python sim_ctl.py key k1        # 上一首

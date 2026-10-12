@@ -14,9 +14,10 @@ from sim_paths import firmware_root
 HERE = Path(__file__).resolve().parent
 ASSETS = firmware_root() / "assets"
 
-# The menu icons, in the order ui_menu.c binds them: one 66x66 RGB565A8 blob each
-# (66*66*2 bytes of colour, then 66*66 bytes of alpha), made by
-# assets/icons/make_icons.py.
+# Menu icon blobs (66x66 RGB565A8 each: 66*66*2 colour + 66*66 alpha), from
+# assets/icons/make_icons.py. CMake still EMBED_FILES icon-settings; ui_menu.c
+# Plan A only binds home/gallery/audio (3-grid). Keep settings here so host
+# symbols match the firmware embed list.
 ICON_EDGE = 66
 ICON_BYTES = ICON_EDGE * ICON_EDGE * 3
 ICONS = ("home", "gallery", "audio", "settings")
