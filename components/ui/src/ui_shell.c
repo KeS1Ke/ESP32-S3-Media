@@ -422,7 +422,7 @@ void ui_start(void)
     lv_indev_set_read_cb(touch, board_touch_read);
     BaseType_t lvgl_started = xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
     if (lvgl_started != pdPASS) ESP_LOGE(TAG, "lvgl task not started");
-    ESP_LOGI(TAG, "Menu ready: four icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
+    ESP_LOGI(TAG, "Menu ready: three icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
              board_accel_ready() ? "on" : "off");
     ESP_LOGI(TAG, "Free PSRAM heap: %zu bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
