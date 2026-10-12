@@ -1,5 +1,5 @@
 idf_component_register(SRCS "src/media.c" "src/audio_out.c" "src/audio_dec.c" "src/picture.c"
-                            "src/video.c" "src/text_draw.c"
+                            "src/video.c" "src/text_draw.c" "src/capture.c"
                             "third_party/tjpgd/tjpgd.c" "third_party/pngle/pngle.c"
                             "third_party/pngle/miniz.c"
                        INCLUDE_DIRS "include"

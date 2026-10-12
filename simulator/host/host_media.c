@@ -19,6 +19,9 @@
 #include "esp_timer.h"
 #include "sim_vfs.h"
 
+#include <errno.h>
+#include <sys/stat.h>
+
 #define SIM_MAX_ITEMS 64
 #define SIM_PATH_LEN 320
 #define SIM_NAME_LEN 128
@@ -206,8 +209,19 @@ static void rescan(void)
     EnterCriticalSection(&s_lock);
     s_pic_n = s_video_n = s_text_n = s_music_n = 0;
     LeaveCriticalSection(&s_lock);
+    /* Ensure DCIM exists so captures and the picture scan share one root. */
+    {
+        char dcim[SIM_PATH_LEN];
+        snprintf(dcim, sizeof(dcim), "%s/DCIM", sim_vfs_root());
+#ifdef _WIN32
+        CreateDirectoryA(dcim, NULL);
+#else
+        mkdir(dcim, 0775);
+#endif
+    }
     scan_dir("");
     scan_dir("PICTURE");
+    scan_dir("DCIM"); /* camera captures; second picture root */
     scan_dir("VIDEO");
     scan_dir("TEXT");
     scan_dir("MUSIC");
@@ -1032,3 +1046,187 @@ void media_decode_progress(int percent) { InterlockedExchange(&s_progress, perce
 bool media_should_yield(void) { return false; }
 
 void media_idle_slice(void) {}
+
+
+/* ---- Camera capture → /sdcard/DCIM (萨尼娅; host twin of capture.c) -------- */
+
+#ifdef _WIN32
+#include <direct.h>
+#define host_mkdir(path) _mkdir(path)
+#else
+#define host_mkdir(path) mkdir((path), 0775)
+#endif
+
+#define CAPTURE_DIR "/sdcard/DCIM"
+#define CAPTURE_PREFIX "IMG_"
+
+static int host_parse_img_number(const char *name)
+{
+    if (host_strncasecmp(name, CAPTURE_PREFIX, 4) != 0) return -1;
+    const char *p = name + 4;
+    int n = 0;
+    int digits = 0;
+    while (digits < 4 && p[digits] >= '0' && p[digits] <= '9') {
+        n = n * 10 + (p[digits] - '0');
+        ++digits;
+    }
+    if (digits != 4 || p[digits] != '.') return -1;
+    const char *ext = p + digits + 1;
+    if (host_strcasecmp(ext, "jpg") != 0 && host_strcasecmp(ext, "jpeg") != 0 &&
+        host_strcasecmp(ext, "bmp") != 0) {
+        return -1;
+    }
+    return n;
+}
+
+static void host_ensure_dcim(void)
+{
+    char host_path[SIM_PATH_LEN];
+    snprintf(host_path, sizeof(host_path), "%s/DCIM", sim_vfs_root());
+#ifdef _WIN32
+    CreateDirectoryA(host_path, NULL);
+#else
+    if (host_mkdir(host_path) != 0 && errno != EEXIST) {
+        printf("W (box3_media) mkdir %s failed: errno=%d\n", host_path, errno);
+    }
+#endif
+}
+
+static int host_next_img_number(void)
+{
+    host_ensure_dcim();
+    char search[SIM_PATH_LEN + 8];
+    snprintf(search, sizeof(search), "%s/DCIM/*", sim_vfs_root());
+    WIN32_FIND_DATAA found;
+    HANDLE h = FindFirstFileA(search, &found);
+    int max_n = 0;
+    if (h == INVALID_HANDLE_VALUE) return 1;
+    do {
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        int n = host_parse_img_number(found.cFileName);
+        if (n > max_n) max_n = n;
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+    if (max_n >= 9999) return 9999;
+    return max_n + 1;
+}
+
+static void put_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)((v >> 8) & 0xff);
+}
+
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)((v >> 8) & 0xff);
+    p[2] = (uint8_t)((v >> 16) & 0xff);
+    p[3] = (uint8_t)((v >> 24) & 0xff);
+}
+
+static esp_err_t host_write_bmp_rgb565(const char *vpath, const uint16_t *pixels, int width, int height)
+{
+    if (!pixels || width <= 0 || height <= 0) return ESP_ERR_INVALID_ARG;
+    const int row_bytes = width * 3;
+    const int stride = (row_bytes + 3) & ~3;
+    const uint32_t pixel_bytes = (uint32_t)stride * (uint32_t)height;
+    const uint32_t file_size = 14 + 40 + pixel_bytes;
+
+    FILE *fp = fopen(vpath, "wb");
+    if (!fp) {
+        printf("W (box3_media) open %s failed: errno=%d\n", vpath, errno);
+        return ESP_FAIL;
+    }
+
+    uint8_t hdr[54];
+    memset(hdr, 0, sizeof(hdr));
+    hdr[0] = 'B';
+    hdr[1] = 'M';
+    put_le32(hdr + 2, file_size);
+    put_le32(hdr + 10, 54);
+    put_le32(hdr + 14, 40);
+    put_le32(hdr + 18, (uint32_t)width);
+    put_le32(hdr + 22, (uint32_t)height);
+    put_le16(hdr + 26, 1);
+    put_le16(hdr + 28, 24);
+    put_le32(hdr + 34, pixel_bytes);
+    if (fwrite(hdr, 1, sizeof(hdr), fp) != sizeof(hdr)) {
+        fclose(fp);
+        return ESP_FAIL;
+    }
+
+    uint8_t *row = (uint8_t *)calloc(1, (size_t)stride);
+    if (!row) {
+        fclose(fp);
+        return ESP_ERR_NO_MEM;
+    }
+    for (int y = height - 1; y >= 0; --y) {
+        const uint16_t *src = pixels + (size_t)y * (size_t)width;
+        for (int x = 0; x < width; ++x) {
+            const uint16_t pix = src[x];
+            const int r = (pix >> 11) & 0x1f;
+            const int g = (pix >> 5) & 0x3f;
+            const int b = pix & 0x1f;
+            row[x * 3 + 0] = (uint8_t)((b * 255) / 31);
+            row[x * 3 + 1] = (uint8_t)((g * 255) / 63);
+            row[x * 3 + 2] = (uint8_t)((r * 255) / 31);
+        }
+        if (fwrite(row, 1, (size_t)stride, fp) != (size_t)stride) {
+            free(row);
+            fclose(fp);
+            return ESP_FAIL;
+        }
+    }
+    free(row);
+    fclose(fp);
+    return ESP_OK;
+}
+
+esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t path_out_len)
+{
+    if (!still || !still->data || still->len == 0) return ESP_ERR_INVALID_ARG;
+    host_ensure_dcim();
+    const int num = host_next_img_number();
+    char path[96];
+    esp_err_t err;
+
+    if (still->is_jpeg) {
+        snprintf(path, sizeof(path), "%s/%s%04d.JPG", CAPTURE_DIR, CAPTURE_PREFIX, num);
+        FILE *fp = fopen(path, "wb");
+        if (!fp) return ESP_FAIL;
+        size_t wrote = fwrite(still->data, 1, still->len, fp);
+        fclose(fp);
+        err = (wrote == still->len) ? ESP_OK : ESP_FAIL;
+    } else {
+        if (still->width <= 0 || still->height <= 0) return ESP_ERR_INVALID_ARG;
+        const size_t need = (size_t)still->width * (size_t)still->height * sizeof(uint16_t);
+        if (still->len < need) return ESP_ERR_INVALID_SIZE;
+        snprintf(path, sizeof(path), "%s/%s%04d.BMP", CAPTURE_DIR, CAPTURE_PREFIX, num);
+        err = host_write_bmp_rgb565(path, (const uint16_t *)still->data, still->width, still->height);
+    }
+
+    if (err != ESP_OK) return err;
+    if (path_out && path_out_len > 0) snprintf(path_out, path_out_len, "%s", path);
+    printf("I (box3_media) capture saved %s (%zu bytes, %s)\n", path, still->len,
+           still->is_jpeg ? "jpeg" : "bmp");
+    /* Rescan so Gallery sees the new file on the next media pass. */
+    rescan();
+    return ESP_OK;
+}
+
+int media_capture_count(void)
+{
+    char search[SIM_PATH_LEN + 8];
+    snprintf(search, sizeof(search), "%s/DCIM/*", sim_vfs_root());
+    WIN32_FIND_DATAA found;
+    HANDLE h = FindFirstFileA(search, &found);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int count = 0;
+    do {
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (host_parse_img_number(found.cFileName) >= 0) ++count;
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+    return count;
+}

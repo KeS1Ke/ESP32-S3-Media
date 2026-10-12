@@ -1,6 +1,7 @@
 #include "ui_priv.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -11,6 +12,63 @@
 #include "freertos/task.h"
 
 static const char *TAG = "box3_menu";
+
+#if defined(__has_include) && __has_include("camera.h")
+#include "camera.h"
+#else
+#error "camera.h required (components/camera/include); 艾拉 owns the HAL"
+#endif
+
+/* Weak camera_* so the shell links before 雪莉's host_camera.c / 艾拉's stub
+   is in the simulator link line. A strong definition from those files wins. */
+esp_err_t __attribute__((weak)) camera_open(void) { return ESP_ERR_NOT_SUPPORTED; }
+void __attribute__((weak)) camera_close(void) {}
+camera_state_t __attribute__((weak)) camera_state(void) { return CAMERA_STATE_NO_DEVICE; }
+esp_err_t __attribute__((weak)) camera_capture_still(camera_still_t *out, int timeout_ms)
+{
+    (void)timeout_ms;
+    if (out) {
+        out->data = NULL;
+        out->len = 0;
+        out->width = out->height = 0;
+        out->is_jpeg = false;
+    }
+    return ESP_ERR_NOT_SUPPORTED;
+}
+void __attribute__((weak)) camera_still_free(camera_still_t *still)
+{
+    if (!still) return;
+    free(still->data);
+    still->data = NULL;
+    still->len = 0;
+}
+
+/* 卢基尼 owns ui_camera.c. Weak defaults keep keys/open linking until it lands. */
+void __attribute__((weak)) ui_create_camera(void) {}
+void __attribute__((weak)) ui_camera_on_captured(void) {}
+void __attribute__((weak)) ui_camera_toggle_review(void) {}
+void __attribute__((weak)) ui_camera_cycle_fit(void) {}
+
+static bool s_camera_live;
+
+static void keys_camera_capture(void)
+{
+    camera_still_t still = {0};
+    esp_err_t err = camera_capture_still(&still, 2000);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "camera capture failed: %s", esp_err_to_name(err));
+        return;
+    }
+    char path[96];
+    err = media_capture_save(&still, path, sizeof(path));
+    camera_still_free(&still);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "DCIM save failed: %s", esp_err_to_name(err));
+        return;
+    }
+    ESP_LOGI(TAG, "Camera K0: saved %s (count=%d)", path, media_capture_count());
+    ui_camera_on_captured();
+}
 
 static const char *orientation_name(board_orient_t orientation)
 {
@@ -25,9 +83,10 @@ static const char *orientation_name(board_orient_t orientation)
 
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
-   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
+   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4 + camera):
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
+   Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
             Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
@@ -78,6 +137,19 @@ static void keys_short(board_key_t key)
             ESP_LOGI(TAG, "Audio K2: next track");
             media_audio_next();
         }
+        return;
+    }
+    if (ui_page == PAGE_CAMERA) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Camera K0: capture");
+            keys_camera_capture();
+        } else if (key == BOARD_KEY_K1) {
+            ESP_LOGI(TAG, "Camera K1: last-shot review");
+            ui_camera_toggle_review();
+        } else if (key == BOARD_KEY_K2) {
+            ESP_LOGI(TAG, "Camera K2: fit/fill");
+            ui_camera_cycle_fit();
+        }
     }
 }
 
@@ -88,6 +160,14 @@ static bool keys_long(board_key_t key)
     if (ui_page == PAGE_GALLERY) {
         if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
             keys_gallery_zoom();
+            return true;
+        }
+        return false;
+    }
+    if (ui_page == PAGE_CAMERA) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Camera K0 long: back");
+            keys_go_menu();
             return true;
         }
         return false;
@@ -144,7 +224,23 @@ void ui_keys_tick(void)
             s_armed |= bit;
             s_long_done &= ~bit;
             s_down_us[i] = now;
-            /* sim_ctl pulses: press edge with level never held → short click. */
+            /* Camera K0: short=capture, long=back.
+               Host posts level before edge on holds, so:
+               - level set  → real/sim hold: arm only, wait for long or release
+                 (confirm-non-long-before-capture).
+               - level clear → short pulse: capture immediately so two sim_ctl
+                 shorts cannot coalesce/defer into a single DCIM write.
+               摄像头 K0：短按拍照 / 长按返回。host 长按先 level 后 edge，因此
+               有 level=等待长按或抬起；无 level=短脉冲立刻拍照，避免两下短按
+               被延后合并成一次落盘。 */
+            if (ui_page == PAGE_CAMERA && key == BOARD_KEY_K0) {
+                if (level & bit) continue;
+                keys_short(key);
+                s_armed &= ~bit;
+                continue;
+            }
+            /* Other pages/keys: sim_ctl short pulses (down with level never held)
+               still fire immediately as a short click. */
             if (!(level & bit)) {
                 keys_short(key);
                 s_armed &= ~bit;
@@ -173,10 +269,20 @@ void ui_show_page(void)
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
+    if (ui_camera_timer) {
+        lv_timer_delete(ui_camera_timer);
+        ui_camera_timer = NULL;
+    }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
+    /* Close the camera backend whenever we leave PAGE_CAMERA. 卢基尼 owns the
+       create dispatch; this is only the visibility/lifecycle hook. */
+    if (s_camera_live && ui_page != PAGE_CAMERA) {
+        camera_close();
+        s_camera_live = false;
+    }
     if (ui_page != PAGE_GALLERY) media_view_halt();
     /* The Audio marquee only runs while its page is on screen; opening it also
        restarts the line, so the name is readable from the first character. */
@@ -205,12 +311,17 @@ void ui_show_page(void)
     lv_obj_set_style_bg_grad_color(ui_root, lv_color_hex(UI_BG_BOTTOM), 0);
     lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
-    switch (ui_page) {
-    case PAGE_HOME: ui_create_home(); break;
-    case PAGE_GALLERY: ui_create_gallery(); break;
-    case PAGE_AUDIO: ui_create_audio(); break;
-    case PAGE_SETTINGS: ui_create_settings(); break;
-    default: ui_page = PAGE_MENU; ui_create_menu(); break;
+    /* 卢基尼 owns the create dispatch (incl. PAGE_CAMERA → ui_create_camera). */
+    ui_create_for_page(ui_page);
+    /* Visibility hook: open the backend whenever PAGE_CAMERA is showing. */
+    if (ui_page == PAGE_CAMERA && !s_camera_live) {
+        esp_err_t cam_err = camera_open();
+        /* OPENING / STREAMING / NO_DEVICE all count as "live" so close() runs on leave. */
+        if (cam_err == ESP_OK || camera_state() != CAMERA_STATE_CLOSED) {
+            s_camera_live = true;
+        } else {
+            ESP_LOGW(TAG, "camera_open: %s", esp_err_to_name(cam_err));
+        }
     }
 }
 
@@ -364,6 +475,7 @@ void ui_start(void)
         {"home", _binary_icon_home_rgb565a8_start, _binary_icon_home_rgb565a8_end},
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
+        {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
         {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {

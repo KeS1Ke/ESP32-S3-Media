@@ -97,3 +97,28 @@ void media_view_halt(void);
 /* UI reports which frame id it currently displays, or -1 when none. The media
    task will not overwrite the buffer holding that id. */
 void media_view_bound(int frame_id);
+
+/* ---- Camera capture → /sdcard/DCIM ---------------------------------------
+   萨尼娅 owns this API. Writes IMG_NNNN.JPG (JPEG passthrough) or IMG_NNNN.BMP
+   (RGB565 → 24-bit BMP fallback when no JPEG encoder is present). NNNN is the
+   highest existing IMG_* number in DCIM plus one. Gallery scans DCIM as a
+   second picture root. Prefer calling from the media task, not the LVGL thread. */
+
+#if defined(__has_include) && __has_include("camera.h")
+#include "camera.h"
+#else
+/* Mirror of the frozen camera_still_t in camera.h until 艾拉 lands the
+   components/camera package. Dropped automatically once camera.h is visible. */
+typedef struct {
+    uint8_t *data;
+    size_t len;
+    int width;
+    int height;
+    bool is_jpeg;
+} camera_still_t;
+#endif
+
+#include "esp_err.h"
+
+esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t path_out_len);
+int media_capture_count(void);
