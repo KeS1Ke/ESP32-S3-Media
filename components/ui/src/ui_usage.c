@@ -219,11 +219,13 @@ void ui_create_usage(void)
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
 
     const int win_top = top + 22;
-    /* Landscape 320x240: win_h=32 so Monthly reset stays above button top (~178). */
-    const int win_h = portrait ? 48 : 32;
+    /* Landscape 320x240: title+pct+bar only (no resetsAt row). win_h=28 →
+     * rows end at 162; btn_y=-28 → button top 182 → ~20px gap. Portrait keeps
+     * full ISO resetsAt under each window. */
+    const int win_h = portrait ? 48 : 28;
     const int title_dy = portrait ? 4 : 2;
-    const int bar_dy = portrait ? 22 : 18;
-    const int reset_dy = portrait ? 30 : 24;
+    const int bar_dy = portrait ? 22 : 16;
+    const int reset_dy = 30; /* portrait only */
     for (int i = 0; i < 3; ++i) {
         const int y = win_top + i * win_h;
         if (i > 0) {
@@ -244,13 +246,18 @@ void ui_create_usage(void)
         s_reset[i] = ui_label(ui_root, "—", 14, UI_TEXT_MUTED);
         lv_obj_set_width(s_reset[i], content_w);
         lv_label_set_long_mode(s_reset[i], LV_LABEL_LONG_DOT);
-        lv_obj_align(s_reset[i], LV_ALIGN_TOP_LEFT, margin, y + reset_dy);
+        if (portrait) {
+            lv_obj_align(s_reset[i], LV_ALIGN_TOP_LEFT, margin, y + reset_dy);
+        } else {
+            /* Landscape: hide resetsAt so rows stay title/pct/bar only. */
+            lv_obj_add_flag(s_reset[i], LV_OBJ_FLAG_HIDDEN);
+        }
 
         ui_entrance(t, 0, 40 + i * 20);
     }
 
-    /* Landscape: closer to bottom so Monthly (reset ~166) clears button top (~178). */
-    const int btn_y = portrait ? -52 : -32;
+    /* Landscape: buttons near bottom; last bar ends ~162, button top ~182. */
+    const int btn_y = portrait ? -52 : -28;
     const int btn_w = (content_w - 16) / 3;
     lv_obj_t *refresh = ui_button_primary(ui_root, "Refresh", btn_w, 30);
     lv_obj_align(refresh, LV_ALIGN_BOTTOM_LEFT, margin, btn_y);
@@ -267,14 +274,14 @@ void ui_create_usage(void)
     s_toast = ui_label(ui_root, "", 14, UI_TEXT_MUTED);
     lv_obj_set_width(s_toast, content_w);
     lv_label_set_long_mode(s_toast, LV_LABEL_LONG_DOT);
-    /* Keep toast above the 30px button row (landscape needs a larger gap). */
-    const int toast_y = portrait ? (btn_y - 18) : (btn_y - 34);
+    /* Toast sits in the gap above the 30px button row; empty most of the time. */
+    const int toast_y = portrait ? (btn_y - 18) : (btn_y - 22);
     lv_obj_align(s_toast, LV_ALIGN_BOTTOM_LEFT, margin, toast_y);
 
     lv_obj_t *foot = ui_label(ui_root, "Key stored on device - never shown in full", 14, UI_TEXT_MUTED);
     lv_obj_set_width(foot, content_w);
     lv_label_set_long_mode(foot, LV_LABEL_LONG_DOT);
-    lv_obj_align(foot, LV_ALIGN_BOTTOM_LEFT, margin, -10);
+    lv_obj_align(foot, LV_ALIGN_BOTTOM_LEFT, margin, portrait ? -10 : -8);
 
     /* Enter: paint cache first; if has_key try fetch (STA may fail → keep cache). */
     (void)usage_store_init();
