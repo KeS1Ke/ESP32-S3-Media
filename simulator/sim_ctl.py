@@ -12,7 +12,7 @@ Usage:
   python sim_ctl.py orient <0-3>          # 0 landscape 1 portrait 2 landscape-inv 3 portrait-inv
   python sim_ctl.py key esc|k0|k1|k2      # raw key pulse (short); page map in ui_shell / PR #3
   python sim_ctl.py key <name> hold <ms>  # hold key for ms (long-press); sleeps hold+50ms
-  python sim_ctl.py cam unplug|plug       # simulate UVC disconnect / reconnect (BX3_CAM)
+  python sim_ctl.py cam unplug|plug       # simulate DVP/GC0308 not-ready / recovery (BX3_CAM)
   python sim_ctl.py state                 # decode the frame header
   python sim_ctl.py quit                  # stop the simulator
 """

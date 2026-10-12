@@ -58,7 +58,7 @@ int host_platform_loop_rate(void);
    still go through host_sim_post_key (level never held → shell short click). */
 void host_sim_post_key_hold(uint32_t mask, uint32_t hold_ms);
 
-/* Simulate UVC unplug / plug. host_camera.c maps these to CAMERA_STATE_NO_DEVICE
+/* Simulate DVP/GC0308 not-ready / recovery. host_camera.c maps these to CAMERA_STATE_NO_DEVICE
    and recovery. Safe no-ops when the camera was never opened. */
 void host_sim_cam_unplug(void);
 void host_sim_cam_plug(void);

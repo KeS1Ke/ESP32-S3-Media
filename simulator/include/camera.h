@@ -21,7 +21,7 @@ typedef struct {
 } camera_frame_t;
 
 typedef struct {
-    const char *backend;   /* "uvc", "dvp", "host-pattern", "host-file", "host-v4l2" */
+    const char *backend;   /* "dvp", "none", "host-pattern", "host-file", "host-v4l2" */
     int src_w, src_h;      /* native source resolution */
     int fps_x10;           /* measured fps * 10 */
 } camera_info_t;
@@ -37,8 +37,8 @@ void      camera_info(camera_info_t *out);
 bool camera_grab(camera_frame_t *out, uint32_t last_seq);
 void camera_release(const camera_frame_t *frame);
 
-/* Full-quality still. If the backend provides native JPEG (UVC MJPEG) it is
-   returned as-is (is_jpeg=true); otherwise RGB565 at src_w*src_h.
+/* Full-quality still. is_jpeg=true only if a backend returns native JPEG; the
+   DVP/GC0308 backend returns a copy of the latest RGB565 frame (is_jpeg=false).
    Buffer is malloc'd (PSRAM on target); caller frees with camera_still_free(). */
 typedef struct { uint8_t *data; size_t len; int width, height; bool is_jpeg; } camera_still_t;
 esp_err_t camera_capture_still(camera_still_t *out, int timeout_ms);

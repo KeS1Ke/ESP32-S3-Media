@@ -20,8 +20,12 @@
  *   So at seq=0: pixel (20,120)=WHITE, (60,120)=YELLOW, (0,0)=WHITE.
  *   A 1-px black crosshair marks the geometric centre (160,120) for smoke checks.
  *
+ * Stands in for the target's DVP/GC0308 backend (camera_dvp.c); same
+ * camera.h contract, so still capture is RGB565 (is_jpeg=false) and the
+ * capture path encodes JPEG.
+ *
  * Double-buffer. camera_grab / camera_release must not nest. Thread mirrors
- * host_media (CreateThread + Sleep). host_sim_cam_unplug → NO_DEVICE;
+ * host_media (CreateThread + Sleep). host_sim_cam_unplug → NO_DEVICE (GC0308 not ready);
  * host_sim_cam_plug recovers STREAMING when open.
  */
 #include "camera.h"

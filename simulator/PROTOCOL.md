@@ -55,7 +55,7 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | `orient <0-3>` | `orient 1` | 模拟把板子转成该姿态（0 横屏 / 1 竖屏 / 2 横屏倒置 / 3 竖屏倒置） |
 | `key <name>` | `key esc` | 可选：`esc`/`k0`/`k1`/`k2` 短按脉冲（备用通道） |
 | `key <name> hold <ms>` | `key k0 hold 600` | 按住物理键 `ms` 毫秒（长按路径）；`sim_ctl` 发送后会再睡 `hold+50ms` |
-| `cam unplug` / `cam plug` | `cam unplug` | 模拟 UVC 拔插：后端进入 `CAMERA_STATE_NO_DEVICE` / 恢复流。环境变量 `BX3_CAM=pattern\|file:<dir>\|v4l2:...`（默认 `pattern`）选择宿主摄像头后端 |
+| `cam unplug` / `cam plug` | `cam unplug` | 模拟板载 DVP 摄像头（GC0308）掉线/恢复：后端进入 `CAMERA_STATE_NO_DEVICE` / 恢复流。环境变量 `BX3_CAM=pattern\|file:<dir>\|v4l2:...`（默认 `pattern`）选择宿主摄像头后端 |
 | `quit` | `quit` | 让模拟器退出（正常结束） |
 
 坐标越界由模拟器夹到屏幕范围内，页面不必自己夹。
@@ -127,4 +127,4 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | `file:<dir>` | 从目录循环解码 JPEG/PNG |
 | `v4l2:/dev/videoN` | 可选；本构建机通常无 V4L2 设备，会停留在 `NO_DEVICE` |
 
-`cam unplug` / `cam plug` 通过 `events.jsonl` 注入，不需要重启进程。页面 id **5** = Camera。
+`cam unplug` / `cam plug` 通过 `events.jsonl` 注入，不需要重启进程（真机 GC0308 板载、不可拔插，这里仅模拟 `NO_DEVICE`）。K0 拍照存盘为 `sdcard/DCIM/IMG_*.jpg`（JPEG）。页面 id **5** = Camera。

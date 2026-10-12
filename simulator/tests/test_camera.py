@@ -334,7 +334,20 @@ def main() -> int:
         time.sleep(0.8)
         after2 = set(list_dcim())
         new2 = after2 - after1
-        if new1 and new2:
+        def _jpeg(ps):
+            bad = []
+            for p in ps:
+                try:
+                    head = p.read_bytes()[:3]
+                except OSError:
+                    head = b""
+                if p.suffix.lower() not in (".jpg", ".jpeg") or head != b"\xff\xd8\xff":
+                    bad.append(f"{p.name}:{head.hex()}")
+            return bad
+        bad = _jpeg(new1 | new2)
+        if new1 and new2 and bad:
+            record("4.capture_dcim", "FAIL", f"captures are not JPEG (expect IMG_*.jpg, SOI FFD8FF): {bad}")
+        elif new1 and new2:
             record(
                 "4.capture_dcim",
                 "PASS",
