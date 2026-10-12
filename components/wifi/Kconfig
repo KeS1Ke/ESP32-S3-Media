@@ -1,0 +1,50 @@
+menu "BOX3 Wi-Fi"
+
+config WIFI_MAX_SCAN
+    int "Max scan results kept"
+    range 1 64
+    default 20
+    help
+        Scan list is de-duplicated by SSID and sorted by RSSI; this caps its length.
+
+config WIFI_CFGFILE_PATH
+    string "SD provisioning file"
+    default "/sdcard/wifi.txt"
+    help
+        Plain-text file with ssid= / password= lines, imported into NVS by
+        wifi_import_cfgfile(). SD must already be mounted (media component).
+
+config WIFI_CFGFILE_DELETE
+    bool "Delete the provisioning file after a successful import"
+    default y
+    help
+        Removes the plaintext password from the SD card once stored in NVS.
+
+config WIFI_CFGFILE_IMPORT_ON_INIT
+    bool "Try importing the provisioning file in wifi_init()"
+    default n
+    help
+        Off by default: the shell owns the SD import flow and calls
+        wifi_import_cfgfile() after the card is mounted.
+
+config WIFI_CONNECT_RETRIES
+    int "Attempts before new credentials are reported FAILED"
+    range 1 20
+    default 3
+    help
+        Applies only to credentials that have never connected. Saved or
+        previously working networks reconnect forever with back-off.
+
+config WIFI_BACKOFF_MIN_MS
+    int "Reconnect back-off start (ms)"
+    default 1000
+
+config WIFI_BACKOFF_MAX_MS
+    int "Reconnect back-off cap (ms)"
+    default 60000
+
+config WIFI_HOSTNAME
+    string "DHCP hostname"
+    default "esp32-box3"
+
+endmenu
