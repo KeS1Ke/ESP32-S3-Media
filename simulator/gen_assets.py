@@ -19,7 +19,7 @@ ASSETS = firmware_root() / "assets"
 # assets/icons/make_icons.py.
 ICON_EDGE = 66
 ICON_BYTES = ICON_EDGE * ICON_EDGE * 3
-ICONS = ("home", "gallery", "audio", "settings")
+ICONS = ("home", "gallery", "audio", "settings", "plans")
 
 PAIRS = [
     ("jp16_bin", firmware_root() / "components" / "media" / "third_party" / "font" / "jp16.bin", 272420),

@@ -10,14 +10,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-/* Host sim: compile Plans/Usage into this TU until 雪莉 adds
-   ui_plans.c / ui_usage.c to simulator/build_sim.sh (+ .bat) SIM_SRCS and
-   drops this include. host_usage_store.c is already on the link line. */
-#ifndef ESP_PLATFORM
-#include "ui_plans.c"
-#include "ui_usage.c"
-#endif
-
 static const char *TAG = "box3_menu";
 
 static const char *orientation_name(board_orient_t orientation)

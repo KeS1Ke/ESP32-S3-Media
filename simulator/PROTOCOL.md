@@ -25,7 +25,7 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | 4 | uint32 | 宽（横屏 320，竖屏 240） |
 | 8 | uint32 | 高（横屏 240，竖屏 320） |
 | 12 | uint32 | 帧序号 seq，每发布一帧 +1（可用来判断有无新帧） |
-| 16 | uint32 | 页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings |
+| 16 | uint32 | 页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings（保留） / 5 Plans / 6 Usage |
 | 20 | uint32 | 姿态：0 横屏 / 1 竖屏 / 2 横屏倒置 / 3 竖屏倒置 |
 | 24 | uint32 | 标志位：bit0 = 有 SD 内容；bit1 = 扬声器在线（waveOut 设备已打开；打不开时音频页显示 `Speaker offline`） |
 | 28 | uint32 | 图库模式：0 Pics / 1 Video / 2 Text |

@@ -25,7 +25,7 @@ FRAME = HERE / "frame.bin"
 EVENTS = HERE / "events.jsonl"
 
 MAGIC = b"BX3F"
-PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings"}
+PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings", 5: "plans", 6: "usage"}
 ORIENTS = {0: "landscape", 1: "portrait", 2: "landscape-inv", 3: "portrait-inv"}
 MODES = {0: "pics", 1: "video", 2: "text"}
 

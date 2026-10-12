@@ -3,12 +3,6 @@
 #include "esp_log.h"
 
 
-/* Host sim: IDF EMBED_FILES supplies icon-plans; until 雪莉
-   regenerates host_assets / gen_assets ICONS, embed here. */
-#ifndef ESP_PLATFORM
-#include "ui_icon_plans_blob.inc"
-#endif
-
 static const char *TAG = "box3_menu";
 
 /* Explicit index -> page table, so the click handlers and the button layout

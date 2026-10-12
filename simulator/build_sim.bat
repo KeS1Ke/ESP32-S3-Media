@@ -104,7 +104,9 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^
-   "%ROOT%\components\ui\src\ui_settings.c" "%ROOT%\components\ui\src\ui_shell.c" ^
+   "%ROOT%\components\ui\src\ui_settings.c" ^
+   "%ROOT%\components\ui\src\ui_plans.c" "%ROOT%\components\ui\src\ui_usage.c" ^
+   "%ROOT%\components\ui\src\ui_shell.c" ^
    "%ROOT%\components\media\src\picture.c" "%ROOT%\components\media\src\text_draw.c" ^
    "%ROOT%\components\media\src\audio_dec.c" ^
    "%ROOT%\components\media\third_party\pngle\pngle.c" ^

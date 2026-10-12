@@ -20,7 +20,7 @@
   （主机栈被调大到 256 KB）。这两张清单的逐条依据、以及"哪几条只能上板"的分工，见下面的
   **「边界：能验什么、不能验什么」**一节。
 
-> **2026-10-13 / Plans usage stub：** `host/host_plan_monitor.c` + `fixtures/usage_*.json`；假 Key `test-key`（无真实密钥）。`build_sim.sh` 会编跑 `test_opencode_parse`。菜单 4 格 / `PAGE_PLANS` 断言等卢基尼·萨尼娅页枚举落地后再写。详见 [HANDOFF.md](HANDOFF.md)。
+> **2026-10-13 / Plans usage：** `host/host_plan_monitor.c` + `host/host_usage_store.c` + `fixtures/usage_*.json`；假 Key `test-key`（无真实密钥）。菜单 **4 格** Home / Gallery / Audio / **Plans**（无 Settings 磁贴；`PAGE_SETTINGS` 枚举保留）。`SIM_SRCS` 含 `ui_plans.c` / `ui_usage.c`；`gen_assets` ICONS 含 `plans`。`build_sim.sh` 编跑 `test_opencode_parse`。详见 [HANDOFF.md](HANDOFF.md)。
 
 ## 跑起来
 
