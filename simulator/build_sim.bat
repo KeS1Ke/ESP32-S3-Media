@@ -111,6 +111,7 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    "%ROOT%\components\media\third_party\pngle\miniz.c" ^
    "%ROOT%\components\media\third_party\tjpgd\tjpgd.c" ^
    "%HERE%\host\host_plan_monitor.c" ^
+   "%HERE%\host\host_usage_store.c" ^
    "%ROOT%\components\plan_monitor\src\opencode_go_parse.c" ^
    "%HERE%\third_party\cJSON\cJSON.c" ^
    "%HERE%\obj\lvgl.lib" winmm.lib

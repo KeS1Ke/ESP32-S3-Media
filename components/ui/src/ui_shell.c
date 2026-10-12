@@ -11,7 +11,8 @@
 #include "freertos/task.h"
 
 /* Host sim: compile Plans/Usage into this TU until 雪莉 adds
-   ui_plans.c / ui_usage.c to simulator/build_sim.sh SIM_SRCS. */
+   ui_plans.c / ui_usage.c to simulator/build_sim.sh (+ .bat) SIM_SRCS and
+   drops this include. host_usage_store.c is already on the link line. */
 #ifndef ESP_PLATFORM
 #include "ui_plans.c"
 #include "ui_usage.c"
@@ -32,19 +33,14 @@ static const char *orientation_name(board_orient_t orientation)
 
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
-   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
+   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4 + Plans):
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Menu:    touch only; physical keys are ignored.
-            Home/Settings: K0=back
-
-   TODO(feat/opencode-usage · 卢基尼 PAGE_PLANS / PAGE_USAGE — append-only enums):
-   When ui_priv.h gains PAGE_PLANS + PAGE_USAGE (do NOT renumber existing PAGE_*):
-     - PAGE_PLANS: K0 short → PAGE_MENU (same as Home); no long map
-     - PAGE_USAGE: K0 short → PAGE_PLANS (not MENU); no long map
-     - Wire those cases in keys_short() and the K0 immediate-back branch below
-     - ui_show_page switch: PAGE_PLANS → ui_create_plans(); PAGE_USAGE → ui_create_usage()
-   Key material: components/plan_monitor usage_store_* (NVS); never log full API keys. */
+   Home/Settings/Plans: K0=back → PAGE_MENU (immediate, no long map)
+   Usage:   K0=back → PAGE_PLANS (not MENU; immediate, no long map)
+   Key material: plan_monitor usage_store_* (NVS on device / host_usage_store on sim);
+   never log full API keys. */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -153,7 +149,7 @@ void ui_keys_tick(void)
             continue;
         }
 
-        /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
+        /* Gallery / Home / Settings / Plans: K0 is immediate back (no long-press). */
         if ((down & bit) && key == BOARD_KEY_K0 &&
             (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS ||
              ui_page == PAGE_PLANS)) {

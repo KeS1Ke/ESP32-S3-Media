@@ -23,97 +23,8 @@ static int64_t s_last_refresh_us;
 
 static const char *win_title[3] = {"Rolling (5h)", "Weekly", "Monthly"};
 
-/* ---------- Host-only weak stubs until 萨尼娅 lands usage_store host ----------
- * On device, strong symbols from usage_store.c override these. */
-#ifndef ESP_PLATFORM
-static char s_host_key[USAGE_API_KEY_MAX + 1];
-static usage_snapshot_t s_host_cache;
-static int64_t s_host_fetched;
-static bool s_host_has_cache;
-
-__attribute__((weak)) esp_err_t usage_store_init(void) { return ESP_OK; }
-
-__attribute__((weak)) bool usage_store_has_key(const char *plan_id)
-{
-    (void)plan_id;
-    return s_host_key[0] != '\0';
-}
-
-__attribute__((weak)) esp_err_t usage_store_get_key(const char *plan_id, char *out, size_t cap)
-{
-    (void)plan_id;
-    if (!out || cap == 0) return ESP_ERR_INVALID_ARG;
-    if (!s_host_key[0]) {
-        out[0] = '\0';
-        return ESP_ERR_NOT_FOUND;
-    }
-    snprintf(out, cap, "%s", s_host_key);
-    return ESP_OK;
-}
-
-__attribute__((weak)) esp_err_t usage_store_set_key(const char *plan_id, const char *key, size_t len)
-{
-    (void)plan_id;
-    if (!key || len < USAGE_API_KEY_MIN || len > USAGE_API_KEY_MAX) return ESP_ERR_INVALID_ARG;
-    if (len >= sizeof(s_host_key)) return ESP_ERR_INVALID_SIZE;
-    memcpy(s_host_key, key, len);
-    s_host_key[len] = '\0';
-    return ESP_OK;
-}
-
-__attribute__((weak)) esp_err_t usage_store_clear_key(const char *plan_id)
-{
-    (void)plan_id;
-    plan_monitor_secure_zero(s_host_key, sizeof(s_host_key));
-    s_host_has_cache = false;
-    memset(&s_host_cache, 0, sizeof(s_host_cache));
-    return ESP_OK;
-}
-
-__attribute__((weak)) void usage_store_mask_key(const char *key, char *out, size_t cap)
-{
-    if (!out || cap == 0) return;
-    if (!key || !key[0]) {
-        snprintf(out, cap, "••••");
-        return;
-    }
-    size_t n = strlen(key);
-    if (n >= 4 && cap >= 17)
-        snprintf(out, cap, "••••%s", key + n - 4);
-    else
-        snprintf(out, cap, "••••");
-}
-
-__attribute__((weak)) esp_err_t usage_store_save_cache(const char *plan_id, const usage_snapshot_t *snap,
-                                                       int64_t fetched_unix)
-{
-    (void)plan_id;
-    if (!snap) return ESP_ERR_INVALID_ARG;
-    s_host_cache = *snap;
-    s_host_fetched = fetched_unix;
-    s_host_has_cache = true;
-    return ESP_OK;
-}
-
-__attribute__((weak)) esp_err_t usage_store_load_cache(const char *plan_id, usage_snapshot_t *out,
-                                                       int64_t *fetched_unix)
-{
-    (void)plan_id;
-    if (!out) return ESP_ERR_INVALID_ARG;
-    if (!s_host_has_cache) return ESP_ERR_NOT_FOUND;
-    *out = s_host_cache;
-    if (fetched_unix) *fetched_unix = s_host_fetched;
-    return ESP_OK;
-}
-
-__attribute__((weak)) esp_err_t usage_store_clear_cache(const char *plan_id)
-{
-    (void)plan_id;
-    s_host_has_cache = false;
-    memset(&s_host_cache, 0, sizeof(s_host_cache));
-    return ESP_OK;
-}
-#endif /* !ESP_PLATFORM */
+/* Host usage_store_* : simulator/host/host_usage_store.c (strong).
+ * Device: components/plan_monitor/src/usage_store.c (NVS). */
 
 static usage_window_t *win_at(usage_snapshot_t *s, int i)
 {
@@ -294,7 +205,7 @@ static void style_bar(lv_obj_t *bar)
 
 void ui_create_usage(void)
 {
-    /* Shell still needs K0: PAGE_USAGE → PAGE_PLANS (萨尼娅 key map). */
+    /* Shell K0: PAGE_USAGE → PAGE_PLANS (wired in ui_shell.c). */
     ui_page_header("OpenCode Go");
 
     const int margin = UI_MARGIN;
