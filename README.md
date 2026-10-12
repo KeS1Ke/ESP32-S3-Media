@@ -43,6 +43,7 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
+| 2 | [Wi-Fi provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | SoftAP + captive-portal web setup, keys, security, simulator commands |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
 Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera and the ES7210 microphone, neither of which is in the current boot chain. The chain covers the display, touch, accelerometer, SD card and speaker.

@@ -43,6 +43,7 @@ flowchart LR
 | 二级 | [媒体](docs/媒体.md) · [English](docs/en/media.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
 | 二级 | [器件](docs/器件.md) · [English](docs/en/components.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |
 | 二级 | [构建与素材](docs/构建与素材.md) · [English](docs/en/build-and-assets.md) | 芯片配置、分区、嵌入图片、许可、验收 |
+| 二级 | [Wi-Fi 配网](docs/配网.md) · [English](docs/en/provisioning.md) | 热点网页配网、按键、安全、模拟器命令 |
 | 二级 | [烧录与验收](docs/烧录与验收.md) · [English](docs/en/flashing-and-acceptance.md) | 首次烧录 / 擦除重烧 / 失败恢复 / 上电验收清单与记录模板（已实机验证 2026-10-07） |
 
 芯片和板卡手册放在本地工作区的 `instruction/`，属于参考资料，不随本仓库提交；其要点已整理进 [器件](docs/器件.md)。摄像头 GC0308 与麦克风 ES7210 的资料也在那里；当前启动链包含显示、触摸、加速度、存储卡和喇叭。

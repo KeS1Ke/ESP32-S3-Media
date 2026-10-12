@@ -92,3 +92,9 @@ truth for the artwork.
 
 The same generators are mirrored into `simulator/gen_assets.py` for the host build. Firmware docs:
 `docs/构建与素材.md`.
+
+## Wi-Fi provisioning libraries (linked, not bundled)
+
+- lwIP (via ESP-IDF `components/lwip`): BSD-3-Clause, Copyright (c) 2001, 2002 Swedish Institute of Computer Science. Used for the captive DNS socket and the network stack. Verified from `components/lwip/lwip/COPYING` in the local ESP-IDF.
+- QR Code generator by Project Nayuki, bundled in LVGL as `src/libs/qrcode/qrcodegen.c` and used through `lv_qrcode` (`CONFIG_LV_USE_QRCODE=y`): MIT License, Copyright (c) Project Nayuki. Verified from the file header.
+- `components/wifi/web/portal.html` is written for this project and loads no external CDN or fonts.

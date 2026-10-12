@@ -82,3 +82,9 @@
 就不需要署名，也没有许可文件适用；脚本本身即是该素材的权威来源。
 
 同一批生成器在宿主构建里镜像为 `simulator/gen_assets.py`。固件文档：`docs/构建与素材.md`。
+
+## Wi-Fi 配网用到的库（链接使用，不随仓库携带）
+
+- lwIP（经 ESP-IDF `components/lwip`）：BSD-3-Clause，Copyright (c) 2001, 2002 Swedish Institute of Computer Science。用于门户 DNS socket 与网络协议栈。已核对本地 ESP-IDF 的 `components/lwip/lwip/COPYING`。
+- Project Nayuki 的 QR Code generator，随 LVGL 携带于 `src/libs/qrcode/qrcodegen.c`，经 `lv_qrcode` 使用（`CONFIG_LV_USE_QRCODE=y`）：MIT 许可，Copyright (c) Project Nayuki。已核对文件头。
+- `components/wifi/web/portal.html` 为本项目自写，不引用外部 CDN 或字体。
