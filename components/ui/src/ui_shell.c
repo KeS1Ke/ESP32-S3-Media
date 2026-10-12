@@ -19,39 +19,11 @@ static const char *TAG = "box3_menu";
 #error "camera.h required (components/camera/include); 艾拉 owns the HAL"
 #endif
 
-/* Weak camera_* so the shell links before 雪莉's host_camera.c / 艾拉's stub
-   is in the simulator link line. A strong definition from those files wins.
-   MSVC has no __attribute__((weak)): omit stubs there (host_camera + ui_camera
-   supply the strong defs in build_sim.bat). */
-#if !defined(_MSC_VER)
-esp_err_t __attribute__((weak)) camera_open(void) { return ESP_ERR_NOT_SUPPORTED; }
-void __attribute__((weak)) camera_close(void) {}
-camera_state_t __attribute__((weak)) camera_state(void) { return CAMERA_STATE_NO_DEVICE; }
-esp_err_t __attribute__((weak)) camera_capture_still(camera_still_t *out, int timeout_ms)
-{
-    (void)timeout_ms;
-    if (out) {
-        out->data = NULL;
-        out->len = 0;
-        out->width = out->height = 0;
-        out->is_jpeg = false;
-    }
-    return ESP_ERR_NOT_SUPPORTED;
-}
-void __attribute__((weak)) camera_still_free(camera_still_t *still)
-{
-    if (!still) return;
-    free(still->data);
-    still->data = NULL;
-    still->len = 0;
-}
-
-/* 卢基尼 owns ui_camera.c. Weak defaults keep keys/open linking until it lands. */
-void __attribute__((weak)) ui_create_camera(void) {}
-void __attribute__((weak)) ui_camera_on_captured(void) {}
-void __attribute__((weak)) ui_camera_toggle_review(void) {}
-void __attribute__((weak)) ui_camera_cycle_fit(void) {}
-#endif /* !_MSC_VER */
+/* The camera HAL comes from components/camera (firmware) and simulator/host/host_camera.c
+   (simulator); ui_camera.c owns the page. GNU weak fallbacks used to live here, but a weak
+   definition already satisfies the reference, so the archive members with the real
+   implementations were never pulled in: the firmware linked the stubs and ui_camera.c was
+   dead code. They also do not compile under MSVC. */
 
 static bool s_camera_live;
 
