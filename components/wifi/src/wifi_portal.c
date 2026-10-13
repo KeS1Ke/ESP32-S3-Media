@@ -91,7 +91,8 @@ static esp_err_t h_scan(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_sendstr_chunk(req, "{\"aps\":[");
-    char line[128], esc[100];
+    /* A 32-byte SSID can expand to six JSON bytes per input byte. */
+    char line[256], esc[193];
     for (int i = 0; i < n; i++) {
         wifi_json_escape(aps[i].ssid, esc, sizeof(esc));
         snprintf(line, sizeof(line), "%s{\"ssid\":\"%s\",\"rssi\":%d,\"secure\":%u}",
