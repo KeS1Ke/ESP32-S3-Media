@@ -122,6 +122,7 @@ SIM_SRCS=(
   "$ROOT/components/ui/src/ui_gallery.c"
   "$ROOT/components/ui/src/ui_audio.c"
   "$ROOT/components/ui/src/ui_camera.c"
+  "$ROOT/components/media/src/camera_control.c"
   "$ROOT/components/ui/src/ui_settings.c"
   "$ROOT/components/ui/src/ui_shell.c"
   "$ROOT/components/media/src/picture.c"

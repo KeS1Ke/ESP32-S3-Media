@@ -88,3 +88,8 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 - `components/ui/src/ui_shell.c`
 - `components/media/src/capture.c`
 - `simulator/host/host_camera.c`
+
+
+## Task and frame ownership
+
+The UI copies preview pixels into its own buffer and immediately releases the HAL frame. Camera open/close and capture/save are commands consumed by the media task. Capture completion is a snapshot (`media_camera_info`); successful saves append the new picture to the catalog. SCCB transactions use the board I2C lock through linker wrappers. Settings are part of Home; the menu has Home/Gallery/Audio/Camera. Page ids 0..5 remain stable.

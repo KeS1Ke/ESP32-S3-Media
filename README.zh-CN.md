@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，五个图标分别打开 Home、Gallery、Audio、Camera、Settings（板载 GC0308 实时预览，拍照存 `/sdcard/DCIM`；尚未上真机验收，见 [摄像头](docs/摄像头.md)）。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，五个图标分别打开 Home、Gallery、Audio、Camera（板载 GC0308 实时预览，拍照存 `/sdcard/DCIM`；尚未上真机验收，见 [摄像头](docs/摄像头.md)）。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
 
 | Audio（CD 唱片播放器） | 主菜单 | Gallery |
 | --- | --- | --- |

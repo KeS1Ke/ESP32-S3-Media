@@ -716,6 +716,11 @@ static void take_audio_cmd(void)
 
 /* ------------------------------------------------------------------ thread */
 
+void media_camera_control_init(void);
+void media_camera_control_poll(bool sd_ready);
+void media_capture_catalog_changed(const char *path) { (void)path; rescan(); }
+bool media_ready(void) { return InterlockedCompareExchange(&s_run, 1, 1) != 0; }
+
 static DWORD WINAPI media_proc(LPVOID param)
 {
     (void)param;
@@ -725,6 +730,7 @@ static DWORD WINAPI media_proc(LPVOID param)
     int last_audio_index = -1;
 
     while (InterlockedCompareExchange(&s_run, 1, 1)) {
+        media_camera_control_poll(media_sd_ready());
         const int64_t now = esp_timer_get_time();
 
         if (now - last_scan >= 1000000) {
@@ -776,6 +782,7 @@ static DWORD WINAPI media_proc(LPVOID param)
 
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
+    media_camera_control_init();
     (void)bus;
     (void)aw;
     InitializeCriticalSection(&s_lock);
@@ -818,8 +825,8 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 
 bool media_sd_ready(void) { return InterlockedCompareExchange(&s_sd_ready, 0, 0) != 0; }
 
-/* The speaker is part of "can this play at all", which is what the settings page and
-   the frame header read. */
+/* The speaker is part of "can this play at all", which is what the Home status
+   board (Plan A: Settings merged in) and the frame header read. */
 bool media_audio_hw_ready(void) { return audio_hw_ok(); }
 
 void media_sd_summary(char *buffer, size_t length)

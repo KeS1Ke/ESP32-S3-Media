@@ -19,8 +19,8 @@
  *   PWDN is not routed: both -1.
  * - SCCB reuses the I2C0 master bus already created by components/board
  *   (pin_sccb_sda = -1 + sccb_i2c_port = 0, needs CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW).
- *   GC0308 answers at 0x21. Note: SCCB transfers do not take board_i2c_lock(); the
- *   i2c_master driver serialises single transactions.
+ *   GC0308 answers at 0x21. SCCB transfers take board_i2c_lock() through camera_sccb.c
+ *   linker wrappers, preserving other devices' multi-transfer sequences.
  * - The 2.8 V rail (AW9523 P1_6) is switched on by board_io_init() and never off.
  * - The sensor runs QVGA RGB565, which is exactly CAMERA_FRAME_W x H. esp32-camera
  *   delivers RGB565 big-endian; the worker byte-swaps into a little-endian double
@@ -305,8 +305,21 @@ void camera_close(void)
         set_state(CAMERA_STATE_CLOSED);
         return;
     }
+    /* Prevent new grabs and wait for a current short pixel copy to release.
+       A timeout keeps buffers alive, never frees a consumer-owned frame. */
+    TickType_t start = xTaskGetTickCount();
+    while (true) {
+        portENTER_CRITICAL(&s_lock);
+        bool held = s_held >= 0;
+        portEXIT_CRITICAL(&s_lock);
+        if (!held) break;
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(CAMERA_CLOSE_WAIT_MS)) {
+            set_state(CAMERA_STATE_ERROR);
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
     portENTER_CRITICAL(&s_lock);
-    s_held = -1;
     s_ready = -1;
     s_fps_x10 = 0;
     portEXIT_CRITICAL(&s_lock);
@@ -341,7 +354,7 @@ bool camera_grab(camera_frame_t *out, uint32_t last_seq)
     }
     portENTER_CRITICAL(&s_lock);
     int idx = s_ready;
-    if (s_held >= 0 || idx < 0 || !s_slot[idx].pixels || s_slot[idx].seq <= last_seq) {
+    if (s_stop || s_state != CAMERA_STATE_STREAMING || s_held >= 0 || idx < 0 || !s_slot[idx].pixels || s_slot[idx].seq <= last_seq) {
         portEXIT_CRITICAL(&s_lock);
         return false;
     }

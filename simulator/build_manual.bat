@@ -50,6 +50,7 @@ cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^
    "%ROOT%\components\ui\src\ui_camera.c" "%ROOT%\components\ui\src\ui_settings.c" ^
+   "%ROOT%\components\media\src\camera_control.c" ^
    "%ROOT%\components\ui\src\ui_shell.c" ^
    "%ROOT%\components\media\src\picture.c" "%ROOT%\components\media\src\text_draw.c" ^
    "%ROOT%\components\media\src\audio_dec.c" ^

@@ -29,6 +29,8 @@ static lv_image_dsc_t s_review_dsc;
 static camera_frame_t s_held;
 static bool s_have_held;
 static uint32_t s_last_seq;
+static uint32_t s_capture_seq;
+static uint16_t *s_frame_copy;
 static int s_shot_count;
 static int64_t s_flash_until_us;
 static bool s_fill_mode; /* false = letterbox/fit, true = crop/fill */
@@ -46,18 +48,6 @@ static size_t s_xform_cap; /* pixels */
 static lv_obj_t *s_btn_mirror;
 static lv_obj_t *s_btn_flip;
 static lv_obj_t *s_btn_rotate;
-
-static void release_held(void)
-{
-    if (!s_have_held) return;
-    s_have_held = false;
-    /* Shell may camera_close() before recreate; the held buffer is then invalid.
-       Only release while the backend is still live. */
-    const camera_state_t st = camera_state();
-    if (st == CAMERA_STATE_STREAMING || st == CAMERA_STATE_OPENING) {
-        camera_release(&s_held);
-    }
-}
 
 static void apply_preview_scale(void)
 {
@@ -146,7 +136,6 @@ static const uint16_t *transform_frame(const camera_frame_t *f, int *out_w, int 
 {
     *out_w = f->width;
     *out_h = f->height;
-    if (!s_mirror && !s_flip && !s_rotate) return NULL;
     const size_t n = (size_t)f->width * (size_t)f->height;
     if (!s_xform_buf || s_xform_cap < n) {
         free(s_xform_buf);
@@ -211,6 +200,18 @@ static void camera_tick(lv_timer_t *timer)
     (void)timer;
     if (ui_page != PAGE_CAMERA) return;
 
+    media_camera_info_t capture;
+    media_camera_info(&capture);
+    if (capture.seq != s_capture_seq) {
+        s_capture_seq = capture.seq;
+        if (capture.error == ESP_OK) {
+            ui_camera_on_captured();
+            s_shot_count = capture.count;
+            refresh_shot_label();
+        } else {
+            ESP_LOGW(TAG, "Capture failed: %s", esp_err_to_name(capture.error));
+        }
+    }
     const int64_t now = esp_timer_get_time();
     if (s_flash && s_flash_until_us > 0) {
         if (now >= s_flash_until_us) {
@@ -230,7 +231,7 @@ static void camera_tick(lv_timer_t *timer)
     }
 
     if (state != CAMERA_STATE_STREAMING) {
-        release_held();
+        s_have_held = false;
         return;
     }
 
@@ -241,7 +242,18 @@ static void camera_tick(lv_timer_t *timer)
         return;
     }
 
-    release_held();
+    if (!s_frame_copy) {
+        s_frame_copy = heap_caps_malloc(CAMERA_FRAME_W * CAMERA_FRAME_H * 2,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_frame_copy) s_frame_copy = malloc(CAMERA_FRAME_W * CAMERA_FRAME_H * 2);
+    }
+    if (!s_frame_copy || frame.width != CAMERA_FRAME_W || frame.height != CAMERA_FRAME_H) {
+        camera_release(&frame);
+        return;
+    }
+    memcpy(s_frame_copy, frame.pixels, CAMERA_FRAME_W * CAMERA_FRAME_H * 2);
+    camera_release(&frame);
+    frame.pixels = s_frame_copy;
     s_held = frame;
     s_have_held = true;
     s_last_seq = frame.seq;
@@ -367,7 +379,7 @@ void ui_create_camera(void)
         lv_timer_delete(ui_camera_timer);
         ui_camera_timer = NULL;
     }
-    release_held();
+    s_have_held = false;
     s_last_seq = 0;
     s_preview = NULL;
     s_overlay = NULL;

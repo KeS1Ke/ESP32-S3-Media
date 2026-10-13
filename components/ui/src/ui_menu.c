@@ -5,9 +5,9 @@
 static const char *TAG = "box3_menu";
 
 /* Explicit index -> page table, so the click handlers and the button layout
-   cannot drift apart. Order: Home, Gallery, Audio, Camera, Settings. */
-static const ui_page_t menu_pages[5] = {
-    PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_CAMERA, PAGE_SETTINGS,
+   cannot drift apart. Order: Home, Gallery, Audio, Camera. */
+static const ui_page_t menu_pages[4] = {
+    PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_CAMERA,
 };
 _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
                "menu_pages must match the button count");
@@ -18,14 +18,13 @@ _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_butt
    EMBED_FILES. The picture *is* the button: ui_create_menu() keeps the button
    itself transparent. The descriptors are static because lv_image_set_src()
    keeps the pointer. */
-static const uint8_t *const menu_icon_blobs[5] = {
+static const uint8_t *const menu_icon_blobs[4] = {
     _binary_icon_home_rgb565a8_start,
     _binary_icon_gallery_rgb565a8_start,
     _binary_icon_audio_rgb565a8_start,
     _binary_icon_camera_rgb565a8_start,
-    _binary_icon_settings_rgb565a8_start,
 };
-static lv_image_dsc_t menu_icon_dsc[5];
+static lv_image_dsc_t menu_icon_dsc[4];
 
 /* Icon tiles stay transparent; press dims slightly (no transform — host LVGL). */
 static const lv_style_prop_t menu_press_props[] = {LV_STYLE_OPA, LV_STYLE_PROP_INV};
@@ -64,14 +63,12 @@ void ui_create_menu(void)
 
     /* Landscape 3+2: top row of three, bottom row of two (BOTTOM_MID offsets).
        Portrait 2×3: two columns, three rows inside a taller dock. */
-    static const int land_xy[5][2] = {
-        {-96, -82}, {0, -82}, {96, -82}, {-48, -12}, {48, -12},
-    };
+    static const int x_offsets[4] = {-111, -37, 37, 111};
     const bool portrait = ui_screen_h > ui_screen_w;
     lv_obj_t *parent = screen;
     if (portrait) {
         lv_obj_t *dock = lv_obj_create(screen);
-        lv_obj_set_size(dock, 196, 248);
+        lv_obj_set_size(dock, 196, 160);
         lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -8);
         lv_obj_set_style_radius(dock, 24, 0);
         lv_obj_set_style_bg_color(dock, lv_color_hex(UI_MENU_DOCK_BG), 0);
@@ -84,19 +81,12 @@ void ui_create_menu(void)
         lv_obj_clear_flag(dock, LV_OBJ_FLAG_SCROLLABLE);
         parent = dock;
     }
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
         lv_obj_t *button = lv_button_create(parent);
         ui_menu_buttons[i] = button;
         lv_obj_set_size(button, portrait ? 74 : 66, portrait ? 74 : 66);
-        if (portrait) {
-            const int col = i % 2;
-            const int row = i / 2;
-            const int x = (i == 4) ? 0 : (col ? 41 : -41); /* centre the lone 5th */
-            const int y = (row - 1) * 72;
-            lv_obj_align(button, LV_ALIGN_CENTER, x, y);
-        } else {
-            lv_obj_align(button, LV_ALIGN_BOTTOM_MID, land_xy[i][0], land_xy[i][1]);
-        }
+        if (portrait) lv_obj_align(button, LV_ALIGN_CENTER, (i % 2 ? 41 : -41), (i / 2 ? 38 : -38));
+        else lv_obj_align(button, LV_ALIGN_BOTTOM_MID, x_offsets[i], -12);
         /* The button is the touch target only: background, border and shadow all
            stay off so the tile picture is the entire visual. */
         lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);

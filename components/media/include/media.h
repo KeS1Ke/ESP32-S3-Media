@@ -122,3 +122,17 @@ typedef struct {
 
 esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t path_out_len);
 int media_capture_count(void);
+
+/* UI-safe commands; the media task owns camera lifecycle, JPEG and SD access.
+   Capture accepts one request at a time. Poll seq for completion; no LVGL from
+   the worker. Pixel ownership remains camera.h's grab/release contract. */
+typedef struct {
+    uint32_t seq;
+    bool busy;
+    esp_err_t error;
+    int count;
+    char path[96];
+} media_camera_info_t;
+void media_camera_visible(bool visible);
+esp_err_t media_camera_capture(void);
+void media_camera_info(media_camera_info_t *out);

@@ -50,6 +50,37 @@ static void home_refresh(lv_timer_t *timer)
     }
 }
 
+static void switch_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+    ui_auto_rotate = lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    ESP_LOGI(TAG, "Auto rotate %s", ui_auto_rotate ? "enabled" : "disabled");
+}
+
+static void accent_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    ui_accent_cyan = !ui_accent_cyan;
+    ESP_LOGI(TAG, "Accent changed to %s", ui_accent_cyan ? "cool" : "warm");
+    ui_rebuild_requested = true;
+}
+
+static void style_switch(lv_obj_t *sw)
+{
+    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(sw, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_grad_dir(sw, LV_GRAD_DIR_NONE, LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(UI_PANEL), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_shadow_width(sw, 0, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sw, -4, LV_PART_KNOB);
+}
+
 void ui_create_home(void)
 {
     if (ui_home_timer) {
@@ -59,47 +90,142 @@ void ui_create_home(void)
     ui_page_header("Home");
 
     const int margin = UI_MARGIN;
-    const int top = UI_HEADER_H + 4;
     const int content_w = ui_screen_w - 2 * margin;
     const bool portrait = ui_screen_h > ui_screen_w;
+    const bool sensor = board_accel_ready();
 
-    /* Hero: one dominant status (display orientation), not four equal cards. */
-    const int hero_h = portrait ? 72 : 64;
-    lv_obj_t *hero = ui_card(ui_root, content_w, hero_h);
-    lv_obj_set_pos(hero, margin, top);
-    lv_obj_set_style_pad_all(hero, 10, 0);
+    /* Compact metrics so portrait (320) fits without clipping; landscape may
+       scroll a few pixels. Content lives in a scroller below the header. */
+    const int hero_h = portrait ? 48 : 40;
+    const int stat_h = portrait ? 30 : 24;
+    const int set_h = portrait ? 36 : 30;
+    const int gap = portrait ? 6 : 4;
+    const int device_h = 36;
+
+    const int body_h = ui_screen_h - UI_HEADER_H;
+    lv_obj_t *body = lv_obj_create(ui_root);
+    lv_obj_set_pos(body, 0, UI_HEADER_H);
+    lv_obj_set_size(body, ui_screen_w, body_h);
+    lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(body, 0, 0);
+    lv_obj_set_style_pad_all(body, 0, 0);
+    lv_obj_set_style_radius(body, 0, 0);
+    lv_obj_set_scroll_dir(body, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+
+    int y = 4;
+
+    /* 1. Status: Display hero + Sensor / Uptime / Storage */
+    lv_obj_t *hero = ui_card(body, content_w, hero_h);
+    lv_obj_set_pos(hero, margin, y);
+    lv_obj_set_style_pad_all(hero, portrait ? 8 : 6, 0);
 
     ui_home_titles[0] = ui_label(hero, "Display", 14, UI_TEXT_MUTED);
-    lv_obj_align(ui_home_titles[0], LV_ALIGN_TOP_LEFT, 0, 0);
-    ui_home_labels[0] = ui_label(hero, "...", 30, UI_TEXT);
-    lv_obj_align(ui_home_labels[0], LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_align(ui_home_titles[0], LV_ALIGN_LEFT_MID, 0, 0);
+    /* A compact card is one row: two stacked font lines do not fit its
+       padded height, especially with the portrait 32px value font. */
+    ui_home_labels[0] = ui_label(hero, "...", 14, UI_TEXT);
+    lv_obj_set_size(ui_home_labels[0], content_w - (portrait ? 16 : 12) - 70,
+                    lv_font_montserrat_14.line_height);
+    lv_label_set_long_mode(ui_home_labels[0], LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(ui_home_labels[0], LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(ui_home_labels[0], LV_ALIGN_RIGHT_MID, 0, 0);
     ui_entrance(hero, 0, 40);
+    y += hero_h + gap;
 
-    /* Compact list of remaining stats with hairline dividers. */
-    const int list_top = top + hero_h + 10;
-    const int row_h = portrait ? 40 : 36;
     const char *placeholders[3] = {"Sensor", "Uptime", "Storage"};
     for (int i = 0; i < 3; ++i) {
         const int idx = i + 1;
-        const int y = list_top + i * row_h;
+        const int row_y = y + i * stat_h;
 
         if (i > 0) {
-            lv_obj_t *div = ui_hairline(ui_root, content_w);
-            lv_obj_set_pos(div, margin, y);
+            lv_obj_t *div = ui_hairline(body, content_w);
+            lv_obj_set_pos(div, margin, row_y);
         }
 
-        ui_home_titles[idx] = ui_label(ui_root, placeholders[i], 14, UI_TEXT_MUTED);
-        lv_obj_align(ui_home_titles[idx], LV_ALIGN_TOP_LEFT, margin, y + 8);
+        ui_home_titles[idx] = ui_label(body, placeholders[i], 14, UI_TEXT_MUTED);
+        lv_obj_align(ui_home_titles[idx], LV_ALIGN_TOP_LEFT, margin, row_y + (stat_h - 14) / 2);
 
-        ui_home_labels[idx] = ui_label(ui_root, "...", 14, UI_TEXT);
-        lv_obj_set_width(ui_home_labels[idx], content_w * 3 / 5);
+        ui_home_labels[idx] = ui_label(body, "...", 14, UI_TEXT);
+        lv_obj_set_size(ui_home_labels[idx], content_w * 3 / 5,
+                        lv_font_montserrat_14.line_height);
         lv_label_set_long_mode(ui_home_labels[idx], LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(ui_home_labels[idx], LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_align(ui_home_labels[idx], LV_ALIGN_TOP_RIGHT, -margin, y + 8);
+        lv_obj_align(ui_home_labels[idx], LV_ALIGN_TOP_RIGHT, -margin, row_y + (stat_h - 14) / 2);
 
         ui_entrance(ui_home_titles[idx], 0, 60 + i * 30);
         ui_entrance(ui_home_labels[idx], 0, 70 + i * 30);
     }
+    y += 3 * stat_h + gap;
+
+    /* 2. Settings controls (from former Settings page; no Wi-Fi › yet) */
+    {
+        lv_obj_t *div = ui_hairline(body, content_w);
+        lv_obj_set_pos(div, margin, y);
+    }
+
+    lv_obj_t *t0 = ui_label(body, "Auto rotate", 14, UI_TEXT);
+    lv_obj_align(t0, LV_ALIGN_TOP_LEFT, margin, y + (portrait ? 4 : 2));
+    lv_obj_t *n0 = ui_label(body, sensor ? "Tilt to flip" : "Sensor offline", 14,
+                            sensor ? UI_TEXT_MUTED : UI_TEXT_DIM);
+    if (portrait) {
+        lv_obj_align(n0, LV_ALIGN_TOP_LEFT, margin, y + 18);
+    } else {
+        /* Landscape: keep one line — note sits right of the title. */
+        lv_obj_align(n0, LV_ALIGN_TOP_LEFT, margin + 96, y + (set_h - 14) / 2);
+    }
+
+    ui_settings_auto_switch = lv_switch_create(body);
+    lv_obj_set_size(ui_settings_auto_switch, 48, 26);
+    lv_obj_align(ui_settings_auto_switch, LV_ALIGN_TOP_RIGHT, -margin, y + (set_h - 26) / 2);
+    style_switch(ui_settings_auto_switch);
+    if (ui_auto_rotate) lv_obj_add_state(ui_settings_auto_switch, LV_STATE_CHECKED);
+    if (!sensor) lv_obj_add_state(ui_settings_auto_switch, LV_STATE_DISABLED);
+    lv_obj_add_event_cb(ui_settings_auto_switch, switch_event, LV_EVENT_VALUE_CHANGED, NULL);
+    y += set_h;
+
+    {
+        lv_obj_t *div = ui_hairline(body, content_w);
+        lv_obj_set_pos(div, margin, y);
+    }
+
+    lv_obj_t *t1 = ui_label(body, "Accent", 14, UI_TEXT);
+    lv_obj_align(t1, LV_ALIGN_TOP_LEFT, margin, y + (portrait ? 4 : 2));
+    lv_obj_t *n1 = ui_label(body, "Paper tint", 14, UI_TEXT_MUTED);
+    if (portrait) {
+        lv_obj_align(n1, LV_ALIGN_TOP_LEFT, margin, y + 18);
+    } else {
+        lv_obj_align(n1, LV_ALIGN_TOP_LEFT, margin + 64, y + (set_h - 14) / 2);
+    }
+
+    lv_obj_t *accent_button = ui_button_primary(body, ui_accent_cyan ? "Cool" : "Warm", 64, 28);
+    lv_obj_align(accent_button, LV_ALIGN_TOP_RIGHT, -margin, y + (set_h - 28) / 2);
+    lv_obj_add_event_cb(accent_button, accent_event, LV_EVENT_CLICKED, NULL);
+    y += set_h + gap;
+
+    /* 3. Device info at the bottom of the content */
+    {
+        lv_obj_t *rule = ui_hairline(body, content_w);
+        lv_obj_set_pos(rule, margin, y + 4);
+    }
+    lv_obj_t *device = ui_label(body, "BOX3 / ST7789 / CHSC5432", 14, UI_TEXT_MUTED);
+    lv_obj_align(device, LV_ALIGN_TOP_MID, 0, y + 12);
+    y += device_h;
+
+    /* Give the scroller an explicit content height so short screens can scroll. */
+    lv_obj_t *pad = lv_obj_create(body);
+    lv_obj_set_size(pad, 1, 1);
+    lv_obj_set_pos(pad, 0, y);
+    lv_obj_set_style_bg_opa(pad, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(pad, 0, 0);
+    lv_obj_clear_flag(pad, LV_OBJ_FLAG_CLICKABLE);
+
+    ui_entrance(t0, 0, 100);
+    ui_entrance(ui_settings_auto_switch, 0, 110);
+    ui_entrance(t1, 0, 130);
+    ui_entrance(accent_button, 0, 140);
+    ui_entrance(device, 0, 160);
 
     home_refresh(NULL);
     ui_home_timer = lv_timer_create(home_refresh, 1000, NULL);

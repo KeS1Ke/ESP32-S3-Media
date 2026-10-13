@@ -25,25 +25,9 @@ static const char *TAG = "box3_menu";
    implementations were never pulled in: the firmware linked the stubs and ui_camera.c was
    dead code. They also do not compile under MSVC. */
 
-static bool s_camera_live;
-
 static void keys_camera_capture(void)
 {
-    camera_still_t still = {0};
-    esp_err_t err = camera_capture_still(&still, 2000);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "camera capture failed: %s", esp_err_to_name(err));
-        return;
-    }
-    char path[96];
-    err = media_capture_save(&still, path, sizeof(path));
-    camera_still_free(&still);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "DCIM save failed: %s", esp_err_to_name(err));
-        return;
-    }
-    ESP_LOGI(TAG, "Camera K0: saved %s (count=%d)", path, media_capture_count());
-    ui_camera_on_captured();
+    if (media_camera_capture() != ESP_OK) ESP_LOGW(TAG, "Camera capture request rejected");
 }
 
 static const char *orientation_name(board_orient_t orientation)
@@ -253,12 +237,8 @@ void ui_show_page(void)
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
-    /* Close the camera backend whenever we leave PAGE_CAMERA. 卢基尼 owns the
-       create dispatch; this is only the visibility/lifecycle hook. */
-    if (s_camera_live && ui_page != PAGE_CAMERA) {
-        camera_close();
-        s_camera_live = false;
-    }
+    if (ui_page == PAGE_SETTINGS) ui_page = PAGE_HOME;
+    media_camera_visible(ui_page == PAGE_CAMERA);
     if (ui_page != PAGE_GALLERY) media_view_halt();
     /* The Audio marquee only runs while its page is on screen; opening it also
        restarts the line, so the name is readable from the first character. */
@@ -289,16 +269,7 @@ void ui_show_page(void)
     lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
     /* 卢基尼 owns the create dispatch (incl. PAGE_CAMERA → ui_create_camera). */
     ui_create_for_page(ui_page);
-    /* Visibility hook: open the backend whenever PAGE_CAMERA is showing. */
-    if (ui_page == PAGE_CAMERA && !s_camera_live) {
-        esp_err_t cam_err = camera_open();
-        /* OPENING / STREAMING / NO_DEVICE all count as "live" so close() runs on leave. */
-        if (cam_err == ESP_OK || camera_state() != CAMERA_STATE_CLOSED) {
-            s_camera_live = true;
-        } else {
-            ESP_LOGW(TAG, "camera_open: %s", esp_err_to_name(cam_err));
-        }
-    }
+
 }
 
 static bool orientation_apply(board_orient_t next)
@@ -339,7 +310,7 @@ static void apply_pending(void)
 
 static void accel_changed(void)
 {
-    if (ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
 }
 
 static void lvgl_task(void *arg)

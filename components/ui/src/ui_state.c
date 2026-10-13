@@ -1,8 +1,8 @@
 #include "ui_priv.h"
 
 lv_display_t *ui_display;
-lv_obj_t *ui_menu_buttons[5];
-lv_obj_t *ui_menu_icons[5];
+lv_obj_t *ui_menu_buttons[4];
+lv_obj_t *ui_menu_icons[4];
 board_orient_t ui_orientation = BOARD_ORIENT_LANDSCAPE;
 int ui_screen_w = BOARD_LCD_WIDTH;
 int ui_screen_h = BOARD_LCD_HEIGHT;

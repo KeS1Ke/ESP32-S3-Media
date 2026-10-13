@@ -353,7 +353,7 @@ bool camera_grab(camera_frame_t *out, uint32_t last_seq)
     if (!out) return false;
     cam_ensure_lock();
     EnterCriticalSection(&s_lock);
-    if (s_front < 0 || s_seq <= last_seq) {
+    if (s_held >= 0 || s_front < 0 || s_seq <= last_seq) {
         LeaveCriticalSection(&s_lock);
         return false;
     }

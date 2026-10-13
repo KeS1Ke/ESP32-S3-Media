@@ -32,8 +32,8 @@ PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings", 5: "came
 
 # Landscape 5-icon menu (ui_menu.c land_xy): Camera is index 3 → BOTTOM_MID (-48,-12),
 # 66×66 tile → centre ≈ (112, 195) on 320×240.
-CAM_ICON = (112, 195)
-GALLERY_ICON = (160, 125)  # index 1 top-middle
+CAM_ICON = (271, 195)
+GALLERY_ICON = (123, 195)  # index 1 top-middle
 
 # Pattern bars at seq scroll 0 (host_camera.c). After scale/header, sample mid-stage.
 # RGB565 LE → approximate RGB for comparison.

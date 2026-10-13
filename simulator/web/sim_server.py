@@ -51,6 +51,7 @@ DRAIN_MAX_BYTES = 1 << 20  # 超过这个量级的请求体就不读了，直接
 MAX_DIM = 4096  # 尺寸合理性上限，防止畸形头导致天量分配
 
 # PROTOCOL §1：id → 名字。/state 用这些名字，未知取值给 "unknown"。
+# PAGE_SETTINGS=4 枚举保留；壳层重定向到 Home，主菜单 3 格无 Settings 图标。
 PAGE_NAMES = ("menu", "home", "gallery", "audio", "settings")
 ORIENT_NAMES = ("landscape", "portrait", "landscape_flipped", "portrait_flipped")
 MODE_NAMES = ("pics", "video", "text")

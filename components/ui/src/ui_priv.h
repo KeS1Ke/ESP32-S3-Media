@@ -75,8 +75,8 @@ typedef enum {
 #define UI_AUDIO_REFRESH_MS 40
 
 extern lv_display_t *ui_display;
-extern lv_obj_t *ui_menu_buttons[5];
-extern lv_obj_t *ui_menu_icons[5];
+extern lv_obj_t *ui_menu_buttons[4];
+extern lv_obj_t *ui_menu_icons[4];
 extern board_orient_t ui_orientation;
 extern int ui_screen_w;
 extern int ui_screen_h;
