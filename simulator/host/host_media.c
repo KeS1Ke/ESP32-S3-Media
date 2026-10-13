@@ -19,6 +19,9 @@
 #include "esp_timer.h"
 #include "sim_vfs.h"
 
+#include <errno.h>
+#include <sys/stat.h>
+
 #define SIM_MAX_ITEMS 64
 #define SIM_PATH_LEN 320
 #define SIM_NAME_LEN 128
@@ -206,8 +209,19 @@ static void rescan(void)
     EnterCriticalSection(&s_lock);
     s_pic_n = s_video_n = s_text_n = s_music_n = 0;
     LeaveCriticalSection(&s_lock);
+    /* Ensure DCIM exists so captures and the picture scan share one root. */
+    {
+        char dcim[SIM_PATH_LEN];
+        snprintf(dcim, sizeof(dcim), "%s/DCIM", sim_vfs_root());
+#ifdef _WIN32
+        CreateDirectoryA(dcim, NULL);
+#else
+        mkdir(dcim, 0775);
+#endif
+    }
     scan_dir("");
     scan_dir("PICTURE");
+    scan_dir("DCIM"); /* camera captures; second picture root */
     scan_dir("VIDEO");
     scan_dir("TEXT");
     scan_dir("MUSIC");
@@ -702,6 +716,11 @@ static void take_audio_cmd(void)
 
 /* ------------------------------------------------------------------ thread */
 
+void media_camera_control_init(void);
+void media_camera_control_poll(bool sd_ready);
+void media_capture_catalog_changed(const char *path) { (void)path; rescan(); }
+bool media_ready(void) { return InterlockedCompareExchange(&s_run, 1, 1) != 0; }
+
 static DWORD WINAPI media_proc(LPVOID param)
 {
     (void)param;
@@ -711,6 +730,7 @@ static DWORD WINAPI media_proc(LPVOID param)
     int last_audio_index = -1;
 
     while (InterlockedCompareExchange(&s_run, 1, 1)) {
+        media_camera_control_poll(media_sd_ready());
         const int64_t now = esp_timer_get_time();
 
         if (now - last_scan >= 1000000) {
@@ -762,6 +782,7 @@ static DWORD WINAPI media_proc(LPVOID param)
 
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
+    media_camera_control_init();
     (void)bus;
     (void)aw;
     InitializeCriticalSection(&s_lock);
@@ -804,8 +825,8 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 
 bool media_sd_ready(void) { return InterlockedCompareExchange(&s_sd_ready, 0, 0) != 0; }
 
-/* The speaker is part of "can this play at all", which is what the settings page and
-   the frame header read. */
+/* The speaker is part of "can this play at all", which is what the Home status
+   board (Plan A: Settings merged in) and the frame header read. */
 bool media_audio_hw_ready(void) { return audio_hw_ok(); }
 
 void media_sd_summary(char *buffer, size_t length)
@@ -1032,3 +1053,164 @@ void media_decode_progress(int percent) { InterlockedExchange(&s_progress, perce
 bool media_should_yield(void) { return false; }
 
 void media_idle_slice(void) {}
+
+
+/* ---- Camera capture → /sdcard/DCIM (萨尼娅; host twin of capture.c) -------- */
+
+#ifdef _WIN32
+#include <direct.h>
+#define host_mkdir(path) _mkdir(path)
+#else
+#define host_mkdir(path) mkdir((path), 0775)
+#endif
+
+#define CAPTURE_DIR "/sdcard/DCIM"
+#define CAPTURE_PREFIX "IMG_"
+
+static int host_parse_img_number(const char *name)
+{
+    if (host_strncasecmp(name, CAPTURE_PREFIX, 4) != 0) return -1;
+    const char *p = name + 4;
+    int n = 0;
+    int digits = 0;
+    while (digits < 4 && p[digits] >= '0' && p[digits] <= '9') {
+        n = n * 10 + (p[digits] - '0');
+        ++digits;
+    }
+    if (digits != 4 || p[digits] != '.') return -1;
+    const char *ext = p + digits + 1;
+    if (host_strcasecmp(ext, "jpg") != 0 && host_strcasecmp(ext, "jpeg") != 0 &&
+        host_strcasecmp(ext, "bmp") != 0) {
+        return -1;
+    }
+    return n;
+}
+
+static void host_ensure_dcim(void)
+{
+    char host_path[SIM_PATH_LEN];
+    snprintf(host_path, sizeof(host_path), "%s/DCIM", sim_vfs_root());
+#ifdef _WIN32
+    CreateDirectoryA(host_path, NULL);
+#else
+    if (host_mkdir(host_path) != 0 && errno != EEXIST) {
+        printf("W (box3_media) mkdir %s failed: errno=%d\n", host_path, errno);
+    }
+#endif
+}
+
+static int host_next_img_number(void)
+{
+    host_ensure_dcim();
+    char search[SIM_PATH_LEN + 8];
+    snprintf(search, sizeof(search), "%s/DCIM/*", sim_vfs_root());
+    WIN32_FIND_DATAA found;
+    HANDLE h = FindFirstFileA(search, &found);
+    int max_n = 0;
+    if (h == INVALID_HANDLE_VALUE) return 1;
+    do {
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        int n = host_parse_img_number(found.cFileName);
+        if (n > max_n) max_n = n;
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+    if (max_n >= 9999) return 9999;
+    return max_n + 1;
+}
+
+/* stb_image_write v1.16 (public domain / MIT, vendored in simulator/host). Host
+   twin of the target's fmt2jpg path: RGB565 LE -> RGB888 -> baseline JPEG q80. */
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#define STBI_WRITE_NO_STDIO
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "stb_image_write.h"
+#pragma GCC diagnostic pop
+
+#define CAPTURE_JPEG_QUALITY 80
+
+static void host_jpeg_sink(void *ctx, void *data, int size)
+{
+    FILE *fp = (FILE *)ctx;
+    if (size > 0 && fwrite(data, 1, (size_t)size, fp) != (size_t)size) {
+        /* ferror() is checked by the caller. */
+    }
+}
+
+static esp_err_t host_write_jpeg_rgb565(const char *vpath, const uint16_t *pixels, int width, int height)
+{
+    if (!pixels || width <= 0 || height <= 0) return ESP_ERR_INVALID_ARG;
+    const size_t count = (size_t)width * (size_t)height;
+    uint8_t *rgb = (uint8_t *)malloc(count * 3);
+    if (!rgb) return ESP_ERR_NO_MEM;
+    for (size_t i = 0; i < count; ++i) {
+        const uint16_t pix = pixels[i];
+        const int r = (pix >> 11) & 0x1f, g = (pix >> 5) & 0x3f, b = pix & 0x1f;
+        rgb[i * 3 + 0] = (uint8_t)((r * 255) / 31);
+        rgb[i * 3 + 1] = (uint8_t)((g * 255) / 63);
+        rgb[i * 3 + 2] = (uint8_t)((b * 255) / 31);
+    }
+    FILE *fp = fopen(vpath, "wb");
+    if (!fp) {
+        free(rgb);
+        printf("W (box3_media) open %s failed: errno=%d\n", vpath, errno);
+        return ESP_FAIL;
+    }
+    const int ok = stbi_write_jpg_to_func(host_jpeg_sink, fp, width, height, 3, rgb, CAPTURE_JPEG_QUALITY);
+    const int ferr = ferror(fp);
+    fclose(fp);
+    free(rgb);
+    if (!ok || ferr) {
+        remove(vpath);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t path_out_len)
+{
+    if (!still || !still->data || still->len == 0) return ESP_ERR_INVALID_ARG;
+    host_ensure_dcim();
+    const int num = host_next_img_number();
+    char path[96];
+    esp_err_t err;
+
+    snprintf(path, sizeof(path), "%s/%s%04d.JPG", CAPTURE_DIR, CAPTURE_PREFIX, num);
+    if (still->is_jpeg) {
+        FILE *fp = fopen(path, "wb");
+        if (!fp) return ESP_FAIL;
+        size_t wrote = fwrite(still->data, 1, still->len, fp);
+        fclose(fp);
+        err = (wrote == still->len) ? ESP_OK : ESP_FAIL;
+    } else {
+        if (still->width <= 0 || still->height <= 0) return ESP_ERR_INVALID_ARG;
+        const size_t need = (size_t)still->width * (size_t)still->height * sizeof(uint16_t);
+        if (still->len < need) return ESP_ERR_INVALID_SIZE;
+        err = host_write_jpeg_rgb565(path, (const uint16_t *)still->data, still->width, still->height);
+    }
+
+    if (err != ESP_OK) return err;
+    if (path_out && path_out_len > 0) snprintf(path_out, path_out_len, "%s", path);
+    printf("I (box3_media) capture saved %s (%zu bytes, %s)\n", path, still->len,
+           still->is_jpeg ? "jpeg" : "rgb565->jpeg");
+    /* Rescan so Gallery sees the new file on the next media pass. */
+    rescan();
+    return ESP_OK;
+}
+
+int media_capture_count(void)
+{
+    char search[SIM_PATH_LEN + 8];
+    snprintf(search, sizeof(search), "%s/DCIM/*", sim_vfs_root());
+    WIN32_FIND_DATAA found;
+    HANDLE h = FindFirstFileA(search, &found);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int count = 0;
+    do {
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (host_parse_img_number(found.cFileName) >= 0) ++count;
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+    return count;
+}

@@ -1,6 +1,7 @@
 #include "ui_priv.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -12,6 +13,23 @@
 #include "settings_store.h"
 
 static const char *TAG = "box3_menu";
+
+#if defined(__has_include) && __has_include("camera.h")
+#include "camera.h"
+#else
+#error "camera.h required (components/camera/include); 艾拉 owns the HAL"
+#endif
+
+/* The camera HAL comes from components/camera (firmware) and simulator/host/host_camera.c
+   (simulator); ui_camera.c owns the page. GNU weak fallbacks used to live here, but a weak
+   definition already satisfies the reference, so the archive members with the real
+   implementations were never pulled in: the firmware linked the stubs and ui_camera.c was
+   dead code. They also do not compile under MSVC. */
+
+static void keys_camera_capture(void)
+{
+    if (media_camera_capture() != ESP_OK) ESP_LOGW(TAG, "Camera capture request rejected");
+}
 
 static const char *orientation_name(board_orient_t orientation)
 {
@@ -26,14 +44,12 @@ static const char *orientation_name(board_orient_t orientation)
 
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
-   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
+   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4 + camera):
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
+   Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
-            Home/Settings: K0=back
-   Wi-Fi:   K0 short=Set up/Stop toggle or activate selected (fires on release,
-            only if not long), K0 long=back to menu (AP stays up),
-            K1/K2=move between Set up and Forget (design v2.0 §5) */
+            Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -60,15 +76,16 @@ static void keys_gallery_zoom(void)
 
 static void keys_short(board_key_t key)
 {
-    if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
-        if (key == BOARD_KEY_K0) keys_go_menu();
-        return;
-    }
     if (ui_page == PAGE_WIFI) {
         if (key == BOARD_KEY_K0) ui_wifi_key_confirm();
         else if (key == BOARD_KEY_K1) ui_wifi_key_prev();
         else if (key == BOARD_KEY_K2) ui_wifi_key_next();
+        return;
+    }
+
+    if (ui_page == PAGE_MENU) return;
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
+        if (key == BOARD_KEY_K0) keys_go_menu();
         return;
     }
     if (ui_page == PAGE_GALLERY) {
@@ -88,6 +105,19 @@ static void keys_short(board_key_t key)
             ESP_LOGI(TAG, "Audio K2: next track");
             media_audio_next();
         }
+        return;
+    }
+    if (ui_page == PAGE_CAMERA) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Camera K0: capture");
+            keys_camera_capture();
+        } else if (key == BOARD_KEY_K1) {
+            ESP_LOGI(TAG, "Camera K1: last-shot review");
+            ui_camera_toggle_review();
+        } else if (key == BOARD_KEY_K2) {
+            ESP_LOGI(TAG, "Camera K2: fit/fill");
+            ui_camera_cycle_fit();
+        }
     }
 }
 
@@ -95,17 +125,22 @@ static void keys_short(board_key_t key)
    have no long map, so a held key must still get its release action. */
 static bool keys_long(board_key_t key)
 {
-    if (ui_page == PAGE_WIFI) {
-        /* Confirm-non-long: once this fires, the release does not confirm. */
-        if (key == BOARD_KEY_K0) {
-            keys_go_menu();
+    if (ui_page == PAGE_WIFI && key == BOARD_KEY_K0) {
+        keys_go_menu();
+        return true;
+    }
+
+    if (ui_page == PAGE_GALLERY) {
+        if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
+            keys_gallery_zoom();
             return true;
         }
         return false;
     }
-    if (ui_page == PAGE_GALLERY) {
-        if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
-            keys_gallery_zoom();
+    if (ui_page == PAGE_CAMERA) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Camera K0 long: back");
+            keys_go_menu();
             return true;
         }
         return false;
@@ -162,7 +197,23 @@ void ui_keys_tick(void)
             s_armed |= bit;
             s_long_done &= ~bit;
             s_down_us[i] = now;
-            /* sim_ctl pulses: press edge with level never held → short click. */
+            /* Camera K0: short=capture, long=back.
+               Host posts level before edge on holds, so:
+               - level set  → real/sim hold: arm only, wait for long or release
+                 (confirm-non-long-before-capture).
+               - level clear → short pulse: capture immediately so two sim_ctl
+                 shorts cannot coalesce/defer into a single DCIM write.
+               摄像头 K0：短按拍照 / 长按返回。host 长按先 level 后 edge，因此
+               有 level=等待长按或抬起；无 level=短脉冲立刻拍照，避免两下短按
+               被延后合并成一次落盘。 */
+            if (ui_page == PAGE_CAMERA && key == BOARD_KEY_K0) {
+                if (level & bit) continue;
+                keys_short(key);
+                s_armed &= ~bit;
+                continue;
+            }
+            /* Other pages/keys: sim_ctl short pulses (down with level never held)
+               still fire immediately as a short click. */
             if (!(level & bit)) {
                 keys_short(key);
                 s_armed &= ~bit;
@@ -191,10 +242,16 @@ void ui_show_page(void)
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
+    if (ui_camera_timer) {
+        lv_timer_delete(ui_camera_timer);
+        ui_camera_timer = NULL;
+    }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
+    if (ui_page == PAGE_SETTINGS) ui_page = PAGE_HOME;
+    media_camera_visible(ui_page == PAGE_CAMERA);
     if (ui_page != PAGE_GALLERY) media_view_halt();
     /* The Audio marquee only runs while its page is on screen; opening it also
        restarts the line, so the name is readable from the first character. */
@@ -223,14 +280,9 @@ void ui_show_page(void)
     lv_obj_set_style_bg_grad_color(ui_root, lv_color_hex(UI_BG_BOTTOM), 0);
     lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
-    switch (ui_page) {
-    case PAGE_HOME: ui_create_home(); break;
-    case PAGE_GALLERY: ui_create_gallery(); break;
-    case PAGE_AUDIO: ui_create_audio(); break;
-    case PAGE_SETTINGS: ui_create_settings(); break;
-    case PAGE_WIFI: ui_create_wifi(); break;
-    default: ui_page = PAGE_MENU; ui_create_menu(); break;
-    }
+    /* 卢基尼 owns the create dispatch (incl. PAGE_CAMERA → ui_create_camera). */
+    ui_create_for_page(ui_page);
+
 }
 
 static bool orientation_apply(board_orient_t next)
@@ -271,20 +323,17 @@ static void apply_pending(void)
 
 static void accel_changed(void)
 {
-    if (ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
 }
 
-/* Settings page flips ui_auto_rotate / ui_accent_cyan directly; persist any
-   change from here so ui_settings.c needs no storage code. */
 static void settings_persist_tick(void)
 {
-    static bool s_rot, s_acc, s_init;
-    if (!s_init) { s_rot = ui_auto_rotate; s_acc = ui_accent_cyan; s_init = true; return; }
-    if (s_rot == ui_auto_rotate && s_acc == ui_accent_cyan) return;
-    s_rot = ui_auto_rotate;
-    s_acc = ui_accent_cyan;
-    const settings_t st = {.auto_rotate = s_rot, .accent_cyan = s_acc};
-    settings_store_save(&st);
+    static settings_t prior;
+    static bool init;
+    settings_t now = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+    if (!init) { prior = now; init = true; return; }
+    if (prior.auto_rotate == now.auto_rotate && prior.accent_cyan == now.accent_cyan) return;
+    if (settings_store_request_save(&now) == ESP_OK) prior = now;
 }
 
 static void lvgl_task(void *arg)
@@ -368,13 +417,12 @@ static void lvgl_tick(void *arg)
 
 void ui_start(void)
 {
-    {
-        settings_t st = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
-        if (settings_store_load(&st) == ESP_OK) {
-            ui_auto_rotate = st.auto_rotate;
-            ui_accent_cyan = st.accent_cyan;
-        }
+    settings_t settings = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+    if (settings_store_load(&settings) == ESP_OK) {
+        ui_auto_rotate = settings.auto_rotate;
+        ui_accent_cyan = settings.accent_cyan;
     }
+
     ESP_ERROR_CHECK((size_t)(_binary_menu_bg_320x240_rgb565_end - _binary_menu_bg_320x240_rgb565_start) ==
                             BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
                         ? ESP_OK
@@ -404,6 +452,7 @@ void ui_start(void)
         {"home", _binary_icon_home_rgb565a8_start, _binary_icon_home_rgb565a8_end},
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
+        {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
         {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {

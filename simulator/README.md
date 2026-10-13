@@ -52,7 +52,7 @@ python web\sim_server.py --port 8731
 ```powershell
 python sim_ctl.py state            # 打印当前帧头（分辨率/页面/姿态/图库模式）
 python sim_ctl.py shot out.png 2   # 当前帧存 PNG（2 倍最近邻放大）
-python sim_ctl.py click 123 200    # 点主菜单第二个图标（Gallery）
+python sim_ctl.py click 160 195    # 点主菜单第二个图标（Gallery；3 格横屏中心）
 python sim_ctl.py orient 1         # 模拟竖屏
 python sim_ctl.py key esc          # 回主菜单
 python sim_ctl.py quit
@@ -60,13 +60,21 @@ python sim_ctl.py quit
 
 ### 主菜单与音频页操作（2026-10-08）
 
-当前源码的主菜单仅触摸，K0/K1/K2 不导航，也不显示按键焦点框。点击四个图标进入页面；进入 Audio 后 K1 上一首、K2 下一首、K0 播放/暂停，去抖后的每次按下执行一次，按住与松开不追加动作。点击页头返回菜单。
+当前源码的主菜单仅触摸，K0/K1/K2 不导航，也不显示按键焦点框。主菜单 3 格：Home / Gallery / Audio（Settings 已并入 Home，枚举 `PAGE_SETTINGS` 保留但壳层重定向到 Home）。点击三个图标进入页面；进入 Audio 后 K1 上一首、K2 下一首、K0 播放/暂停，去抖后的每次按下执行一次，按住与松开不追加动作。点击页头返回菜单。
+
+主菜单图标中心（`ui_menu.c` Plan A，66×66 横屏 / 74×74 竖屏）：
+
+| 图标 | 横屏 320×240 | 竖屏 240×320 |
+| --- | --- | --- |
+| Home | (80,195) | (42,264) |
+| Gallery | (160,195) | (120,264) |
+| Audio | (240,195) | (198,264) |
 
 音量为独立水平滑动条，和曲名、状态、百分比文字及底部提示分开。以下是当前 Montserrat 14 字体下的坐标；倒置姿态沿用对应横竖屏坐标。
 
 | 控件 | 横屏 320×240 | 竖屏 240×320 |
 | --- | --- | --- |
-| 主菜单 Audio 图标中心 | (197,195) | (79,270) |
+| 主菜单 Audio 图标中心 | (240,195) | (198,264) |
 | 音量滑动条中心行 | y=192，x=104→296 对应 0→100% | y=256，x=104→216 对应 0→100% |
 | 50% 落点 | (200,192) | (160,256) |
 | 扩展触摸范围 | x=88..311，y=172..211 | x=88..231，y=236..275 |
@@ -74,7 +82,7 @@ python sim_ctl.py quit
 滑动条可点击定位或水平拖动；范围为 0–100%，操作时实时更新 `Vol N%`。转屏或切页后保留音量。音量行根据底部提示的实际字体高度排布，因此换字体后应读取控件坐标，不直接复用本表。
 
 ```powershell
-python sim_ctl.py click 197 195  # 横屏触摸进入 Audio
+python sim_ctl.py click 240 195  # 横屏触摸进入 Audio
 python sim_ctl.py key k0        # 播放 / 暂停
 python sim_ctl.py key k2        # 下一首
 python sim_ctl.py key k1        # 上一首
@@ -82,6 +90,37 @@ python sim_ctl.py click 200 192 # 横屏音量 50%
 ```
 
 旧 CD 播放器的传输按钮和滑动条坐标已不适用。修改源码后须重新构建模拟器。
+
+### 摄像头页（2026-10-12）
+
+宿主摄像头后端 `host/host_camera.c` 顶替固件的 DVP/GC0308 后端（`camera_dvp.c`），由环境变量选择：
+
+| 变量 | `camera_info().backend` | 含义 |
+| --- | --- | --- |
+| `BX3_CAM=pattern` | `host-pattern` | **默认**：确定性活动色条 + seq 计数，便于对像素断言 |
+| `BX3_CAM=file:<dir>` | `host-file` | 从目录读 JPEG/PNG（走树内图片解码器） |
+| `BX3_CAM=v4l2:/dev/videoN` | `host-v4l2` | 可选；本 Linux box 通常没有 `/dev/video*` |
+
+```powershell
+python sim_ctl.py cam unplug   # 进入 NO_DEVICE，应出现 "Camera not ready — check GC0308 (J8)"
+python sim_ctl.py cam plug     # 恢复取流
+```
+
+`frame.bin` 头里的页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings / **5 Camera**，见 [PROTOCOL.md](PROTOCOL.md)。
+
+K0 短按拍照：宿主用 `stb_image_write.h` 把 320×240 RGB565 转 RGB888 再编成 JPEG（质量 80），写到 `sdcard/DCIM/IMG_NNNN.JPG`，与固件的 `fmt2jpg` 流程对应。
+
+**按键限制**：`sim_ctl.py key` 只发短脉冲，不能验证长按。Camera 页 K0 长按 = 返回，要用 `key … hold <ms>`（若当前 sim_ctl 已提供）或上板验证。
+
+| 模拟器能验 | 不能验 |
+| --- | --- |
+| 点 Camera 图标进页（page==5）、pattern 下 seq 推进、已知坐标色值 | GC0308 寄存器初始化、SCCB 与 I²C0 上其它器件的并发 |
+| `cam unplug`/`plug` 的未就绪叠加与恢复 | DVP 时序、GPIO45/46 strapping 对冷启动的影响 |
+| K0 短按写出 `sdcard/DCIM/IMG_NNNN.JPG`、Gallery 能看到 | 目标上 `fmt2jpg` 的耗时与 PSRAM 压力 |
+| 镜像 / 翻转 / 旋转 90° 开关、`orient 1` 竖屏裁切 | 模组真实安装方向、开 Wi-Fi 时预览是否花屏 |
+| 反复进出页的泄漏粗查（日志堆计数） | xtensa 栈与实机帧率 |
+
+固件侧说明：[摄像头](../docs/摄像头.md)、[板级 · 板载摄像头 GC0308（J8）](../docs/板级.md#板载摄像头-gc0308j8)。
 
 ## 声音：模拟喇叭接到电脑扬声器
 
@@ -296,6 +335,8 @@ loop=…/s tick=…/s`，掉帧时第一眼看这行就知道卡在哪一段（�
 反过来，模拟器**能**替真机验"UI + 解码器 + 状态机"这一层：页面布局与控件、触摸事件与姿态切换、
 图像缩放/裁切、文本分页与标题渲染、有卡/无卡、音乐播放状态机（时长/进度/暂停/切歌/续播/音量），
 以及打开板级模型后的 dB 音量台阶、底噪与上电冲击、DAC 时钟偏差、DMA 饿死量化。
+摄像头页还可验宿主 `BX3_CAM` 预览、DCIM 存盘与 `cam unplug`/`plug`（见上文「摄像头页」）；
+GC0308 / DVP / SCCB 并发与目标 JPEG 编码耗时只能上板。
 操作者按这条线分工：`docs/notes/待办与已知问题.md` §3 的 9 条实机测试方案（烧录后看什么、怎么复现）
 **必须上板**；旧文档 §4 的 26 条独立核验大多落在这一层，原文归档在工作区级 `.artifacts/archive/`。
 
@@ -313,6 +354,7 @@ loop=…/s tick=…/s`，掉帧时第一眼看这行就知道卡在哪一段（�
 - 不带 `--sdcard` 时默认用本目录的 `sdcard/`；想跑"无卡"场景就 `--sdcard <空目录>`，
   或者直接把 `sdcard/` 改名。
 - 主机栈、PSRAM 大小、时序都不是板上数字，不要拿它断言性能或内存余量。
+- `sim_ctl key` 只有短脉冲：Camera 的 K0 长按（返回）等长按路径不能靠它验收，需硬件或未来的 `key hold ms`。
 
 ## 排错
 

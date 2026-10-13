@@ -18,22 +18,6 @@
 
 static const char *TAG = "box3_wifi_ui";
 
-/* ---- Weak fallbacks: used only until components/wifi (or host_wifi.c) links
- *      in; strong definitions there override these. ---- */
-__attribute__((weak)) esp_err_t wifi_set_enabled(bool on) { (void)on; return ESP_FAIL; }
-__attribute__((weak)) esp_err_t wifi_scan_start(void) { return ESP_FAIL; }
-__attribute__((weak)) int wifi_scan_results(wifi_ap_t *out, int max) { (void)out; (void)max; return 0; }
-__attribute__((weak)) esp_err_t wifi_connect(const char *s, const char *p, bool save)
-{ (void)s; (void)p; (void)save; return ESP_FAIL; }
-__attribute__((weak)) esp_err_t wifi_forget(void) { return ESP_FAIL; }
-__attribute__((weak)) void wifi_get_status(wifi_status_t *out)
-{ memset(out, 0, sizeof(*out)); out->state = WIFI_ST_OFF; }
-__attribute__((weak)) uint32_t wifi_status_seq(void) { return 0; }
-__attribute__((weak)) esp_err_t wifi_prov_start(void) { return ESP_FAIL; }
-__attribute__((weak)) esp_err_t wifi_prov_stop(void) { return ESP_FAIL; }
-__attribute__((weak)) void wifi_prov_get_status(wifi_prov_status_t *out)
-{ memset(out, 0, sizeof(*out)); out->state = WIFI_PROV_OFF; }
-
 /* status.ip is network byte order (esp_ip4_addr_t.addr): first octet in the
  * low byte. Same extraction as esp_netif's IP2STR, local so the sim builds. */
 #ifndef IP2STR
@@ -295,15 +279,15 @@ static void do_setup_toggle(void)
     wifi_prov_get_status(&ps);
     bool active = prov_active(ps.state);
     memset(&ps, 0, sizeof(ps));
-    if (active) { ESP_LOGI(TAG, "Provisioning: stop"); wifi_prov_stop(); }
-    else { ESP_LOGI(TAG, "Provisioning: start"); if (wifi_prov_start() != ESP_OK) ESP_LOGW(TAG, "wifi_prov_start failed"); }
+    if (active) { ESP_LOGI(TAG, "Provisioning: stop"); wifi_request(WIFI_CMD_PROV_STOP); }
+    else { ESP_LOGI(TAG, "Provisioning: start"); if (wifi_request(WIFI_CMD_PROV_START) != ESP_OK) ESP_LOGW(TAG, "wifi_prov_start failed"); }
     page_refresh();
 }
 
 static void do_forget(void)
 {
     ESP_LOGI(TAG, "Forget network");
-    wifi_forget();
+    wifi_request(WIFI_CMD_FORGET);
     page_refresh();
 }
 
@@ -311,7 +295,7 @@ static void switch_event(lv_event_t *e)
 {
     bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
     ESP_LOGI(TAG, "Wi-Fi %s", on ? "on" : "off");
-    wifi_set_enabled(on);
+    wifi_request(on ? WIFI_CMD_ENABLE : WIFI_CMD_DISABLE);
 }
 
 static void setup_event(lv_event_t *e) { (void)e; s_sel = SEL_SETUP; do_setup_toggle(); }

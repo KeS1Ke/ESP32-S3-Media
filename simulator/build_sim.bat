@@ -76,6 +76,7 @@ if "%NEED_LVGL%"=="1" (
 )
 
 echo [2/2] compiling simulator and firmware sources ...
+
 rem /W3 is on for these sources: at /W0 MSVC silently assumes an undeclared
 rem function returns int, which truncated heap pointers to 32 bits once already.
 rem /utf-8 matches how GCC compiles the same sources on the board and drops the
@@ -83,28 +84,34 @@ rem C4819 code-page warnings for their Chinese comments.
 rem _CRT_SECURE_NO_WARNINGS silences only the sscanf/fopen deprecation notices.
 rem The remaining C4267 (size_t -> int) notices come from the firmware and
 rem third-party decoders, which the xtensa build compiles with its own flag set.
+rem ui_settings.c: Plan A forward stub; still listed in components/ui/CMakeLists.txt
 cl /nologo /std:c11 /O2 /W3 /MD /MP /Zi /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /Fe:"%HERE%\box3_sim.exe" /Fo:"%HERE%\obj\\" ^
    /Fm:"%HERE%\box3_sim.map" /Fd:"%HERE%\box3_sim.pdb" /DEBUG ^
    /FI"%HERE%\sim_vfs_prefix.h" ^
    /I"%HERE%" /I"%HERE%\shim" /I"%HERE%\host" ^
    /I"%LVGL%" /I"%LVGL%\src" ^
-   /I"%ROOT%\components\ui\include" /I"%ROOT%\components\ui\src" /I"%ROOT%\components\wifi\include" ^
+   /I"%ROOT%\components\ui\include" /I"%ROOT%\components\ui\src" /I"%ROOT%\components\wifi\include" /I"%ROOT%\components\settings_store\include" ^
    /I"%ROOT%\components\board\include" ^
-   /I"%ROOT%\components\settings_store\include" ^
    /I"%ROOT%\components\media\include" /I"%ROOT%\components\media\src" ^
    /I"%ROOT%\components\media\third_party" ^
    /I"%ROOT%\components\media\third_party\tjpgd" ^
    /I"%ROOT%\components\media\third_party\pngle" ^
    /I"%ROOT%\components\media\third_party\font" ^
+   /I"%ROOT%\components\camera\include" /I"%HERE%\include" ^
    "%HERE%\host\sim_main.c" "%HERE%\host\host_board.c" "%HERE%\host\host_media.c" ^
+   "%HERE%\host\host_camera.c" ^
    "%HERE%\host\host_audio.c" ^
-   "%HERE%\host\host_platform.c" "%HERE%\host\host_wifi.c" "%HERE%\host\host_wifi_portal.c" "%HERE%\host\host_settings_store.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
+   "%HERE%\host\host_platform.c" "%HERE%\sim_vfs.c" "%HERE%\host_assets.c" ^
    "%ROOT%\components\ui\src\ui_state.c" "%ROOT%\components\ui\src\ui_widgets.c" ^
    "%ROOT%\components\ui\src\ui_menu.c" "%ROOT%\components\ui\src\ui_home.c" ^
    "%ROOT%\components\ui\src\ui_gallery.c" "%ROOT%\components\ui\src\ui_audio.c" ^
-   "%ROOT%\components\ui\src\ui_settings.c" "%ROOT%\components\ui\src\ui_shell.c" ^
+   "%ROOT%\components\ui\src\ui_camera.c" "%ROOT%\components\ui\src\ui_settings.c" ^
+   "%ROOT%\components\media\src\camera_control.c" ^
    "%ROOT%\components\ui\src\ui_wifi.c" ^
+   "%HERE%\host\host_wifi.c" "%HERE%\host\host_wifi_portal.c" "%HERE%\host\host_settings_store.c" ^
+   "%ROOT%\components\wifi\src\wifi_control.c" "%ROOT%\components\settings_store\src\settings_control.c" ^
+   "%ROOT%\components\ui\src\ui_shell.c" ^
    "%ROOT%\components\media\src\picture.c" "%ROOT%\components\media\src\text_draw.c" ^
    "%ROOT%\components\media\src\audio_dec.c" ^
    "%ROOT%\components\media\third_party\pngle\pngle.c" ^

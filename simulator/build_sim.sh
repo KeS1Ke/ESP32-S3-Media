@@ -41,6 +41,11 @@ CFLAGS_COMMON=(-std=gnu11 -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno
   -I"$ROOT/components/media/third_party/tjpgd"
   -I"$ROOT/components/media/third_party/pngle"
   -I"$ROOT/components/media/third_party/font")
+# Prefer firmware camera.h when 艾拉 lands it; otherwise simulator/include/camera.h.
+if [[ -f "$ROOT/components/camera/include/camera.h" ]]; then
+  CFLAGS_COMMON+=(-I"$ROOT/components/camera/include")
+fi
+CFLAGS_COMMON+=(-I"$HERE/include")
 
 mkdir -p "$HERE/obj/lvgl"
 
@@ -105,11 +110,14 @@ SIM_SRCS=(
   "$HERE/host/sim_main.c"
   "$HERE/host/host_board.c"
   "$HERE/host/host_media.c"
+  "$HERE/host/host_camera.c"
   "$AUDIO_SRC"
   "$HERE/host/host_platform.c"
   "$HERE/host/host_wifi.c"
   "$HERE/host/host_wifi_portal.c"
   "$HERE/host/host_settings_store.c"
+  "$ROOT/components/wifi/src/wifi_control.c"
+  "$ROOT/components/settings_store/src/settings_control.c"
   "$HERE/sim_vfs.c"
   "$HERE/host_assets.c"
   "$ROOT/components/ui/src/ui_state.c"
@@ -118,6 +126,8 @@ SIM_SRCS=(
   "$ROOT/components/ui/src/ui_home.c"
   "$ROOT/components/ui/src/ui_gallery.c"
   "$ROOT/components/ui/src/ui_audio.c"
+  "$ROOT/components/ui/src/ui_camera.c"
+  "$ROOT/components/media/src/camera_control.c"
   "$ROOT/components/ui/src/ui_settings.c"
   "$ROOT/components/ui/src/ui_shell.c"
   "$ROOT/components/ui/src/ui_wifi.c"

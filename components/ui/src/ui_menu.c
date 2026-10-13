@@ -5,23 +5,24 @@
 static const char *TAG = "box3_menu";
 
 /* Explicit index -> page table, so the click handlers and the button layout
-   cannot drift apart. */
-static const ui_page_t menu_pages[4] = {PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_SETTINGS};
+   cannot drift apart. Order: Home, Gallery, Audio, Camera. */
+static const ui_page_t menu_pages[4] = {
+    PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_CAMERA,
+};
 _Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
                "menu_pages must match the button count");
 
 /* One image per button. The art is an iOS-style app tile -- gradient, squircle,
-   white Material Symbols glyph and a baked drop shadow -- composited by
+   white Material-like glyph and a baked drop shadow -- composited by
    assets/icons/make_icons.py into 66x66 RGB565A8 blobs and embedded through
    EMBED_FILES. The picture *is* the button: ui_create_menu() keeps the button
-   itself transparent, where it used to be a dark translucent card around an
-   LVGL symbol glyph. The descriptors are static because lv_image_set_src()
+   itself transparent. The descriptors are static because lv_image_set_src()
    keeps the pointer. */
 static const uint8_t *const menu_icon_blobs[4] = {
     _binary_icon_home_rgb565a8_start,
     _binary_icon_gallery_rgb565a8_start,
     _binary_icon_audio_rgb565a8_start,
-    _binary_icon_settings_rgb565a8_start,
+    _binary_icon_camera_rgb565a8_start,
 };
 static lv_image_dsc_t menu_icon_dsc[4];
 
@@ -34,7 +35,7 @@ static void menu_event(lv_event_t *event)
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     const int index = (int)(intptr_t)lv_event_get_user_data(event);
     ui_page = menu_pages[index];
-    ESP_LOGI(TAG, "Open page %d", index + 1);
+    ESP_LOGI(TAG, "Open page %d", (int)ui_page);
     ui_rebuild_requested = true;
 }
 
@@ -60,6 +61,8 @@ void ui_create_menu(void)
     lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
     lv_obj_move_background(image);
 
+    /* Landscape 3+2: top row of three, bottom row of two (BOTTOM_MID offsets).
+       Portrait 2×3: two columns, three rows inside a taller dock. */
     static const int x_offsets[4] = {-111, -37, 37, 111};
     const bool portrait = ui_screen_h > ui_screen_w;
     lv_obj_t *parent = screen;
@@ -102,6 +105,6 @@ void ui_create_menu(void)
         ui_menu_icons[i] = icon;
         lv_image_set_src(icon, &menu_icon_dsc[i]);
         lv_obj_center(icon);
-        ui_entrance(button, 8, 40 + i * 55);
+        ui_entrance(button, 8, 40 + i * 45);
     }
 }

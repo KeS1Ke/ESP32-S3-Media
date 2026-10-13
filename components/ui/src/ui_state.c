@@ -49,6 +49,21 @@ int ui_audio_shown_state = -1;
 int ui_gallery_button_mode = -1;
 lv_obj_t *ui_settings_auto_switch;
 lv_timer_t *ui_home_timer;
+lv_timer_t *ui_camera_timer;
 lv_obj_t *ui_home_labels[4];
 lv_obj_t *ui_home_titles[4];
 bool ui_rebuild_requested;
+
+void ui_create_for_page(ui_page_t page)
+{
+    switch (page) {
+    case PAGE_HOME: ui_create_home(); break;
+    case PAGE_GALLERY: ui_create_gallery(); break;
+    case PAGE_AUDIO: ui_create_audio(); break;
+    case PAGE_CAMERA: ui_create_camera(); break;
+    case PAGE_WIFI: ui_create_wifi(); break;
+    case PAGE_SETTINGS: ui_create_settings(); break;
+    case PAGE_MENU:
+    default: break;
+    }
+}

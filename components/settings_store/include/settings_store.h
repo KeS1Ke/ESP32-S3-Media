@@ -14,6 +14,8 @@ esp_err_t settings_store_init(void);
 /* Fills *out; keys never written keep the caller's defaults. */
 esp_err_t settings_store_load(settings_t *out);
 esp_err_t settings_store_save(const settings_t *in);
+/* Non-blocking latest-value command for UI callers. */
+esp_err_t settings_store_request_save(const settings_t *in);
 #ifdef __cplusplus
 }
 #endif

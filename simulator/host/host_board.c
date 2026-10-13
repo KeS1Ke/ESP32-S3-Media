@@ -96,31 +96,100 @@ static uint32_t host_tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 10
 
 
 /* ---- physical keys: browser / sim_ctl pulse edges into board_keys_poll ----
-   Raw press pulse only — board_keys_level stays 0 so ui_keys_tick treats it as short.
-   No long-press helper in the simulator. */
+   Short pulse (host_sim_post_key): rising edge only, level stays 0 → shell short.
+   Hold (host_sim_post_key_hold): level FIRST, then rising edge, held until deadline;
+   falling edge latched for board_keys_released().
+   All readers take s_key_lock so ui_keys_tick never sees edge with level==0 mid-post
+   (that race fired keys_short → camera_capture blocked the long-press window). */
 static volatile LONG s_key_edges;
+static volatile LONG s_key_level;
+static volatile LONG s_key_released;
+static CRITICAL_SECTION s_key_lock;
+static bool s_key_lock_ready;
+static uint32_t s_hold_mask;
+static int64_t s_hold_deadline_us; /* 0 = no timed hold active */
+
+static void keys_ensure_lock(void)
+{
+    if (s_key_lock_ready) return;
+    InitializeCriticalSection(&s_key_lock);
+    s_key_lock_ready = true;
+}
+
+/* Caller must hold s_key_lock. */
+static void keys_expire_hold_locked(void)
+{
+    if (s_hold_deadline_us == 0) return;
+    if (esp_timer_get_time() < s_hold_deadline_us) return;
+    const uint32_t falling = s_hold_mask & (uint32_t)s_key_level;
+    s_key_level = (LONG)((uint32_t)s_key_level & ~s_hold_mask);
+    if (falling) s_key_released = (LONG)((uint32_t)s_key_released | falling);
+    s_hold_mask = 0;
+    s_hold_deadline_us = 0;
+}
 
 void host_sim_post_key(uint32_t mask)
 {
     if (mask == 0) return;
-    for (;;) {
-        const LONG old = InterlockedCompareExchange(&s_key_edges, 0, 0);
-        const LONG neu = old | (LONG)mask;
-        if (InterlockedCompareExchange(&s_key_edges, neu, old) == old) break;
-    }
+    keys_ensure_lock();
+    EnterCriticalSection(&s_key_lock);
+    s_key_edges = (LONG)((uint32_t)s_key_edges | mask);
+    LeaveCriticalSection(&s_key_lock);
 }
 
-void board_keys_init(void) { /* host has no GPIO / AW9523 */ }
+void host_sim_post_key_hold(uint32_t mask, uint32_t hold_ms)
+{
+    if (mask == 0) return;
+    if (hold_ms == 0) {
+        host_sim_post_key(mask);
+        return;
+    }
+    keys_ensure_lock();
+    EnterCriticalSection(&s_key_lock);
+    /* Level before edge: shell treats (down && !level) as an immediate short. */
+    s_key_level = (LONG)((uint32_t)s_key_level | mask);
+    s_key_edges = (LONG)((uint32_t)s_key_edges | mask);
+    s_hold_mask |= mask;
+    s_hold_deadline_us = esp_timer_get_time() + (int64_t)hold_ms * 1000;
+    LeaveCriticalSection(&s_key_lock);
+}
 
-uint32_t board_keys_level(void) { return 0; } /* pulses only; shell treats as short */
+void board_keys_init(void)
+{
+    keys_ensure_lock();
+}
+
+uint32_t board_keys_level(void)
+{
+    keys_ensure_lock();
+    EnterCriticalSection(&s_key_lock);
+    keys_expire_hold_locked();
+    const uint32_t level = (uint32_t)s_key_level;
+    LeaveCriticalSection(&s_key_lock);
+    return level;
+}
 
 uint32_t board_keys_poll(void)
 {
-    const LONG edges = InterlockedExchange(&s_key_edges, 0);
-    return edges < 0 ? 0u : (uint32_t)edges;
+    keys_ensure_lock();
+    EnterCriticalSection(&s_key_lock);
+    keys_expire_hold_locked();
+    const uint32_t edges = (uint32_t)s_key_edges;
+    s_key_edges = 0;
+    LeaveCriticalSection(&s_key_lock);
+    return edges;
 }
 
-uint32_t board_keys_released(void) { return 0; }
+uint32_t board_keys_released(void)
+{
+    keys_ensure_lock();
+    EnterCriticalSection(&s_key_lock);
+    keys_expire_hold_locked();
+    const uint32_t released = (uint32_t)s_key_released;
+    s_key_released = 0;
+    LeaveCriticalSection(&s_key_lock);
+    return released;
+}
 
 void board_init(void)
 {

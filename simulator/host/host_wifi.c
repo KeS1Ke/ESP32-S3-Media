@@ -355,11 +355,14 @@ static void start_connect_locked(const char *ssid, const char *pass)
     st_set(WIFI_ST_CONNECTING, s_ssid, 0, 0);
 }
 
+esp_err_t wifi_control_start(void);
+
 esp_err_t wifi_init(void)
 {
     if (s_inited) return ESP_OK;
     InitializeCriticalSection(&s_lock);
     s_inited = true;
+    if (wifi_control_start() != ESP_OK) return ESP_ERR_NO_MEM;
     s_enabled = true;
     char path[MAX_PATH];
     path_in_dir(path, sizeof(path), "wifi_aps.json");

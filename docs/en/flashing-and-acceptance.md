@@ -143,13 +143,13 @@ What to look for when judging a failure: the **absence** of `panic`, `abort()`, 
 
 | # | Action | Expected |
 | --- | --- | --- |
-| 1 | Look at the menu page | four icon buttons, layout not clipped |
-| 2 | Tap each of the four icons in turn and go back | every page opens and closes, and going back leaves no residue from the previous page |
+| 1 | Look at the menu page | three icons on this branch (Home / Gallery / Audio), layout not clipped; no Settings icon |
+| 2 | Tap each of the three icons in turn and go back | every page opens and closes, and going back leaves no residue from the previous page |
 | 3 | Open the Audio page | disc bitmap, progress ring, track title area and the three transport buttons all in place |
 | 4 | Tap play | sound comes out; the progress ring advances; the icon switches to pause. Tap again to pause |
 | 5 | Tap next track repeatedly | the track title follows, without tearing or hanging |
 | 6 | Open Gallery and page through the images | large images display; while paging, the second one is already prefetched (log `from the prefetch`) |
-| 7 | Change the accent colour on the Settings page | takes effect immediately |
+| 7 | On Home: change accent; toggle Auto rotate | accent rebuilds immediately; with auto rotate off, pose no longer follows; switch greyed when sensor offline |
 | 8 | Let the board settle on each of the four sides once | the picture and the touch rotate together, with no jitter back and forth near the boundaries |
 
 Item 3 can only be judged **by looking at the screen**: the serial port will not say whether the disc bitmap was drawn. The progress ring is thin and on the dark side, so it is the main thing to watch.
@@ -157,6 +157,8 @@ Item 3 can only be judged **by looking at the screen**: the serial port will not
 ## Measured records
 
 ### 2026-10-07 first full on-hardware acceptance
+
+> The table below is an on-hardware record from **before** the Home+Settings merge (four menu tiles, separate Settings page). For this branch, use §B above.
 
 | Item | Value |
 | --- | --- |

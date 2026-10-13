@@ -9,7 +9,8 @@ static const char *path(void)
     const char *p = getenv("BOX3_SIM_SETTINGS");
     return p && *p ? p : "sim_settings.txt";
 }
-esp_err_t settings_store_init(void) { return ESP_OK; }
+esp_err_t settings_control_start(void);
+esp_err_t settings_store_init(void) { return settings_control_start(); }
 esp_err_t settings_store_load(settings_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;

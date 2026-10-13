@@ -1,0 +1,22 @@
+menu "BOX3 Camera"
+
+choice BOX3_CAMERA_BACKEND
+    prompt "Camera backend"
+    default BOX3_CAMERA_DVP
+    help
+        ATK_DNESP32S3B3 has an onboard GC0308 (DVP) on J8. Default is the DVP
+        backend via esp32-camera. NONE always reports NO_DEVICE.
+
+config BOX3_CAMERA_DVP
+    bool "DVP / esp32-camera (onboard GC0308)"
+    help
+        GC0308 QVGA RGB565 over DVP; SCCB shares I2C0 (0x21).
+
+config BOX3_CAMERA_NONE
+    bool "None (stub, always NO_DEVICE)"
+    help
+        Compile a stub that never opens a device.
+
+endchoice
+
+endmenu

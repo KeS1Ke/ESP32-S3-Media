@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the five icons open Home, Gallery, Audio, Camera and Settings (live preview from the on-board GC0308, capture to `/sdcard/DCIM`; not yet accepted on real hardware — see [Camera](docs/en/camera.md)). The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 | Audio (CD-player page) | Main menu | Gallery |
 | --- | --- | --- |
@@ -39,14 +39,15 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Framework](docs/en/framework.md) · [中文](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
 | 2 | [Board](docs/en/board.md) · [中文](docs/板级.md) | I²C, AW9523, pin map, power-up order |
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
-| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the four pages |
+| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the five pages |
+| 2 | [Camera](docs/en/camera.md) · [中文](docs/摄像头.md) | On-board GC0308 (DVP) preview, orientation toggles, keys, JPEG capture to DCIM, pending hardware checks |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Wi-Fi provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | SoftAP + captive-portal web setup, keys, security, simulator commands |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera and the ES7210 microphone, neither of which is in the current boot chain. The chain covers the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera on socket J8, now driven through `espressif/esp32-camera` (see [Camera](docs/en/camera.md) and [Board · On-board camera GC0308 (J8)](docs/en/board.md#on-board-camera-gc0308-j8)), and the ES7210 microphone, which is not in the boot chain. The chain covers the display, touch, accelerometer, camera, SD card and speaker.
 
 ## Build and flash
 
@@ -92,3 +93,6 @@ Two things are outside that grant and are documented separately in
 - the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, while
   the menu icons (Apache-2.0 Material Symbols) and the vinyl disc are produced by scripts under
   `assets/`.
+
+The camera component also pulls `espressif/esp32-camera` (Apache-2.0) from the ESP Component Registry, and
+the simulator vendors `stb_image_write.h` (public domain or MIT); both are recorded in the same file.

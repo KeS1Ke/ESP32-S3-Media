@@ -255,6 +255,8 @@ void wifi_priv_restore_saved(void)
 }
 
 /* ---------- public API ---------- */
+esp_err_t wifi_control_start(void);
+
 esp_err_t wifi_init(void)
 {
     if (s_inited) return ESP_OK;
@@ -290,6 +292,7 @@ esp_err_t wifi_init(void)
     ESP_ERROR_CHECK(esp_timer_create(&ra, &s_retry_tmr));
     ESP_ERROR_CHECK(esp_timer_create(&pa, &s_rssi_tmr));
     s_inited = true;
+    if (wifi_control_start() != ESP_OK) return ESP_ERR_NO_MEM;
 
     lock();
     if (!s_have_target && wifi_store_load(s_ssid, s_pass) == ESP_OK) {

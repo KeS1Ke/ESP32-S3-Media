@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，四个图标分别打开 Home、Gallery、Audio、Settings。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，五个图标分别打开 Home、Gallery、Audio、Camera（板载 GC0308 实时预览，拍照存 `/sdcard/DCIM`；尚未上真机验收，见 [摄像头](docs/摄像头.md)）。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
 
 | Audio（CD 唱片播放器） | 主菜单 | Gallery |
 | --- | --- | --- |
@@ -39,14 +39,15 @@ flowchart LR
 | 二级 | [框架](docs/框架.md) · [English](docs/en/framework.md) | 分层、模块归属、接口契约、新增功能块步骤 |
 | 二级 | [板级](docs/板级.md) · [English](docs/en/board.md) | I²C、AW9523、引脚、上电顺序 |
 | 二级 | [显示与旋转](docs/显示与旋转.md) · [English](docs/en/display-and-rotation.md) | ST7789、触摸映射、重力方向 |
-| 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单和四个页面的布局与操作 |
+| 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单和五个页面的布局与操作 |
+| 二级 | [摄像头](docs/摄像头.md) · [English](docs/en/camera.md) | 板载 GC0308（DVP）预览、方向开关、按键、JPEG 存 DCIM、真机待核项 |
 | 二级 | [媒体](docs/媒体.md) · [English](docs/en/media.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
 | 二级 | [器件](docs/器件.md) · [English](docs/en/components.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |
 | 二级 | [构建与素材](docs/构建与素材.md) · [English](docs/en/build-and-assets.md) | 芯片配置、分区、嵌入图片、许可、验收 |
 | 二级 | [Wi-Fi 配网](docs/配网.md) · [English](docs/en/provisioning.md) | 热点网页配网、按键、安全、模拟器命令 |
 | 二级 | [烧录与验收](docs/烧录与验收.md) · [English](docs/en/flashing-and-acceptance.md) | 首次烧录 / 擦除重烧 / 失败恢复 / 上电验收清单与记录模板（已实机验证 2026-10-07） |
 
-芯片和板卡手册放在本地工作区的 `instruction/`，属于参考资料，不随本仓库提交；其要点已整理进 [器件](docs/器件.md)。摄像头 GC0308 与麦克风 ES7210 的资料也在那里；当前启动链包含显示、触摸、加速度、存储卡和喇叭。
+芯片和板卡手册放在本地工作区的 `instruction/`，属于参考资料，不随本仓库提交；其要点已整理进 [器件](docs/器件.md)。摄像头 GC0308（J8 座）与麦克风 ES7210 的资料也在那里。GC0308 现经 `espressif/esp32-camera` 驱动，见 [摄像头](docs/摄像头.md) 与 [板级 · 板载摄像头 GC0308（J8）](docs/板级.md#板载摄像头-gc0308j8)；ES7210 未进启动链。启动链包含显示、触摸、加速度、摄像头、存储卡和喇叭。
 
 ## 编译和烧录
 
@@ -90,3 +91,6 @@ python web\sim_server.py --port 8731
   （公有领域或 MIT 类，因此都与 MIT 兼容）；
 - 图像素材。校园插画是 **CC BY 3.0、带署名要求**；菜单图标取自 Apache-2.0 的 Material Symbols；
   唱片与传输图标由 `assets/` 下的脚本生成。
+
+摄像头组件还会从 ESP 组件注册表拉取 `espressif/esp32-camera`（Apache-2.0），模拟器随仓库携带
+`stb_image_write.h`（公有领域或 MIT），两者同记在上述文件。

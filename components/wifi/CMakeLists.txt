@@ -11,7 +11,7 @@ endif()
 
 idf_component_register(SRCS "src/wifi.c" "src/wifi_scan.c" "src/wifi_store.c"
                             "src/wifi_prov.c" "src/wifi_portal.c" "src/wifi_dns.c"
-                            "src/wifi_util.c"
+                            "src/wifi_util.c" "src/wifi_control.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
                        REQUIRES esp_common

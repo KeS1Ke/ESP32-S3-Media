@@ -8,6 +8,8 @@ static const char *TAG = "settings_store";
 #define NS "box3_set"
 static bool s_ready;
 
+esp_err_t settings_control_start(void);
+
 esp_err_t settings_store_init(void)
 {
     if (s_ready) return ESP_OK;
@@ -22,7 +24,7 @@ esp_err_t settings_store_init(void)
         return err;
     }
     s_ready = true;
-    return ESP_OK;
+    return settings_control_start();
 }
 
 esp_err_t settings_store_load(settings_t *out)

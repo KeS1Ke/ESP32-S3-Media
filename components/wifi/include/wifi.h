@@ -37,6 +37,12 @@ esp_err_t wifi_prov_start(void);                /* 开 APSTA + DNS + HTTP；已�
 esp_err_t wifi_prov_stop(void);
 void      wifi_prov_get_status(wifi_prov_status_t *out);
 
+/* Additive UI command API. Non-blocking; poll existing snapshots for results.
+   Lifecycle functions above remain synchronous for worker/internal callers. */
+typedef enum { WIFI_CMD_ENABLE, WIFI_CMD_DISABLE, WIFI_CMD_PROV_START,
+               WIFI_CMD_PROV_STOP, WIFI_CMD_FORGET } wifi_command_t;
+esp_err_t wifi_request(wifi_command_t command);
+
 #ifdef __cplusplus
 }
 #endif
