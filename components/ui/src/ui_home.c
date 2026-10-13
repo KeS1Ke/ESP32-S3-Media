@@ -122,9 +122,15 @@ void ui_create_home(void)
     lv_obj_set_style_pad_all(hero, portrait ? 8 : 6, 0);
 
     ui_home_titles[0] = ui_label(hero, "Display", 14, UI_TEXT_MUTED);
-    lv_obj_align(ui_home_titles[0], LV_ALIGN_TOP_LEFT, 0, 0);
-    ui_home_labels[0] = ui_label(hero, "...", portrait ? 30 : 14, UI_TEXT);
-    lv_obj_align(ui_home_labels[0], LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_align(ui_home_titles[0], LV_ALIGN_LEFT_MID, 0, 0);
+    /* A compact card is one row: two stacked font lines do not fit its
+       padded height, especially with the portrait 32px value font. */
+    ui_home_labels[0] = ui_label(hero, "...", 14, UI_TEXT);
+    lv_obj_set_size(ui_home_labels[0], content_w - (portrait ? 16 : 12) - 70,
+                    lv_font_montserrat_14.line_height);
+    lv_label_set_long_mode(ui_home_labels[0], LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(ui_home_labels[0], LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(ui_home_labels[0], LV_ALIGN_RIGHT_MID, 0, 0);
     ui_entrance(hero, 0, 40);
     y += hero_h + gap;
 
@@ -142,7 +148,8 @@ void ui_create_home(void)
         lv_obj_align(ui_home_titles[idx], LV_ALIGN_TOP_LEFT, margin, row_y + (stat_h - 14) / 2);
 
         ui_home_labels[idx] = ui_label(body, "...", 14, UI_TEXT);
-        lv_obj_set_width(ui_home_labels[idx], content_w * 3 / 5);
+        lv_obj_set_size(ui_home_labels[idx], content_w * 3 / 5,
+                        lv_font_montserrat_14.line_height);
         lv_label_set_long_mode(ui_home_labels[idx], LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(ui_home_labels[idx], LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_align(ui_home_labels[idx], LV_ALIGN_TOP_RIGHT, -margin, row_y + (stat_h - 14) / 2);
