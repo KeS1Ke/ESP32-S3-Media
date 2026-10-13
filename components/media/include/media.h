@@ -97,3 +97,42 @@ void media_view_halt(void);
 /* UI reports which frame id it currently displays, or -1 when none. The media
    task will not overwrite the buffer holding that id. */
 void media_view_bound(int frame_id);
+
+/* ---- Camera capture → /sdcard/DCIM ---------------------------------------
+   萨尼娅 owns this API. Always writes IMG_NNNN.JPG: a JPEG still is passed
+   through, an RGB565 still is encoded to JPEG (quality 80). NNNN is the
+   highest existing IMG_* number in DCIM plus one. Gallery scans DCIM as a
+   second picture root. Prefer calling from the media task, not the LVGL thread. */
+
+#if defined(__has_include) && __has_include("camera.h")
+#include "camera.h"
+#else
+/* Mirror of the frozen camera_still_t in camera.h until 艾拉 lands the
+   components/camera package. Dropped automatically once camera.h is visible. */
+typedef struct {
+    uint8_t *data;
+    size_t len;
+    int width;
+    int height;
+    bool is_jpeg;
+} camera_still_t;
+#endif
+
+#include "esp_err.h"
+
+esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t path_out_len);
+int media_capture_count(void);
+
+/* UI-safe commands; the media task owns camera lifecycle, JPEG and SD access.
+   Capture accepts one request at a time. Poll seq for completion; no LVGL from
+   the worker. Pixel ownership remains camera.h's grab/release contract. */
+typedef struct {
+    uint32_t seq;
+    bool busy;
+    esp_err_t error;
+    int count;
+    char path[96];
+} media_camera_info_t;
+void media_camera_visible(bool visible);
+esp_err_t media_camera_capture(void);
+void media_camera_info(media_camera_info_t *out);

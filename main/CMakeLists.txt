@@ -1,2 +1,2 @@
 idf_component_register(SRCS "main.c"
-                       REQUIRES board ui media)
+                       REQUIRES plan_monitor board ui media camera wifi settings_store)

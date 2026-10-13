@@ -24,4 +24,7 @@
 
 #define LV_USE_LOG 0
 
+/* Wi-Fi provisioning page draws the SoftAP join QR (WIFI:T:WPA;S:..;P:..;;). */
+#define LV_USE_QRCODE 1
+
 #endif /* LV_CONF_H */

@@ -11,26 +11,12 @@ static const char *TAG_PLANS = "box3_plans";
 /* Right-side summary for the OpenCode Go row: percent / No key / Offline. */
 static void plans_summary(char *out, size_t cap)
 {
-    out[0] = '\0';
-    usage_snapshot_t snap;
-    int64_t fetched = 0;
-    const bool has_cache = usage_store_load_cache(PLAN_ID_OPENCODE_GO, &snap, &fetched) == ESP_OK;
-    const bool has_key = usage_store_has_key(PLAN_ID_OPENCODE_GO);
-
-    if (has_cache) {
-        /* Prefer rolling % as the list teaser. */
-        int pct = snap.rolling.percent;
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
-        snprintf(out, cap, "%d%%", pct);
-        return;
-    }
-    if (!has_key) {
-        snprintf(out, cap, "No key");
-        return;
-    }
-    /* Key present but no cache and this branch has no Wi-Fi STA API yet. */
-    snprintf(out, cap, "Offline");
+    plan_monitor_info_t info;
+    plan_monitor_info(&info);
+    const usage_window_t *rolling = &info.snapshot.rolling;
+    if (!info.has_key) snprintf(out, cap, "No key");
+    else if (!info.has_snapshot || rolling->status == USAGE_WIN_UNKNOWN) snprintf(out, cap, "Offline");
+    else snprintf(out, cap, "%d%%", rolling->percent);
 }
 
 static void open_usage_event(lv_event_t *event)

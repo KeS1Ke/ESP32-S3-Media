@@ -7,8 +7,6 @@
 #include "esp_timer.h"
 #include "plan_monitor.h"
 
-static const char *TAG_USAGE = "box3_usage";
-
 /* Widget pointers — page-local; cleared on rebuild via lv_obj_clean. */
 static lv_obj_t *s_status;
 static lv_obj_t *s_pct[3];
@@ -17,8 +15,6 @@ static lv_obj_t *s_reset[3];
 static lv_obj_t *s_toast;
 static usage_snapshot_t s_snap;
 static bool s_have_snap;
-static int64_t s_fetched_unix;
-static opencode_go_result_t s_last_result = OPENCODE_GO_HTTP;
 static int64_t s_last_refresh_us;
 
 static const char *win_title[3] = {"Rolling (5h)", "Weekly", "Monthly"};
@@ -37,7 +33,7 @@ static void paint_windows(void)
 {
     for (int i = 0; i < 3; ++i) {
         if (!s_pct[i] || !s_bar[i] || !s_reset[i]) continue;
-        if (!s_have_snap) {
+        if (!s_have_snap || win_at(&s_snap, i)->status == USAGE_WIN_UNKNOWN) {
             ui_set_text(s_pct[i], "--");
             lv_bar_set_value(s_bar[i], 0, LV_ANIM_OFF);
             ui_set_text(s_reset[i], "—");
@@ -77,118 +73,68 @@ static void set_toast(const char *msg)
     if (s_toast) ui_set_text(s_toast, msg ? msg : "");
 }
 
-static void load_cache_into_ui(void)
+static lv_timer_t *s_timer;
+static uint32_t s_seen_seq;
+static bool s_seen_busy;
+
+static void usage_tick(lv_timer_t *timer)
 {
-    usage_snapshot_t snap;
-    int64_t fetched = 0;
-    if (usage_store_load_cache(PLAN_ID_OPENCODE_GO, &snap, &fetched) == ESP_OK) {
-        s_snap = snap;
-        s_have_snap = true;
-        s_fetched_unix = fetched;
-    } else {
-        s_have_snap = false;
-        s_fetched_unix = 0;
-        memset(&s_snap, 0, sizeof(s_snap));
-    }
+    (void)timer;
+    plan_monitor_info_t info;
+    plan_monitor_info(&info);
+    if (info.seq == s_seen_seq && info.busy == s_seen_busy) return;
+    s_seen_seq = info.seq;
+    s_seen_busy = info.busy;
+    s_snap = info.snapshot;
+    s_have_snap = info.has_snapshot;
+    paint_windows();
+    const char *status = "Offline";
+    if (info.busy) status = "Refreshing...";
+    else if (!info.has_key) status = "No key";
+    else if (info.result == OPENCODE_GO_OK) status = "Online - updated";
+    else if (info.result == OPENCODE_GO_AUTH) status = "Auth failed";
+    else if (info.result == OPENCODE_GO_FORBIDDEN) status = "Forbidden";
+    else if (info.has_snapshot) status = "Offline - cache";
+    paint_status(status);
 }
 
-/* No wifi_* on this tip — treat network as unavailable unless a fetch succeeds. */
-static void apply_status_after_paint(bool tried_fetch, opencode_go_result_t res)
+static void usage_delete(lv_event_t *event)
 {
-    if (!usage_store_has_key(PLAN_ID_OPENCODE_GO)) {
-        paint_status("No key");
-        return;
-    }
-    if (tried_fetch && res == OPENCODE_GO_OK) {
-        paint_status("Online - updated");
-        return;
-    }
-    if (tried_fetch && res == OPENCODE_GO_AUTH) {
-        paint_status("Auth failed");
-        return;
-    }
-    if (tried_fetch && res == OPENCODE_GO_FORBIDDEN) {
-        paint_status("Forbidden");
-        return;
-    }
-    if (s_have_snap) {
-        paint_status("Offline - cache");
-        return;
-    }
-    paint_status("Offline");
-}
-
-static bool do_fetch(void)
-{
-    if (!usage_store_has_key(PLAN_ID_OPENCODE_GO)) {
-        s_last_result = OPENCODE_GO_NO_KEY;
-        return false;
-    }
-    char key[USAGE_API_KEY_MAX + 1];
-    if (usage_store_get_key(PLAN_ID_OPENCODE_GO, key, sizeof(key)) != ESP_OK) {
-        plan_monitor_secure_zero(key, sizeof(key));
-        s_last_result = OPENCODE_GO_NO_KEY;
-        return false;
-    }
-    usage_snapshot_t snap;
-    opencode_go_result_t res = OPENCODE_GO_HTTP;
-    esp_err_t err = opencode_go_fetch(key, &snap, 0, &res);
-    plan_monitor_secure_zero(key, sizeof(key));
-    s_last_result = res;
-    s_last_refresh_us = esp_timer_get_time();
-    if (err == ESP_OK && res == OPENCODE_GO_OK) {
-        s_snap = snap;
-        s_have_snap = true;
-        s_fetched_unix = (int64_t)(esp_timer_get_time() / 1000000LL);
-        (void)usage_store_save_cache(PLAN_ID_OPENCODE_GO, &s_snap, s_fetched_unix);
-        ESP_LOGI(TAG_USAGE, "plan=opencode_go ui fetch ok rolling=%d weekly=%d monthly=%d",
-                 s_snap.rolling.percent, s_snap.weekly.percent, s_snap.monthly.percent);
-        return true;
-    }
-    /* Keep prior cache; never log key. */
-    ESP_LOGW(TAG_USAGE, "plan=opencode_go ui fetch failed result=%d", (int)res);
-    return false;
+    (void)event;
+    if (s_timer) lv_timer_delete(s_timer);
+    s_timer = NULL;
+    s_status = s_toast = NULL;
+    memset(s_pct, 0, sizeof(s_pct));
+    memset(s_bar, 0, sizeof(s_bar));
+    memset(s_reset, 0, sizeof(s_reset));
 }
 
 static void refresh_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    const int64_t now = esp_timer_get_time();
-    if (s_last_refresh_us && (now - s_last_refresh_us) < 5000000LL) {
-        set_toast("Wait 5s…");
-        return;
+    int64_t now = esp_timer_get_time();
+    if (s_last_refresh_us && now - s_last_refresh_us < 5000000LL) {
+        set_toast("Wait 5s..."); return;
     }
-    if (!usage_store_has_key(PLAN_ID_OPENCODE_GO)) {
-        set_toast("No key");
-        apply_status_after_paint(false, OPENCODE_GO_NO_KEY);
-        paint_windows();
-        return;
+    if (plan_monitor_refresh() == ESP_OK) {
+        s_last_refresh_us = now;
+        set_toast("");
+        usage_tick(NULL);
     }
-    set_toast("Refreshing…");
-    bool ok = do_fetch();
-    paint_windows();
-    apply_status_after_paint(true, s_last_result);
-    set_toast(ok ? "Updated" : (s_have_snap ? "Offline - kept cache" : "Offline"));
 }
 
 static void set_key_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    /* SoftAP portal not on this tip — no invented keyboard / portal. */
-    set_toast("Key via SoftAP (TODO)");
-    paint_status(usage_store_has_key(PLAN_ID_OPENCODE_GO) ? "Key on device" : "No key");
+    if (wifi_request(WIFI_CMD_PROV_START) != ESP_OK) { set_toast("Wi-Fi not ready"); return; }
+    ui_page = PAGE_WIFI;
+    ui_rebuild_requested = true;
 }
 
 static void clear_key_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    (void)usage_store_clear_key(PLAN_ID_OPENCODE_GO);
-    s_have_snap = false;
-    memset(&s_snap, 0, sizeof(s_snap));
-    paint_windows();
-    paint_status("No key");
-    set_toast("Key cleared");
-    ESP_LOGI(TAG_USAGE, "plan=opencode_go key cleared");
+    if (plan_monitor_clear_key() == ESP_OK) { set_toast("Clearing..."); usage_tick(NULL); }
 }
 
 static void style_bar(lv_obj_t *bar)
@@ -279,21 +225,20 @@ void ui_create_usage(void)
     lv_obj_align(s_toast, LV_ALIGN_BOTTOM_LEFT, margin, toast_y);
 
     lv_obj_t *foot = ui_label(ui_root, "Key stored on device - never shown in full", 14, UI_TEXT_MUTED);
-    lv_obj_set_width(foot, content_w);
+    lv_obj_set_size(foot, content_w, lv_font_montserrat_14.line_height);
     lv_label_set_long_mode(foot, LV_LABEL_LONG_DOT);
     lv_obj_align(foot, LV_ALIGN_BOTTOM_LEFT, margin, portrait ? -10 : -8);
 
-    /* Enter: paint cache first; if has_key try fetch (STA may fail → keep cache). */
-    (void)usage_store_init();
-    load_cache_into_ui();
-    paint_windows();
-    bool tried = false;
-    if (usage_store_has_key(PLAN_ID_OPENCODE_GO)) {
-        tried = true;
-        (void)do_fetch();
-        paint_windows();
-    }
-    apply_status_after_paint(tried, s_last_result);
+    /* Snapshot first, then enqueue: network waits never run on LVGL. */
+    lv_obj_t *lifetime = lv_obj_create(ui_root);
+    lv_obj_remove_style_all(lifetime);
+    lv_obj_set_size(lifetime, 0, 0);
+    lv_obj_clear_flag(lifetime, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(lifetime, usage_delete, LV_EVENT_DELETE, NULL);
+    s_seen_seq = UINT32_MAX;
+    usage_tick(NULL);
+    (void)plan_monitor_refresh();
+    s_timer = lv_timer_create(usage_tick, 200, NULL);
 
     ui_entrance(s_status, 0, 30);
     ui_entrance(refresh, 0, 120);

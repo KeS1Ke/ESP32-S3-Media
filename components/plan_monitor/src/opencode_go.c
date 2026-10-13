@@ -1,5 +1,6 @@
 /* OpenCode Go usage: HTTPS GET + Bearer. Never logs the key or Authorization. */
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include "esp_log.h"
 #include "esp_http_client.h"

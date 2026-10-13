@@ -25,3 +25,6 @@ __pycache__/
 # which is not ours to redistribute.
 sdcard/
 shots/
+
+usage_status.json
+test_plan_artifacts/

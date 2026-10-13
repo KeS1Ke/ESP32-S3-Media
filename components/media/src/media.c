@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 #include "driver/gpio.h"
 
@@ -303,7 +305,8 @@ static void scan_card(void)
 {
     /* The Home page reads these from the UI task, so the reset is atomic too. */
     for (int kind = 0; kind < 4; ++kind) __atomic_store_n(&counts[kind], 0, __ATOMIC_RELEASE);
-    static const char *dirs[] = {"/sdcard", "/sdcard/MUSIC", "/sdcard/PICTURE", "/sdcard/VIDEO", "/sdcard/TEXT"};
+    static const char *dirs[] = {"/sdcard", "/sdcard/MUSIC", "/sdcard/PICTURE", "/sdcard/DCIM",
+                                 "/sdcard/VIDEO", "/sdcard/TEXT"};
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i) scan_dir(dirs[i]);
     for (int kind = 0; kind < 4; ++kind) {
         if (counts[kind] > 1) qsort(list_of(kind), (size_t)counts[kind], sizeof(item_t), compare_items);
@@ -1033,6 +1036,11 @@ static void mount_card(void)
         return;
     }
     __atomic_store_n(&sd_ready, true, __ATOMIC_RELEASE);
+    /* Camera captures land in DCIM; create it on first mount so media_capture_save
+       and the Gallery scan both see a real directory (EEXIST is fine). */
+    if (mkdir("/sdcard/DCIM", 0775) != 0 && errno != EEXIST) {
+        ESP_LOGW(TAG, "mkdir /sdcard/DCIM failed: errno=%d", errno);
+    }
     scan_card();
     /* A different card means different files: drop any decoded picture that is
        still sitting in a frame buffer or in the prefetch slot. */
@@ -1049,6 +1057,19 @@ static void mount_card(void)
     ESP_LOGI(TAG, "SD card mounted");
 }
 
+
+void media_camera_control_init(void);
+void media_camera_control_poll(bool sd_ready);
+
+void media_capture_catalog_changed(const char *path)
+{
+    /* Append on the owning task: existing catalog indices remain valid. */
+    const char *name = strrchr(path, '/');
+    if (name) add_file(KIND_PICTURE, "/sdcard/DCIM", name + 1);
+    forget_frames();
+    decoded_serial = -1;
+}
+
 static void media_task(void *arg)
 {
     media_start_t *start = arg;
@@ -1061,6 +1082,7 @@ static void media_task(void *arg)
     if (codec_ready) audio_hw_set_volume(volume_percent);
     else snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
     while (true) {
+        media_camera_control_poll(sd_ready);
         /* Kept above the SD branch: a width retune must still take effect while
            the card is missing, which is when the title is on screen most. */
         tick_audio_title();
@@ -1221,6 +1243,7 @@ static void media_start_free_buffers(void)
 
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
+    media_camera_control_init();
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[0] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     frames[1] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

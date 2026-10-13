@@ -172,6 +172,9 @@ void ui_page_header(const char *title)
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *heading = ui_label(ui_root, title, 30, UI_TEXT);
+    /* Leave room for back and Wi-Fi status; keep long headings on one line. */
+    lv_obj_set_size(heading, ui_screen_w - 112, lv_font_montserrat_32.line_height);
+    lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
     lv_obj_align(heading, LV_ALIGN_TOP_LEFT, UI_MARGIN + 44, 10);
 
     lv_obj_t *rule = ui_hairline(ui_root, ui_screen_w - 2 * UI_MARGIN);
@@ -184,6 +187,10 @@ void ui_page_header(const char *title)
     lv_obj_set_style_bg_color(tick, lv_color_hex(UI_ACCENT), 0);
     lv_obj_set_style_bg_opa(tick, LV_OPA_COVER, 0);
     lv_obj_clear_flag(tick, LV_OBJ_FLAG_CLICKABLE);
+
+    /* Status bar Wi-Fi glyph, top-right of every inner page's masthead. */
+    lv_obj_t *wifi_icon = ui_wifi_status_icon_create(ui_root);
+    lv_obj_align(wifi_icon, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, 22);
 
     ui_entrance(back, 0, 0);
     ui_entrance(heading, 0, 20);

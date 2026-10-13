@@ -91,6 +91,23 @@ esp_err_t usage_store_load_cache(const char *plan_id, usage_snapshot_t *out,
                                  int64_t *fetched_unix);
 esp_err_t usage_store_clear_cache(const char *plan_id);
 
+/* UI-safe asynchronous API. Call start once during main initialization.
+   Key commands copy/wipe input; the worker alone owns HTTP and NVS writes.
+   New requests invalidate late results; widgets are never touched by workers. */
+typedef struct {
+    usage_snapshot_t snapshot;
+    bool has_snapshot, has_key, busy;
+    opencode_go_result_t result;
+    uint32_t seq;
+    int64_t fetched_unix;
+    char key_mask[USAGE_KEY_MASK_MAX];
+} plan_monitor_info_t;
+esp_err_t plan_monitor_start(void);
+esp_err_t plan_monitor_refresh(void);
+esp_err_t plan_monitor_set_key(const char *key, size_t length);
+esp_err_t plan_monitor_clear_key(void);
+void plan_monitor_info(plan_monitor_info_t *out);
+
 #ifdef __cplusplus
 }
 #endif

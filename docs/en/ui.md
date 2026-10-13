@@ -4,41 +4,19 @@
 
 [Back to overview](../../README.md)
 
-`components/ui` owns the main menu and the feature pages. Branch `feat/opencode-usage` adds a first-class main-menu tile **Plans** (plan list → OpenCode Go usage detail); the backend is documented in [Usage](usage.md). The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
-
-**Menu tile counts (tip vs merge matrix):**
-
-| Tip | Main-menu tiles |
-| --- | --- |
-| This tip `feat/opencode-usage` @ `7fc6978` (UI `31473a0` + shell/host `7fc6978`) | **4 tiles** Home / Gallery / Audio / **Plans** (`PAGE_SETTINGS` enum kept, Settings off the menu) |
-| [PR #7](https://github.com/KeS1Ke/ESP32-BOX3/pull/7) Home+Settings (no Plans) | **3 tiles** Home / Gallery / Audio (Settings folded into Home) |
-| PR #7 + this module | Still **4 tiles** … / **Plans** (same product intent as this tip) |
-| PR #7 + Camera + this module | **5 tiles** Home / Gallery / Audio / Camera / **Plans** |
-
-Plans is always the last tile. The menu opens `PAGE_PLANS` only — never put `PAGE_USAGE` on the menu. Geometry and widgets follow Lucchini `31473a0` (`ui_menu.c` / `ui_plans.c` / `ui_usage.c`); K0 and host `usage_store` follow Sanya `7fc6978`.
+`components/ui` owns six screens: the main menu, Home, Gallery, Audio, Camera and Settings (`PAGE_CAMERA = 5`, see [Camera](camera.md)). The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
 
 Widgets are created and deleted only in the LVGL task. Taps, back and accent-colour changes all record a request first, and the task clears the screen and rebuilds the current page. Rotation goes through the same rebuild path.
 
 ## Navigation and appearance
 
-The main-menu icons are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The fourth tile uses `icon-plans` (`make_icons.py` + `assets/icons/source/plans.png`). The main menu has no back button. Sub-pages have a 42×42 `<` in the top-left: usually back to the menu; **Usage returns to Plans first** (`ui_shell.c`: on Plans, K0 → menu; on Usage, K0 → Plans).
+The main menu has five icons ordered Home, Gallery, Audio, Camera (landscape 3+2, portrait 2×3). They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages have a 42×42 `<` in the top-left corner that returns to the main menu; the Camera page, like Audio, also returns on a header tap.
 
 Sub-page backgrounds run from `#0a0e1f` to `#101a38` as a gradient, cards are `#1a2140`, body text `#f5f7ff`, muted text `#6b7494` (`UI_TEXT_MUTED` — used by card titles, the Home card titles, the Gallery Info credit, the Audio status line, the `Vol` prefix and the device line), dim text `#a6b0d6` (`UI_TEXT_DIM` — used by the Gallery status line (including `Decoding N%`), `/ 总时长`, the volume percentage, and `Sensor offline` and the Accent note in Settings; do not confuse it with muted text, it is brighter). The accent colour defaults to pink `#ffa8cb` (dark end `#d96a9e`) and can be switched to cyan `#5ee8f2` (dark end `#2f8fdd`). Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. (The colour values follow the tokens in `components/ui/src/ui_priv.h`; `UI_TEXT_DIM`/`UI_TEXT_MUTED` are at `ui_priv.h:23-24`.)
 
-### Page enum
-
-`ui_page_t` is **append-only** (`ui_priv.h` @ `31473a0`):
-
-`PAGE_MENU` · `PAGE_HOME` · `PAGE_GALLERY` · `PAGE_AUDIO` · `PAGE_SETTINGS` · **`PAGE_PLANS`** · **`PAGE_USAGE`**
-
-- `PAGE_PLANS` — plan list (tile target)
-- `PAGE_USAGE` — usage detail (v1 = OpenCode Go)
-
-If the tip already has `PAGE_WIFI` / `PAGE_CAMERA`, append after those. `PAGE_SETTINGS` is retained; on this tip Settings is off the menu (the Settings page can still open via the enum). On PR #7, Settings redirects to Home.
-
 ### Entrance animation
 
-Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, dist, delay)` (`ui_widgets.c`) fades the style opacity from 0 to 255 over 220 ms while dropping `translate_y` from `dist` back to 0, and `delay` is each widget's own start offset. It only changes the style opacity / translate and takes no part in layout, so the page's 200 ms refresh timer does not fight the animation for position. `ui_page_header()` already sets it up for the back button, the title and the colour bar; each page then adds it to its own cards, buttons and sliders in visual order: Home's four cards are staggered by 50 ms; Gallery / Audio / Settings as before. The four menu tiles also enter: `ui_entrance(button, 8, 40 + i * 55)` (`ui_menu.c` @ `31473a0`). Plans row / hairline at 40 / 60 ms; Usage status at 30 ms, window titles staggered 40+i×20 ms, Refresh at 120 ms.
+Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, dist, delay)` (`ui_widgets.c:170-192`) fades the style opacity from 0 to 255 over 220 ms while dropping `translate_y` from `dist` back to 0, and `delay` is each widget's own start offset. It only changes the style opacity / translate and takes no part in layout, so the page's 200 ms refresh timer does not fight the animation for position. `ui_page_header()` already sets it up for the back button, the title and the colour bar (`ui_widgets.c:221-223`); each page then adds it to its own cards, buttons and sliders in visual order: Home's four cards are staggered by 50 ms (`ui_home.c:96`), Gallery's box / mode button / three bottom buttons / Info run from 60 ms to 180 ms (`ui_gallery.c:138-143`), Audio's disc and ring enter together, its three transport buttons at 100 / 120 / 140 ms and its slider at 150 ms (`ui_audio.c:125-126`, `:240-242`, `:183`/`:233`), and Settings' two cards at 60 / 120 ms (`ui_settings.c:80-81`). The main menu has no entrance animation (there is no `ui_entrance()` call in `ui_menu.c`).
 
 These values survive a rebuild and return to their defaults after a reset:
 
@@ -55,14 +33,7 @@ Auto rotate, accent colour and volume live only in this power-up's memory.
 
 ## Main menu
 
-The background is the user-provided wallpaper. This tip (`31473a0`) is **4 tiles** Home / Gallery / Audio / **Plans** (`menu_pages[]` / `icon-plans`).
-
-| Pose | Layout (`ui_menu.c`) |
-| --- | --- |
-| Landscape | Four 66×66 bottom buttons, `LV_ALIGN_BOTTOM_MID`, x offsets `-111 / -37 / 37 / 111`, y `-12` |
-| Portrait | 196×160 dock (`BOTTOM_MID`, y `-8`, radius 24, translucent); 2×2 inside, buttons 74×74, centre offsets `(±41, ±38)` |
-
-Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
+The background is the user-provided wallpaper. Landscape places five transparent 66×66 touch buttons at the bottom in a 3+2 layout; portrait uses a translucent bottom dock with the buttons in a 2×3 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
 
 ## Home
 
@@ -114,32 +85,19 @@ Dragging updates the percentage immediately and calls `media_audio_set_volume()`
 The upper progress bar is read-only because the media layer has no seek command. Volume uses touch; track changes and play/pause use the physical keys. Time, status, progress and title refresh from media snapshots every 200 ms.
 
 
-## Plans (plan list)
+## Camera
 
-Opened from the main-menu tile (`ui_plans.c` @ `31473a0`). Header title **Plans**.
+Full-screen GC0308 preview page, page id = 5. Preview, the top-right mirror / flip / rotate-90 toggles, overlays, DCIM save and Gallery's second picture root are in **[Camera](camera.md)**; hardware in [Board · On-board camera GC0308 (J8)](board.md#on-board-camera-gc0308-j8).
 
-| Control | Behaviour |
+| Key | Action |
 | --- | --- |
-| Row **OpenCode Go** + `>` | Tappable → `PAGE_USAGE` |
-| Trailing summary | Cache → rolling `%`; no key → `No key`; key, no cache → `Offline` |
-| Subtitle | `Usage windows` |
-| Hairline | Under the row |
+| K0 short | Capture |
+| K0 long | Back to the main menu |
+| K1 short | Toggle last-shot thumbnail review |
+| K2 short | Cycle preview fit / fill |
+| K1 / K2 long | Reserved |
 
-Header back / **K0 short** → main menu (wired in `ui_shell.c` @ `7fc6978`). Behaviour and privacy: [Usage](usage.md).
-
-## Usage (OpenCode Go detail)
-
-Opened from Plans (`ui_usage.c` @ `31473a0`). Header title **OpenCode Go**.
-
-| Area | Content |
-| --- | --- |
-| Status | `No key` / `Online - updated` / `Auth failed` / `Forbidden` / `Offline - cache` / `Offline` |
-| Three windows | **Rolling (5h)** / **Weekly** / **Monthly**: trailing `%` (`--` if empty), full-width ×6 px bar; portrait shows `resetsAt` (`—` if empty); landscape hides the timestamp |
-| Bottom trio | **Refresh** (primary; 5 s cooldown toast `Wait 5s…`) · **Set key** · **Clear** |
-| Toast | e.g. `Refreshing…` / `Updated` / `Key via SoftAP (TODO)` / `Key cleared` |
-| Footnote | `Key stored on device · never shown in full` |
-
-On enter: paint cache first; if a key is present, try `opencode_go_fetch` (keep cache if STA fails — this tip has no Wi‑Fi STA API yet). **Set key** still only toasts `Key via SoftAP (TODO)` (Captive not wired); **Clear** calls `usage_store_clear_key`. Host strong symbols live in `simulator/host/host_usage_store.c` (`7fc6978`; optional `BOX3_SIM_USAGE_KEY` seed; weak stubs removed). The screen never shows the full key. Header back / **K0 short** → Plans (wired @ `7fc6978`). See [Usage](usage.md).
+Tap the header to return to the menu (same as Audio). Not yet accepted on real hardware.
 
 ## Settings
 
@@ -157,8 +115,10 @@ Two cards side by side in landscape, stacked in portrait.
 - `components/ui/src/ui_gallery.c`
 - `components/ui/src/ui_audio.c`
 - `components/ui/src/ui_settings.c`
-- `components/ui/src/ui_plans.c` (`31473a0`)
-- `components/ui/src/ui_usage.c` (`31473a0` / `7fc6978`)
+- `components/ui/src/ui_camera.c`
 - `components/ui/src/ui_widgets.c`
-- `components/plan_monitor/` — HTTP / parse / NVS; see [Usage](usage.md)
-- `simulator/host/host_usage_store.c` — host `usage_store_*` (`7fc6978`)
+
+
+## Integrated module contracts / 集成接口
+
+Settings are part of Home. Menu: Home/Gallery/Audio/Camera/Plans; Wi-Fi is entered from Home or Usage Set key. Camera=5, Wi-Fi=6, Plans=7, Usage=8; old ids 0..4 remain stable. Camera/media, Wi-Fi/settings and plan-monitor I/O run on background owners. UI only posts commands and reads snapshots. Current usage/key workflow and verification: [中文](../用量.md) / [English](usage.md).

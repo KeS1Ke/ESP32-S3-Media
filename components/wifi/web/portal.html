@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BOX3 Wi-Fi</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#111;color:#eee}
+main{max-width:420px;margin:0 auto;padding:16px}h1{font-size:20px;margin:4px 0 12px}
+.l{display:flex;justify-content:flex-end}.l button{width:auto;padding:4px 10px;font-size:13px;background:#333}
+label{display:block;margin:12px 0 4px;color:#aaa;font-size:14px}
+input,select,button{width:100%;font-size:16px;padding:12px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
+button{background:#2d7ff9;border:0;margin-top:16px}button:disabled{opacity:.5}
+#aps{max-height:40vh;overflow:auto;margin:0;padding:0;list-style:none}
+#aps li{padding:10px;border-bottom:1px solid #333;display:flex;justify-content:space-between}#aps li.s{background:#24345a}
+#msg{margin-top:16px;min-height:1.4em}.ok{color:#5c5}.err{color:#f66}small{color:#888}
+</style>
+</head>
+<body>
+<main>
+<div class="l"><button id="lang" type="button">English</button></div>
+<h1 data-t="title"></h1>
+<label data-t="pick"></label>
+<ul id="aps"></ul>
+<button id="rescan" type="button" data-t="rescan"></button>
+<form id="f" autocomplete="off">
+<label for="ssid" data-t="ssid"></label>
+<input id="ssid" name="ssid" maxlength="32" required autocapitalize="off" autocorrect="off" spellcheck="false">
+<label for="pass" data-t="pass"></label>
+<input id="pass" name="pass" type="password" maxlength="63" autocomplete="new-password">
+<small data-t="passhint"></small>
+<button id="go" type="submit" data-t="connect"></button>
+</form>
+<label for="api">OpenCode Go API key / 套餐密钥</label>
+<input id="api" type="password" maxlength="256" autocomplete="off">
+<button id="savekey" type="button">Save key / 保存密钥</button>
+<div id="msg" role="status"></div>
+</main>
+<script>
+/* ---- Endpoints / token: keep aligned with components/wifi/src/wifi_portal.c ---- */
+var EP_SCAN = "/scan", EP_CONNECT = "/connect", EP_STATUS = "/status";
+var TOKEN = "{{TOKEN}}";          /* replaced by the firmware when serving GET / */
+var POLL_MS = 1000, POLL_MAX = 30; /* board tries STA for 15 s; allow AP channel hop */
+/* Security: password/token never go into URLs, storage, console or page text. */
+
+var T = {
+ zh:{title:"BOX3 Wi-Fi 配网",pick:"选择网络",rescan:"重新扫描",ssid:"网络名称（SSID，可手填隐藏网络）",pass:"密码",
+  passhint:"8–63 位；开放网络留空",connect:"连接",scanning:"正在扫描…",none:"没有找到网络，可手动输入",
+  sending:"正在提交…",connecting:"正在连接，请稍候…",connected:"已连接！IP：",closing:"热点即将关闭，可以断开手机了。",
+  auth:"连接失败：密码错误，请重试。",no_ap:"连接失败：找不到该网络。",other:"连接失败，请重试。",timeout:"连接超时，请重试。",
+  bad:"请输入网络名称；密码须为 8–63 位或留空。",forbid:"会话已失效，请刷新页面或在设备上重新开始配网。",busy:"设备正忙，请稍后再试。",
+  lost:"与设备的连接中断（热点可能在切换信道），正在重试…"},
+ en:{title:"BOX3 Wi-Fi setup",pick:"Choose a network",rescan:"Scan again",ssid:"Network name (SSID, or type a hidden one)",pass:"Password",
+  passhint:"8–63 characters; leave empty for open networks",connect:"Connect",scanning:"Scanning…",none:"No networks found; type one in",
+  sending:"Sending…",connecting:"Connecting, please wait…",connected:"Connected! IP: ",closing:"The hotspot will close now; you can disconnect.",
+  auth:"Failed: wrong password, try again.",no_ap:"Failed: network not found.",other:"Failed, please try again.",timeout:"Timed out, try again.",
+  bad:"Enter a network name; password must be 8–63 characters or empty.",forbid:"Session expired. Reload, or restart setup on the device.",busy:"Device busy, try again shortly.",
+  lost:"Lost contact with the device (hotspot may be changing channel), retrying…"}
+};
+var lang = /^zh/i.test(navigator.language || "") ? "zh" : "en";
+function $(id){return document.getElementById(id);}
+function t(k){return T[lang][k] || k;}
+function applyLang(){
+ document.documentElement.lang = lang;
+ var n = document.querySelectorAll("[data-t]");
+ for (var i = 0; i < n.length; i++) n[i].textContent = t(n[i].getAttribute("data-t"));
+ $("lang").textContent = lang === "zh" ? "English" : "中文";
+}
+function msg(k, cls, extra){var m = $("msg"); m.className = cls || ""; m.textContent = t(k) + (extra || "");}
+function bars(r){return r >= -60 ? "▂▄▆" : r >= -72 ? "▂▄" : "▂";}
+
+function scan(){
+ msg("scanning");
+ var x = new XMLHttpRequest();
+ x.open("GET", EP_SCAN); x.timeout = 12000;
+ x.onload = function(){
+  var ul = $("aps"); ul.textContent = "";
+  try {
+   var j = JSON.parse(x.responseText);
+   if (j.token) TOKEN = j.token;
+   var aps = j.aps || [];
+   aps.forEach(function(a){
+    var li = document.createElement("li"), s = document.createElement("span"), r = document.createElement("span");
+    s.textContent = (a.secure ? "🔒 " : "") + a.ssid; r.textContent = bars(a.rssi);
+    li.appendChild(s); li.appendChild(r);
+    li.onclick = function(){
+     var o = ul.querySelectorAll("li"); for (var i = 0; i < o.length; i++) o[i].className = "";
+     li.className = "s"; $("ssid").value = a.ssid; $("pass").focus();
+    };
+    ul.appendChild(li);
+   });
+   msg(aps.length ? "" : "none");
+   if (aps.length) $("msg").textContent = "";
+  } catch (e) { msg("none"); }
+ };
+ x.onerror = x.ontimeout = function(){ msg("lost", "err"); };
+ x.send();
+}
+
+function enc(s){return encodeURIComponent(s).replace(/%20/g, "+");}
+
+function submit(ev){
+ ev.preventDefault();
+ var ssid = $("ssid").value, pw = $("pass");
+ var pl = new Blob([pw.value]).size, sl = new Blob([ssid]).size;
+ if (!sl || sl > 32 || (pl && (pl < 8 || pl > 63))) { msg("bad", "err"); return; }
+ var body = "ssid=" + enc(ssid) + "&pass=" + enc(pw.value) + "&token=" + enc(TOKEN);
+ pw.value = "";                          /* clear immediately after reading */
+ $("go").disabled = true; msg("sending");
+ var x = new XMLHttpRequest();
+ x.open("POST", EP_CONNECT);
+ x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+ x.onload = function(){
+  body = "";
+  if (x.status === 202) { msg("connecting"); poll(0); return; }
+  $("go").disabled = false;
+  msg(x.status === 403 ? "forbid" : x.status === 409 ? "busy" : "bad", "err");
+ };
+ x.onerror = function(){ body = ""; $("go").disabled = false; msg("lost", "err"); };
+ x.send(body);
+}
+
+function poll(n){
+ if (n > POLL_MAX) { $("go").disabled = false; msg("timeout", "err"); return; }
+ setTimeout(function(){
+  var x = new XMLHttpRequest();
+  x.open("GET", EP_STATUS); x.timeout = 3000;
+  x.onload = function(){
+   var j; try { j = JSON.parse(x.responseText); } catch (e) { poll(n + 1); return; }
+   if (j.state === "connected") { msg("connected", "ok", (j.ip || "") + " — " + t("closing")); return; }
+   if (j.state === "failed") { $("go").disabled = false; msg(T[lang][j.reason] ? j.reason : "other", "err"); return; }
+   poll(n + 1);
+  };
+  x.onerror = x.ontimeout = function(){ msg("lost", "err"); poll(n + 1); };
+  x.send();
+ }, POLL_MS);
+}
+
+$("lang").onclick = function(){ lang = lang === "zh" ? "en" : "zh"; applyLang(); };
+$("rescan").onclick = scan;
+$("f").onsubmit = submit;
+$("savekey").onclick=function(){
+ var k=$("api").value.trim();$("api").value="";
+ var x=new XMLHttpRequest();x.open("POST","/plan/key");
+ x.setRequestHeader("Content-Type","application/x-www-form-urlencoded");
+ x.onload=function(){$("msg").textContent=x.status===200?"Submitted / 已提交":"Failed / 失败";};
+ x.send("action=set&plan=opencode_go&token="+enc(TOKEN)+"&key="+enc(k));k="";
+};
+applyLang(); scan();
+</script>
+</body>
+</html>

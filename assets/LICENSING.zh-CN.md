@@ -2,10 +2,11 @@
 
 本仓库**自己的源码**采用 MIT 许可证，见 [`../LICENSE`](../LICENSE)。
 
-另有三类内容**不在**这份 MIT 授权范围内，单独列在这里：
+另有四类内容**不在**这份 MIT 授权范围内，单独列在这里：
 
 - `components/media/third_party/` 下**随仓库携带的第三方源码**——各自保留自己的宽松许可
   （全部是公有领域或 MIT 类，因此与 MIT 兼容）；
+- **摄像头依赖**——从 ESP 组件注册表拉取的 `espressif/esp32-camera`，以及仅模拟器使用的 `stb_image_write.h`——见下节；
 - 随固件与 SD 卡一起分发的**点阵字库**；
 - **图像素材**——一张 CC BY 3.0 插画（图库占位）带署名要求、一张用户提供并授权纳入本仓库的主菜单壁纸（非 CC），另有两套是我们自己生成的、无需署名。
 
@@ -26,6 +27,18 @@
 
 `pngle` 自带一份 `miniz`。本工程重命名了 `tinfl`/`mz_*` 符号，使 pngle 绑定到此处随源码编译的那一份、
 而不是第二份副本。这个重命名是唯一的本地修改。
+
+
+## 摄像头依赖
+
+已于 **2026-10-12** 核对。
+
+| 组件 | 位置 | 许可 | 备注 |
+| --- | --- | --- | --- |
+| [`espressif/esp32-camera`](https://components.espressif.com/components/espressif/esp32-camera) `^2.1.8` | 固件；声明在 `components/camera/idf_component.yml`，由 IDF 组件管理器拉取（不随仓库携带） | **Apache-2.0**（注册表 v2.1.8 许可页） | GC0308 DVP 驱动与 `fmt2jpg` JPEG 编码。分发时保留许可文本与版权 / NOTICE 义务即与本项目 MIT 兼容。 |
+| `simulator/host/stb_image_write.h` v1.16 | **仅模拟器**（宿主拍照 JPEG 编码），不编进固件 | **公有领域（Unlicense）或 MIT**，由使用者择一（Sean Barrett；许可写在头文件末尾） | 未修改；许可文本保留在文件内。 |
+
+固件文档：[`docs/摄像头.md`](../docs/摄像头.md)、[`docs/板级.md`](../docs/板级.md#板载摄像头-gc0308j8)。
 
 ## 点阵字库
 
@@ -82,3 +95,9 @@
 就不需要署名，也没有许可文件适用；脚本本身即是该素材的权威来源。
 
 同一批生成器在宿主构建里镜像为 `simulator/gen_assets.py`。固件文档：`docs/构建与素材.md`。
+
+## Wi-Fi 配网用到的库（链接使用，不随仓库携带）
+
+- lwIP（经 ESP-IDF `components/lwip`）：BSD-3-Clause，Copyright (c) 2001, 2002 Swedish Institute of Computer Science。用于门户 DNS socket 与网络协议栈。已核对本地 ESP-IDF 的 `components/lwip/lwip/COPYING`。
+- Project Nayuki 的 QR Code generator，随 LVGL 携带于 `src/libs/qrcode/qrcodegen.c`，经 `lv_qrcode` 使用（`CONFIG_LV_USE_QRCODE=y`）：MIT 许可，Copyright (c) Project Nayuki。已核对文件头。
+- `components/wifi/web/portal.html` 为本项目自写，不引用外部 CDN 或字体。

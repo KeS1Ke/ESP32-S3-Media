@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Build the four menu icons: iOS-style app tiles, composited here from a gradient,
+"""Build the five menu icons: iOS-style app tiles, composited here from a gradient,
 a squircle mask and a white Material Symbols glyph (source/*.png, Apache-2.0 --
 see ../LICENSING.md).
 
@@ -42,6 +42,7 @@ TILES = {
     "home": {"top": (0x5A, 0xC8, 0xFA), "bottom": (0x0A, 0x84, 0xFF), "glyph": 0.58},
     "gallery": {"top": (0xFF, 0xD6, 0x0A), "bottom": (0xFF, 0x9F, 0x0A), "glyph": 0.60},
     "audio": {"top": (0xFF, 0x64, 0x82), "bottom": (0xFA, 0x23, 0x3B), "glyph": 0.60},
+    "camera": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x00, 0x8E, 0xD6), "glyph": 0.60},
     "settings": {"top": (0xB4, 0xBA, 0xC4), "bottom": (0x64, 0x68, 0x6F), "glyph": 0.60},
     # Plans: teal/indigo subscriptions tile (Material-style stack + monitor).
     "plans": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x58, 0x56, 0xD6), "glyph": 0.62},
@@ -123,6 +124,8 @@ def write_preview(blobs: dict, out: Path) -> None:
     wash = Image.new("RGB", background.size, (0x10, 0x20, 0x3B))
     background = Image.blend(background, wash, 0.2).convert("RGBA")
 
+    # Landscape 3+2 preview (mirrors ui_menu.c).
+    pos = [(-96, -82), (0, -82), (96, -82), (-48, -12), (48, -12)]
     for index, name in enumerate(ICONS):
         blob = blobs[name]
         color = blob[: ICON_EDGE * ICON_EDGE * 2]
@@ -131,8 +134,9 @@ def write_preview(blobs: dict, out: Path) -> None:
         for i in range(ICON_EDGE * ICON_EDGE):
             r, g, b = rgb565_at(color, i * 2)
             icon.putpixel((i % ICON_EDGE, i // ICON_EDGE), (r, g, b, alpha[i]))
-        center_x = 160 + (-111, -37, 37, 111)[index]
-        center_y = 240 - 12 - ICON_EDGE // 2
+        ox, oy = pos[index]
+        center_x = 160 + ox
+        center_y = 240 + oy - ICON_EDGE // 2
         background.alpha_composite(icon, (center_x - ICON_EDGE // 2, center_y - ICON_EDGE // 2))
 
     background.convert("RGB").resize((640, 480), Image.NEAREST).save(out)

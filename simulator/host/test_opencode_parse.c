@@ -84,6 +84,13 @@ int main(int argc, char **argv)
     expect(err == ESP_ERR_INVALID_RESPONSE, "malformed → INVALID_RESPONSE");
 
     /* --- arg checks --- */
+    const char *invalid[] = {"{\"usage\":{\"rolling\":null}}",
+                            "{\"usage\":{\"rolling\":123}}",
+                            "{\"usage\":{\"rolling\":{}}}",
+                            "{\"usage\":{\"rolling\":{\"status\":\"ok\",\"percent\":\"bad\"}}}"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+        expect(opencode_go_parse_body(invalid[i], strlen(invalid[i]), &snap) == ESP_ERR_INVALID_RESPONSE,
+               "non-object/empty/invalid windows must fail");
     expect(opencode_go_parse_body(NULL, 0, &snap) == ESP_ERR_INVALID_ARG, "null json");
     expect(opencode_go_parse_body("{}", 2, NULL) == ESP_ERR_INVALID_ARG, "null out");
 

@@ -14,6 +14,7 @@
  */
 #include "plan_monitor.h"
 #include "host_sim.h"
+#include "host_os.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,6 +87,11 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
     if (!out) return ESP_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
 
+    /* Acceptance tests can model a slow network without making HTTP calls. */
+    const char *delay = getenv("BOX3_SIM_USAGE_DELAY_MS");
+    long ms = delay ? strtol(delay, NULL, 10) : 0;
+    if (ms > 0 && ms <= 30000) Sleep((DWORD)ms);
+
     const char *mode = getenv("BOX3_SIM_USAGE");
     if (!mode) mode = "";
 
@@ -136,4 +142,20 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
     }
 
     return load_and_parse(path, out, result);
+}
+
+void host_plan_monitor_dump_status(void)
+{
+    plan_monitor_info_t info;
+    plan_monitor_info(&info);
+    char path[HOST_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/usage_status.json", host_sim_dir());
+    FILE *file = fopen(path, "w");
+    if (!file) return;
+    fprintf(file, "{\"seq\":%u,\"busy\":%s,\"has_key\":%s,\"has_snapshot\":%s,"
+                  "\"result\":%d,\"rolling\":%d,\"weekly\":%d,\"monthly\":%d}\n",
+            info.seq, info.busy ? "true" : "false", info.has_key ? "true" : "false",
+            info.has_snapshot ? "true" : "false", (int)info.result,
+            info.snapshot.rolling.percent, info.snapshot.weekly.percent, info.snapshot.monthly.percent);
+    fclose(file);
 }

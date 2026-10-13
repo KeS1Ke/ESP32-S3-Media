@@ -37,6 +37,8 @@ static void fill_window(cJSON *obj, usage_window_t *w)
         w->percent = (int)v;   /* API already floors; keep int */
     }
 
+    if (!cJSON_IsNumber(pct)) w->status = USAGE_WIN_UNKNOWN;
+
     const cJSON *ra = cJSON_GetObjectItemCaseSensitive(obj, "resetsAt");
     if (cJSON_IsString(ra) && ra->valuestring) {
         strncpy(w->resets_at, ra->valuestring, USAGE_RESETS_AT_MAX);
@@ -59,10 +61,10 @@ esp_err_t opencode_go_parse_body(const char *json, size_t len, usage_snapshot_t 
         fill_window(cJSON_GetObjectItemCaseSensitive(usage, "rolling"), &out->rolling);
         fill_window(cJSON_GetObjectItemCaseSensitive(usage, "weekly"), &out->weekly);
         fill_window(cJSON_GetObjectItemCaseSensitive(usage, "monthly"), &out->monthly);
-        /* Require at least one recognized window object present. */
-        if (cJSON_GetObjectItemCaseSensitive(usage, "rolling") ||
-            cJSON_GetObjectItemCaseSensitive(usage, "weekly") ||
-            cJSON_GetObjectItemCaseSensitive(usage, "monthly"))
+        /* Require usable data, not merely a field name or an empty object. */
+        if (out->rolling.status != USAGE_WIN_UNKNOWN ||
+            out->weekly.status != USAGE_WIN_UNKNOWN ||
+            out->monthly.status != USAGE_WIN_UNKNOWN)
             err = ESP_OK;
     }
     cJSON_Delete(root);
