@@ -1,9 +1,8 @@
 # 交接：模拟器的板级音频模型（ES8311 音量 / 功放底噪 / I2S ppm / DMA 饿死）
 
-> **2026-10-13 — OpenCode Go usage（`feat/opencode-usage`）**  
-> Host stub：`host/host_plan_monitor.c` 代替真实 HTTPS `opencode_go_fetch`；`host/host_usage_store.c` 提供 in-RAM `usage_store_*`（萨尼娅）；假 Key 仅 `test-key` / `test-key-auth` / `test-key-forbidden`（或空 → NO_KEY）；fixture 在 `fixtures/usage_*.json`。单元测试：`./test_opencode_parse fixtures`（`build_sim.sh` 会编并跑）。  
-> **UI 调用：** 有 Key 时 `opencode_go_fetch("test-key", &snap, 0, &res)`（或从 `usage_store_get_key` 取假 Key）；无 Key 传 `NULL`/空串。`BOX3_SIM_USAGE=ok|rate_limited|partial|auth|forbidden|nokey`；`BOX3_SIM_USAGE_JSON=<path>` 可覆盖；`BOX3_SIM_USAGE_KEY` 可种子假 Key。  
-> **菜单断言（已跟）：** 4 格 Home / Gallery / Audio / **Plans**（无 Settings 磁贴）。`PAGE_*` 不重排：`sim_ctl` / PROTOCOL = 0 menu / 1 home / 2 gallery / 3 audio / 4 settings（保留）/ 5 plans / 6 usage。`SIM_SRCS` 含 `ui_plans.c` / `ui_usage.c`；壳临时 `#include` 宿主 hack 已清。不推、不独占跑模拟器 QC。
+> **2026-10-13 — integrated usage / camera / Wi-Fi**
+> UI calls plan_monitor_refresh/clear_key and reads plan_monitor_info; only the worker calls the fake host HTTPS backend and usage_store. Key setup uses the SoftAP /plan/key route. Camera=5, Wi-Fi=6, Plans=7, Usage=8. BOX3_SIM_USAGE_DELAY_MS models a slow background fetch; tests/test_plan_monitor.py covers navigation, token checks and stale-result cancellation. No real API calls or keys are used.
+
 
 
 > 2026-10-08：本文音频标定记录使用旧 CD 播放器布局。当前主菜单仅触摸，Audio 使用实体键切歌/播放与独立音量滑动条；交互坐标见 [README](README.md#主菜单与音频页操作2026-10-08)，不要复用本文旧按钮/滑杆坐标。

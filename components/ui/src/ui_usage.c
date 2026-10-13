@@ -243,4 +243,3 @@ void ui_create_usage(void)
     ui_entrance(s_status, 0, 30);
     ui_entrance(refresh, 0, 120);
 }
-
