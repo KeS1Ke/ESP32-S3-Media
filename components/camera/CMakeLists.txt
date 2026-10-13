@@ -19,6 +19,9 @@ idf_component_register(SRCS ${CAMERA_SRCS}
 if(CONFIG_BOX3_CAMERA_DVP)
     foreach(sym SCCB_Probe SCCB_Read SCCB_Write SCCB_Read16 SCCB_Write16
                 SCCB_Read_Addr16_Val16 SCCB_Write_Addr16_Val16)
-        target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
+        # --wrap creates synthetic references during linking; force the wrapper
+        # archive member into the link even when no C object references it.
+        target_link_libraries(${COMPONENT_LIB} INTERFACE
+                              "-Wl,--wrap=${sym}" "-Wl,--undefined=__wrap_${sym}")
     endforeach()
 endif()
