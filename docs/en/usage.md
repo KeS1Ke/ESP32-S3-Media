@@ -24,4 +24,4 @@ The body is received under the same finite deadline as `/connect`: 5 s cumulativ
 
 The component depends on mbedtls; there is no separate esp_crt_bundle component.
 
-On 2026-10-14 a board on COM11 stored a key and the usage request returned Rolling / Weekly / Monthly readings. The host simulator is no longer in this tree. Older simulator pass counts below are historical and do not describe the current tree. They were: ESP-IDF 5.5.5 build, test_plan_monitor.py 9 PASS / 0 FAIL, camera harness 12 PASS, Wi-Fi harness 15 PASS / 0 FAIL / 1 SKIP (QR pixels). This documentation update did not re-run those harnesses.
+On 2026-10-14 a board on COM11 stored a key and the usage request returned Rolling / Weekly / Monthly readings. `tests/` covers only the media command FIFO contracts (see `tests/README.md`); usage and provisioning have no automated regression, so changes there need a hardware re-run.

@@ -1,16 +1,15 @@
 # 媒体命令契约测试
 
-在 Windows 安装 Visual Studio C++ Build Tools，并先构建 ESP-IDF 工程取得锁定的 LVGL 头文件，然后从固件根运行：
+在 Windows 安装 Visual Studio C++ Build Tools，然后从固件根运行：
 
 ```powershell
 python tests/run_media_command_tests.py
 ```
 
-工具链未被 vswhere 找到时，设置 `BX3_VCVARS` 为 `vcvars64.bat`。测试产物、真实 WAV/BMP 夹具和日志保存在 `.artifacts/media-command-tests/`；素材生成使用隔离副本，不覆盖模拟器的现有生成物。
+工具链未被 vswhere 找到时，设置 `BX3_VCVARS` 为 `vcvars64.bat`。编译产物与日志保存在 `.artifacts/media-command-tests/<时间戳>/`。
 
 - `test_media_command_queue.c`：九组生产 FIFO 契约，覆盖顺序、满队列、环绕、只查看不消费及页面代次过滤。
-- `test_media_commands.c`：七个公开媒体接口场景，覆盖三次 Next、混合顺序、完整队列消费、退出重进、取消检查、离页后命令拒绝及无卡命令不重放。
 
-集成测试链接真实宿主媒体、VFS、图片/文本/音频解码器，只替换系统时钟、内存接口及已有硬件音频适配器。通过 Win32 事件控制消费时机，不读取生产私有状态。每个场景使用独立进程。
+脚本用 MSVC（`/W4 /WX /Od`）只编译 `tests/test_media_command_queue.c` 与 `components/media/src/media_command_queue.c`，通过后打印 `MEDIA_COMMAND_TESTS_PASS (9 queue contracts)`。FIFO 核心不依赖平台，也可以直接用任意 C17 编译器编译这两个文件运行。
 
-FIFO 核心不依赖平台，可另用 C17 编译器编译两个源文件运行；本轮自动集成入口仅支持 Windows。这些测试不能替代 COM11 的固件烧录与实机验收。
+这些测试不能替代 COM11 的固件烧录与实机验收。

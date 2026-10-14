@@ -9,9 +9,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-/* grab/release/info are provided by components/camera (firmware) and
-   simulator/host/host_camera.c (simulator). The GNU weak fallbacks that used to
-   live here shadowed those implementations at archive-link time, so they are gone. */
+/* grab/release/info are provided by components/camera. The GNU weak fallbacks that
+   used to live here shadowed those implementations at archive-link time, so they are
+   gone. */
 
 static const char *TAG = "box3_camera";
 

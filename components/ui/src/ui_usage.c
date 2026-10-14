@@ -19,8 +19,7 @@ static int64_t s_last_refresh_us;
 
 static const char *win_title[3] = {"Rolling (5h)", "Weekly", "Monthly"};
 
-/* Host usage_store_* : simulator/host/host_usage_store.c (strong).
- * Device: components/plan_monitor/src/usage_store.c (NVS). */
+/* Usage storage lives in components/plan_monitor/src/usage_store.c (NVS). */
 
 static usage_window_t *win_at(usage_snapshot_t *s, int i)
 {

@@ -378,7 +378,7 @@ void ui_create_wifi(void)
     lv_qrcode_set_light_color(s_qr, lv_color_white());
     lv_obj_set_style_border_color(s_qr, lv_color_white(), 0);
     lv_obj_set_style_border_width(s_qr, qb, 0);
-#else   /* simulator lv_conf without LV_USE_QRCODE: same-size placeholder */
+#else   /* LV_USE_QRCODE off: same-size placeholder */
     s_qr = lv_obj_create(s_prov);
     lv_obj_remove_style_all(s_qr);
     lv_obj_set_size(s_qr, qt, qt);

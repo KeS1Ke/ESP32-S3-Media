@@ -6,4 +6,4 @@
 
 保留 Host、会话 token、body 长度验证。SSID JSON 缓冲按 32 字节各自最多展开为 6 个字符计算，避免截断与 IDF -Werror 构建失败。
 
-验证：ESP-IDF 5.5.5 构建通过，应用 0x2546a0 / 0x400000；ELF 中 wifi_prov_start/stop/get_status 为真实 strong 符号；Linux 模拟器构建通过，Wi-Fi harness 15 PASS / 0 FAIL / 1 SKIP（QR 像素未自动化）。未做手机/真机配网或 Windows MSVC 实编。
+验证：ESP-IDF 5.5.5 构建通过，应用 0x2546a0 / 0x400000；ELF 中 wifi_prov_start/stop/get_status 为真实 strong 符号。宿主模拟器已随 `simulator/` 于 2026-10-11 移出仓库，当时的 Wi-Fi harness 数字不再作数；未做手机/真机配网验收。

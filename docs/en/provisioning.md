@@ -48,21 +48,16 @@ The hotspot and its HTTP and DNS services stop when the post-connect key window 
 
 Note: the ESP32-S3 has one radio; in APSTA the hotspot follows the router's channel, so the phone may drop briefly while a connection is tested, and scans briefly interrupt the hotspot.
 
-## 9. Host simulator
-
-This repository no longer contains `simulator/`. The endpoints, Host checks and token rules above are the ones in on-device `components/wifi`. The old `127.0.0.1:8732` server, `wifi clock` and `simulator/PROTOCOL.md` cannot be run from this tree.
-
-## 10. Licences
+## 9. Licences
 lwIP (BSD-3-Clause) and the Nayuki QR Code generator bundled in LVGL `lv_qrcode` (MIT); see `assets/LICENSING.md`.
 
-## 11. Interface details (from Aila's de2fc13 contract)
+## 10. Interface details (from Aila's de2fc13 contract)
 - `POST /connect` codes: 202 accepted; 403 bad token or Host; 400 bad input; 409 already connecting; 413 body > 256 B. Empty `pass` means an open network.
 - `GET /status`: `{"state":"waiting|connecting|connected|failed","ip":"..","reason":"auth|no_ap|timeout|other|"}`; no Host check; never includes the token.
 - `GET /scan`: `{"aps":[{"ssid","rssi","secure"}],"token"}`; at least 10 s between rescans.
 - `/`, `/connect`, `/scan` and `/plan/key` require Host to be `192.168.4.1` or `192.168.4.1:80`.
 - The token is regenerated from the hardware RNG on every AP start and compared in constant time; the password is zeroed after parsing and never echoed; the AP password is never written to NVS or files; neither password nor token is logged.
 - Setup page `components/wifi/web/portal.html`: ≤ 8 KB, Chinese/English, no external resources. It contains both the Wi-Fi form and the OpenCode Go key field.
-- The old simulator server on port 8732 left with `simulator/`.
 
-## 12. Verification status
+## 11. Verification status
 On 2026-10-14 the current firmware was flashed on COM11: the phone portal can store an OpenCode Go key, and the hotspot does not close immediately after STA connects. Captive-portal screenshots per OS are still missing.

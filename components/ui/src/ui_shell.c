@@ -20,11 +20,11 @@ static const char *TAG = "box3_menu";
 #error "camera.h required (components/camera/include); 艾拉 owns the HAL"
 #endif
 
-/* The camera HAL comes from components/camera (firmware) and simulator/host/host_camera.c
-   (simulator); ui_camera.c owns the page. GNU weak fallbacks used to live here, but a weak
-   definition already satisfies the reference, so the archive members with the real
-   implementations were never pulled in: the firmware linked the stubs and ui_camera.c was
-   dead code. They also do not compile under MSVC. */
+/* The camera HAL comes from components/camera; ui_camera.c owns the page. GNU weak
+   fallbacks used to live here, but a weak definition already satisfies the reference,
+   so the archive members with the real implementations were never pulled in: the
+   firmware linked the stubs and ui_camera.c was dead code. They also do not compile
+   under MSVC. */
 
 static void keys_camera_capture(void)
 {
