@@ -1,6 +1,6 @@
 ---
 updated: 2026-10-14
-base_commit: 5d12be64d2fe08e461b352d059f6a3ec9ee0ea28
+base_commit: ffcb310c196ff4c3e79ca287a421713da7760ccc
 verify: "idf.py build; git diff --check"
 ---
 
@@ -10,7 +10,7 @@ verify: "idf.py build; git diff --check"
 
 # 进度与验收
 
-- 2026-10-14 相对 `5d12be6`：摄像头预览与拍照、Wi-Fi 热点配网、OpenCode Go 用量、Home 内自动旋转/强调色（NVS）、媒体命令队列。
+- `ffcb310`：摄像头预览与拍照、Wi-Fi 热点配网、OpenCode Go 用量、Home 内自动旋转/强调色（NVS）、媒体命令队列。入口 `main/main.c`，菜单 `components/ui/src/ui_menu.c`。
 - 2026-10-14 未重跑 `idf.py build` 与 `git diff --check`。
 
 # 阻塞
