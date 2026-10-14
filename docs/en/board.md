@@ -40,6 +40,7 @@ Read and write according to the register semantics in the datasheet (`instructio
 | Pin | Result |
 | --- | --- |
 | P1_7 | Releases the CHSC5432 reset |
+| P1_6 | Turns on VDD_2V8 (GC0308 camera supply), kept on |
 | P1_5 | Turns on VDDA_3V3 (the analogue supply for the audio codec and the microphone ADC, RT9193-33 enable) |
 | P1_4 | VBAT_EN |
 | P1_0 | Pulled low, turns the backlight on |
@@ -47,6 +48,30 @@ Read and write according to the register semantics in the datasheet (`instructio
 Once configured it prints a three-line register snapshot (`AW9523 P0/P1/misc`). The expander registers are kept across MCU resets and are only cleared by a power loss or RSTN; the snapshot tells "factory default" apart from "state left behind by the previous session", and the `id` on the `misc` line should always be `23`.
 
 The switch for the NS4150B amplifier is P0_5 on port 0, and is left to the audio initialisation so that this step does not rewrite the other bits of port 0.
+
+
+## On-board camera GC0308 (J8)
+
+This board (ALIENTEK ATK_DNESP32S3B3) has an on-board J8 camera socket fitted with a TYS-SM30W-V1 module (GC0308, DVP parallel). The driver is `espressif/esp32-camera` (`^2.1.8`), with the backend in `components/camera/src/camera_dvp.c`; the page and save path are in [Camera](camera.md). Pins come from the local schematic extraction (`instruction/`, not committed).
+
+| Signal | GPIO / source | Notes |
+| --- | --- | --- |
+| D0–D5 | GPIO7, 8, 9, 10, 11, 12 | |
+| D6 / D7 | GPIO4 / GPIO5 | |
+| PCLK | GPIO45 | strapping pin |
+| VSYNC | GPIO6 | |
+| HREF (net CAM_LREF) | GPIO46 | strapping pin |
+| XCLK / MCLK | On-board Y2 24 MHz crystal through R46 | `pin_xclk = -1`; `xclk_freq_hz` still set to 24 MHz |
+| PWDN | Not found on any GPIO / expander pin in the schematic | `pin_pwdn = -1` |
+| RESET | AW9523 P1_7 (TP_CAM_RESET, shared with the CHSC5432 touch reset) | `pin_reset = -1`, software reset only |
+| SCCB | Shares I²C0 (GPIO2 / GPIO3), address `0x21` | `pin_sccb_sda/scl = -1`, `sccb_i2c_port = 0` |
+| 2.8 V supply | AW9523 P1_6 (VDD_2V8_EN, U4 RT9193-28) | Driven high by `board_io_init()` and kept on |
+
+- Output is QVGA 320×240 RGB565. esp32-camera delivers big-endian; the HAL byte-swaps each pixel to little-endian.
+- None of the 11 DVP GPIOs were used by the firmware before, so there is no conflict.
+- SCCB transfers do not take `board_i2c_lock()`; single transactions are serialised by the `i2c_master` driver.
+
+Pending on real hardware: clean cold boot with GPIO45/46; image orientation; preview tearing with Wi-Fi on; SCCB concurrency with touch reads, volume writes and the audio bus-reset recovery.
 
 ## Code
 

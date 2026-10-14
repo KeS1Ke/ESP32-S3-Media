@@ -120,8 +120,6 @@ static int sanitize_hz(int hz)
     return hz < AUDIO_MIN_HZ ? AUDIO_MIN_HZ : AUDIO_MAX_HZ;
 }
 
-mp3_stream_t *mp3_stream_shared(void) { return &shared_mp3; }
-
 /* Separate instance for the video audio track, so a video reset or decode can
    never flush buffered music or its byte counter (H-2). */
 mp3_stream_t *mp3_stream_video(void) { return &video_mp3; }

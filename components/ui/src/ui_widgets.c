@@ -23,6 +23,9 @@ void ui_set_text(lv_obj_t *label, const char *text)
     lv_label_set_text(label, text);
 }
 
+/* Caption of a button built by ui_button_primary/ui_button_ghost: the label is
+   its first child. Kept from #8's Wi-Fi page, which updates its "Set up"
+   caption in place. */
 void ui_button_set_text(lv_obj_t *button, const char *text)
 {
     if (!button) return;
@@ -74,33 +77,6 @@ lv_obj_t *ui_button_primary(lv_obj_t *parent, const char *text, int width, int h
     return button;
 }
 
-lv_obj_t *ui_icon_button(lv_obj_t *parent, lv_image_dsc_t *dsc, const uint8_t *blob, int edge, int size,
-                         bool primary)
-{
-    lv_obj_t *button = lv_button_create(parent);
-    lv_obj_set_size(button, size, size);
-    lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_all(button, 0, 0);
-    lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_border_width(button, primary ? 0 : 1, 0);
-    lv_obj_set_style_border_color(button, lv_color_hex(UI_HAIRLINE), 0);
-    lv_obj_set_style_border_opa(button, LV_OPA_COVER, 0);
-    lv_obj_set_style_shadow_width(button, 0, 0);
-    lv_obj_set_style_outline_width(button, 0, 0);
-    lv_obj_set_style_bg_color(button, lv_color_hex(primary ? UI_ACCENT : UI_PANEL), 0);
-    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(button, LV_OPA_70, LV_STATE_PRESSED);
-    lv_obj_set_style_transition(button, &press_transition, LV_STATE_PRESSED);
-    lv_obj_set_style_transition(button, &press_transition, LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(button, LV_OPA_40, LV_STATE_DISABLED);
-    ui_bind_rgb565a8(dsc, blob, edge, edge);
-    lv_obj_t *icon = lv_image_create(button);
-    lv_image_set_src(icon, dsc);
-    lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_center(icon);
-    return button;
-}
-
 lv_obj_t *ui_card(lv_obj_t *parent, int width, int height)
 {
     lv_obj_t *card = lv_obj_create(parent);
@@ -134,9 +110,8 @@ static void entrance_opa_cb(void *obj, int32_t value)
     lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)value, 0);
 }
 
-void ui_entrance(lv_obj_t *obj, int dist, int delay)
+void ui_entrance(lv_obj_t *obj, int delay)
 {
-    (void)dist;
     if (!obj) return;
     lv_obj_set_style_opa(obj, LV_OPA_TRANSP, 0);
     lv_anim_t anim;
@@ -153,8 +128,14 @@ void ui_entrance(lv_obj_t *obj, int dist, int delay)
 static void back_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    ui_page = PAGE_MENU;
-    ESP_LOGI(TAG, "Return to menu");
+    /* Usage nests under Plans; everything else returns to the icon menu. */
+    if (ui_page == PAGE_USAGE) {
+        ui_page = PAGE_PLANS;
+        ESP_LOGI(TAG, "Return to plans");
+    } else {
+        ui_page = PAGE_MENU;
+        ESP_LOGI(TAG, "Return to menu");
+    }
     ui_rebuild_requested = true;
 }
 
@@ -166,6 +147,9 @@ void ui_page_header(const char *title)
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *heading = ui_label(ui_root, title, 30, UI_TEXT);
+    /* Leave room for back and Wi-Fi status; keep long headings on one line. */
+    lv_obj_set_size(heading, ui_screen_w - 112, lv_font_montserrat_32.line_height);
+    lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
     lv_obj_align(heading, LV_ALIGN_TOP_LEFT, UI_MARGIN + 44, 10);
 
     lv_obj_t *rule = ui_hairline(ui_root, ui_screen_w - 2 * UI_MARGIN);
@@ -179,10 +163,14 @@ void ui_page_header(const char *title)
     lv_obj_set_style_bg_opa(tick, LV_OPA_COVER, 0);
     lv_obj_clear_flag(tick, LV_OBJ_FLAG_CLICKABLE);
 
-    ui_entrance(back, 0, 0);
-    ui_entrance(heading, 0, 20);
-    ui_entrance(rule, 0, 40);
-    ui_entrance(tick, 0, 40);
+    /* Status bar Wi-Fi glyph, top-right of every inner page masthead. */
+    lv_obj_t *wifi_icon = ui_wifi_status_icon_create(ui_root);
+    lv_obj_align(wifi_icon, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, 22);
+
+    ui_entrance(back, 0);
+    ui_entrance(heading, 20);
+    ui_entrance(rule, 40);
+    ui_entrance(tick, 40);
 }
 
 void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int height)

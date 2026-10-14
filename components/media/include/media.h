@@ -8,10 +8,8 @@
 
 void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
 
-/* False until media_start() has allocated its buffers and started the media
-   task. When false, Audio/Gallery must not pretend media is working: Home's
-   SD card and the page detail strings report the failure instead of an empty
-   catalog forever. */
+/* Media task/controller ready (buffers allocated, task created). Not the same
+   check as media_sd_ready(): no card still previews, only saving fails. */
 bool media_ready(void);
 bool media_sd_ready(void);
 bool media_audio_hw_ready(void);
@@ -23,16 +21,6 @@ typedef struct {
     int count;
     int position_ms;
     int duration_ms;
-    int title_id;
-    const uint16_t *title_pixels;
-    int title_w;
-    int title_h;
-    /* The track name as text. Published under a seqlock: it is empty when the
-       media task was mid-copy, and never half a name. The Audio page no longer
-       needs it -- every title, Latin or CJK, is drawn by the same bitmap line
-       renderer through media_audio_title_copy() -- but the field stays part of
-       the published snapshot. */
-    char title[64];
     char detail[64];
 } media_audio_info_t;
 
@@ -72,13 +60,9 @@ typedef struct {
     bool playing;
     bool paused;
     int frame_id;
-    int title_id;
     const uint16_t *pixels;
     int width;
     int height;
-    const uint16_t *title_pixels;
-    int title_w;
-    int title_h;
     /* 0..99 while a picture is being decoded, -1 when nothing is running. */
     int progress;
     char detail[72];
@@ -86,14 +70,50 @@ typedef struct {
 
 media_view_t media_view_get(void);
 void media_view_info(media_view_info_t *out);
-/* Same contract as media_audio_title_copy(), for the Gallery's title bar. */
-bool media_view_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
 void media_view_request(int box_w, int box_h);
 void media_view_step(int delta);
-void media_view_cycle(void);
 void media_view_page(int delta);
 void media_view_play_toggle(void);
 void media_view_halt(void);
 /* UI reports which frame id it currently displays, or -1 when none. The media
    task will not overwrite the buffer holding that id. */
 void media_view_bound(int frame_id);
+
+/* ---- Camera capture → /sdcard/DCIM ---------------------------------------
+   萨尼娅 owns this API. Always writes IMG_NNNN.JPG: a JPEG still is passed
+   through, an RGB565 still is encoded to JPEG (quality 80). NNNN is the
+   highest existing IMG_* number in DCIM plus one. Gallery scans DCIM as a
+   second picture root. Prefer calling from the media task, not the LVGL thread. */
+
+#if defined(__has_include) && __has_include("camera.h")
+#include "camera.h"
+#else
+/* Mirror of the frozen camera_still_t in camera.h until 艾拉 lands the
+   components/camera package. Dropped automatically once camera.h is visible. */
+typedef struct {
+    uint8_t *data;
+    size_t len;
+    int width;
+    int height;
+    bool is_jpeg;
+} camera_still_t;
+#endif
+
+#include "esp_err.h"
+
+esp_err_t media_capture_save(const camera_still_t *still, char *path_out, size_t path_out_len);
+int media_capture_count(void);
+
+/* UI-safe commands; the media task owns camera lifecycle, JPEG and SD access.
+   Capture accepts one request at a time. Poll seq for completion; no LVGL from
+   the worker. Pixel ownership remains camera.h's grab/release contract. */
+typedef struct {
+    uint32_t seq;
+    bool busy;
+    esp_err_t error;
+    int count;
+    char path[96];
+} media_camera_info_t;
+void media_camera_visible(bool visible);
+esp_err_t media_camera_capture(void);
+void media_camera_info(media_camera_info_t *out);

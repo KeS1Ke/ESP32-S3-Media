@@ -7,8 +7,8 @@
 | 术语 | 定义（每条 ≤2 行，不写实现细节） |
 |---|---|
 | **画面框 / box** | Gallery 里媒体可用的绘制区域。v4 起为整屏（`ui_screen_w/h`）；旧版曾左右各留 12 px |
-| **视图三模式** | `MEDIA_VIEW_PICTURE / VIDEO / TEXT`（屏上 Pics / Video / Text）。开机固定 Pics；只有 `media_view_cycle()` 能切模式，v4 之后 UI 没有入口 |
-| **媒体就绪标志** | `media_ready` / `media_ok`：区分"卡上没内容"与"媒体任务启动失败"，避免页面永远空白 |
+| **视图三模式** | `MEDIA_VIEW_PICTURE / VIDEO / TEXT`（屏上 Pics / Video / Text）。开机固定 Pics，没有模式切换入口，Video/Text 当前不可达（见 `docs/adr/0001`） |
+| **媒体就绪标志** | `media_ok`：区分"卡上没内容"与"媒体任务启动失败"，避免页面永远空白。`media_ready()` 已于 2026-10-11 删除，UI 读 `media_sd_summary()` / 各页 detail 字符串 |
 | **预取（prefetch）** | Gallery 提前解码下一张，翻页不等解码；离开页面时主动放弃 |
 | **帧绑定 / `frame_id`** | UI 只在媒体任务发布新帧后才重绑图，避免读到半张图 |
 | **`acc_reset()`** | 图片解码累加器的复位；容量不足时走降级路径（转屏后首帧） |
@@ -21,7 +21,7 @@
 | **JP16.BIN / UNIGBK.BIN** | 正文读取卡上字库；Audio 优先使用已核对的固件 JP16，GBK 按列回退。半角曲名仅在笔画放得下时步进 8 px，否则 16 px 防叠字 |
 | **`MEDIA_SRC_MAX`** | 源图尺寸上限（8000）：PNG/JPEG/BMP 超限直接拒绝，不先分配再判断 |
 | **宿主模拟器（box3_sim）** | 在 PC 上跑真机 UI 代码：`simulator/host/*` 换掉板级驱动，`sim_vfs` 假造 SD 卡 |
-| **CD 播放器页** | Audio 页 2026-10-07 的旧观感（唱片 + 传输键 + 滑杆）。2026-10-08 被 v4 精简页取代，vinyl 素材已不再嵌入 |
+| **CD 播放器页** | Audio 页 2026-10-07 的旧观感（唱片 + 传输键 + 滑杆）。2026-10-08 被 v4 精简页取代，2026-10-11 起 `assets/vinyl/*` 与相关 stub 符号已从仓库删除 |
 
 ## 文件角色
 
@@ -45,12 +45,13 @@
 - 门禁（verify）：`idf.py build` → 期望 `Project build complete`，且应用大小不超过 `factory` 分区；本次构建尺寸见 `STATE.md`
 - 烧录：`esptool --chip esp32s3 -p <PORT> -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0x10000 build/box3_template.bin`
 - 抓启动日志：先 `dtr=False`（否则芯片被按在复位/下载态），再脉冲 `rts` 复位，然后按 115200 读
+- 命令回归（Windows）：`python tests/run_media_command_tests.py`（九组 FIFO 契约 + 七个真实宿主媒体场景；需 MSVC 与工程 LVGL 头文件）
 - 模拟器：`simulator/build_sim.bat`（Windows）/ `simulator/build_sim.sh`（Linux）；素材自检 `python simulator/gen_assets.py --check`
-- 素材重生成：`assets/icons/make_icons.py`、`assets/vinyl/make_vinyl.py`
+- 素材重生成：`assets/icons/make_icons.py`（`assets/vinyl/make_vinyl.py` 已于 2026-10-11 删除，需要时从 git 历史 `5d12be6` 取回）
 
 ## 决策索引（只留指针，不写摘要）
 
-- `docs/adr/0001-v4-ui-supersedes-cd-player.md` — v4 图标菜单取代 CD 播放器页，Gallery 模式入口暂缺
+- `docs/adr/0001-v4-ui-supersedes-cd-player.md` — v4 图标菜单取代 CD 播放器页，Gallery 模式入口暂缺；追加决定：2026-10-11 删掉无人引用的标题通道与死素材
 
 <!--
 维护判据（AGENTS.md §2.7）：

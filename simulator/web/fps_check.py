@@ -36,11 +36,15 @@ EVENTS = SIM_DIR / "events.jsonl"
 
 MAGIC = b"BX3F"
 HEADER_SIZE = 32
+# Page ids stay numeric-stable (PAGE_SETTINGS=4 kept in enum). Shell remaps
+# PAGE_SETTINGS → PAGE_HOME before create, so frame.bin after that path shows
+# page=home (1), not settings (4). Name kept for residual/debug decode only.
 PAGES = {0: "menu", 1: "home", 2: "gallery", 3: "audio", 4: "settings"}
 
-# UI 负载用的坐标来自 ui_menu.c：4 个 56×56 图标按 BOTTOM_MID 排布，x 偏移 {-111,-37,37,111}、
-# y=-12，所以 320×240 横屏下中心是 (49,200) (123,200) (197,200) (271,200)。(123,200) 是图库。
-TILE = (123, 200)
+# UI load coords from ui_menu.c Plan A: 3 tiles Home/Gallery/Audio, 66×66 buttons
+# BOTTOM_MID, x offsets {-80,0,80}, y=-12 → landscape centres (80,195) (160,195)
+# (240,195). Gallery is the middle tile.
+TILE = (160, 195)
 ORIENT_SETTLE_S = 0.9  # 转屏要等 400 ms 稳定判定 + 一次面板重配
 
 

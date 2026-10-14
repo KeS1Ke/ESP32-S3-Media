@@ -39,7 +39,6 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
 bool audio_file_finished(audio_file_t *file);
 
 typedef struct mp3_stream mp3_stream_t;
-mp3_stream_t *mp3_stream_shared(void);
 /* Video audio track gets its own instance, so video resets cannot flush music. */
 mp3_stream_t *mp3_stream_video(void);
 void mp3_stream_reset(mp3_stream_t *stream);
@@ -66,7 +65,6 @@ void media_decode_progress(int percent);
 
 bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int box_h, int *pages,
                       char *info, size_t info_len);
-void text_draw_title(uint16_t *dst, int width, int height, const char *utf8);
 
 /* ---- Scrolling Audio title line -------------------------------------------
    One title is measured and pre-decoded into a cell table, then drawn a viewport
@@ -93,7 +91,6 @@ int text_title_width(const title_line_t *line);
 /* Draw the width x TEXT_TITLE_LINE_H viewport at horizontal offset >= 0 px. A
    glyph straddling either edge is clipped by the pixel writer. Safe on NULL. */
 void text_title_render(const title_line_t *line, uint16_t *dst, int width, int height, int offset);
-void text_files_close(void);
 
 typedef struct {
     uint16_t *bufs[2];

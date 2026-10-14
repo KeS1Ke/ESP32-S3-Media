@@ -45,7 +45,7 @@ The orientation logic is in the LVGL task, on the same thread as widget creation
 4. No touch is down at that moment. While a finger is held it keeps waiting, so that one tap does not cross into the new coordinate system.
 5. The LCD's incomplete transfers have finished. Then the panel, the LVGL resolution and the touch mapping are changed, and the current page is rebuilt.
 
-With auto-rotation off it stays in the current pose. Turning it back on resumes the stability test above. When the sensor is not online it stays in the current pose, and the switch in Settings is shown disabled.
+With auto-rotation off it stays in the current pose. Turning it back on resumes the stability test above. When the sensor is not online it stays in the current pose, and the auto-rotate switch on Home is shown disabled.
 
 Sampling is valid at rest or while moving slowly. After the accelerometer value is shifted right by 4 bits it maps to `screen_x = sensor_y`, `screen_y = -sensor_x`. The low-pass coefficient is 0.25. When the resultant force falls outside roughly 0.65 g to 1.45 g, or X/Y are both too small, or the two axes are too close to tell the main axis apart, this sample yields no candidate and the picture keeps its current orientation. The main axis needs to be about 1.25 times the other axis: `+screen_y` is primary landscape, `-screen_y` is inverted landscape, `+screen_x` is portrait, `-screen_x` is inverted portrait.
 

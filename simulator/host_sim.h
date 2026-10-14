@@ -52,3 +52,24 @@ int host_platform_tick_rate(void);
    ui_shell.c's loop can call lv_timer_handler(), which is the ceiling on the display
    refresh rate. Only used by the --fps-probe report. */
 int host_platform_loop_rate(void);
+
+/* Hold a physical key for hold_ms milliseconds. board_keys_level stays set until
+   the deadline; board_keys_released then reports the falling edge. Short pulses
+   still go through host_sim_post_key (level never held → shell short click). */
+void host_sim_post_key_hold(uint32_t mask, uint32_t hold_ms);
+
+/* Simulate DVP/GC0308 not-ready / recovery. host_camera.c maps these to CAMERA_STATE_NO_DEVICE
+   and recovery. Safe no-ops when the camera was never opened. */
+void host_sim_cam_unplug(void);
+void host_sim_cam_plug(void);
+
+
+/* host_wifi.c: simulator back end of components/wifi (wifi.h v1.0) + sim hooks. */
+int host_wifi_set_aps(const char *json_or_path); /* entries, or -1 */
+void host_wifi_drop(void);
+void host_wifi_set_rssi(int rssi);
+void host_wifi_dump_status(void);
+void host_wifi_prov_seed(unsigned n);
+void host_wifi_clock_advance(int seconds);
+/* Safe test snapshot: contains flags and usage numbers, never API key material. */
+void host_plan_monitor_dump_status(void);

@@ -1,0 +1,9 @@
+{
+  "usage": {
+    "rolling": {
+      "status": "ok",
+      "percent": 15,
+      "resetsAt": "2026-10-13T08:00:00.000Z"
+    }
+  }
+}

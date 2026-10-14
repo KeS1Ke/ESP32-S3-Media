@@ -42,7 +42,6 @@ static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data
 }
 
 esp_lcd_panel_handle_t board_lcd_panel(void) { return panel; }
-esp_lcd_panel_io_handle_t board_lcd_io(void) { return panel_io; }
 
 void board_lcd_init(void)
 {

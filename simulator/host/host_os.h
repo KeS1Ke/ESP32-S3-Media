@@ -25,6 +25,9 @@
 #define host_strncasecmp _strnicmp
 #define host_fseek64 _fseeki64
 #define host_ftell64 _ftelli64
+/* MSVC has no POSIX strtok_r; strtok_s has the same (str, delim, saveptr) call
+   shape, so the host sources call the reentrant tokenizer through this name. */
+#define host_strtok_r(str, delim, save) strtok_s((str), (delim), (save))
 #define host_aligned_alloc(align, size) _aligned_malloc((size), (align))
 #define host_aligned_free(ptr) _aligned_free(ptr)
 
@@ -348,6 +351,7 @@ static inline DWORD GetModuleFileNameA(void *module, char *buf, DWORD size)
 
 #define host_strcasecmp strcasecmp
 #define host_strncasecmp strncasecmp
+#define host_strtok_r(str, delim, save) strtok_r((str), (delim), (save))
 #define host_fseek64 fseeko
 #define host_ftell64 ftello
 

@@ -139,13 +139,14 @@ void board_io_init(void)
     if (i2c_master_bus_add_device(bus, &accel_config, &accel) != ESP_OK) accel = NULL;
 
     /* P1_7 touch reset, P1_0 backlight, P1_5/P1_4 codec power. P0_5 amp is separate.
-       P1_6 (VDD_2V8_EN) is a camera rail and is deliberately left alone: the codec
-       answers on I2C with it low, and driving it high did not stop the init NAKs.
+       P1_6 (VDD_2V8_EN) powers the GC0308 camera (RT9193-28). It is driven high here
+       and never driven low: whether dropping 2.8 V lets the sensor clamp SDA/SCL is
+       untested, so the rail stays on for the whole session.
        Never drive P1_5 (VDDA_3V3_EN) low: without that rail the codec and the mic
        ADC clamp SDA/SCL through their ESD diodes and the bus goes down with them. */
-    aw_update_mask_retry(0x13, (1U << 7) | (1U << 5) | (1U << 4) | 1U, 0);
-    aw_update_mask_retry(0x05, 0, (1U << 7) | (1U << 5) | (1U << 4) | 1U);
-    aw_update_mask_retry(0x03, (1U << 7) | (1U << 5) | (1U << 4), 1U);
+    aw_update_mask_retry(0x13, (1U << 7) | (1U << 6) | (1U << 5) | (1U << 4) | 1U, 0);
+    aw_update_mask_retry(0x05, 0, (1U << 7) | (1U << 6) | (1U << 5) | (1U << 4) | 1U);
+    aw_update_mask_retry(0x03, (1U << 7) | (1U << 6) | (1U << 5) | (1U << 4), 1U);
     aw_dump_state();
     vTaskDelay(pdMS_TO_TICKS(10));
     ESP_LOGI(TAG, "AW9523 configured; CHSC5432 reset released and LCD backlight enabled");

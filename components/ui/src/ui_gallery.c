@@ -1,7 +1,5 @@
 #include "ui_priv.h"
 
-#include <stdio.h>
-
 #include "esp_log.h"
 
 static const char *TAG = "box3_menu";
@@ -9,14 +7,11 @@ static const char *TAG = "box3_menu";
 /* Fullscreen gallery: image fills the screen; K0/K1/K2 own navigation/zoom.
    No touch transport bar. */
 
-static int gallery_box_w(void) { return ui_screen_w; }
-static int gallery_box_h(void) { return ui_screen_h; }
-
 void ui_gallery_apply_scale(void)
 {
     if (!ui_gallery_image || ui_gallery_image_dsc.header.w == 0 || ui_gallery_image_dsc.header.h == 0) return;
-    const int area_w = gallery_box_w();
-    const int area_h = gallery_box_h();
+    const int area_w = ui_screen_w;
+    const int area_h = ui_screen_h;
     uint32_t scale = 256;
     if (media_view_get() == MEDIA_VIEW_PICTURE) {
         const uint32_t sx = (uint32_t)area_w * 256U / ui_gallery_image_dsc.header.w;
@@ -30,8 +25,8 @@ void ui_gallery_apply_scale(void)
 
 void ui_create_gallery(void)
 {
-    const int box_w = gallery_box_w();
-    const int box_h = gallery_box_h();
+    const int box_w = ui_screen_w;
+    const int box_h = ui_screen_h;
     const bool portrait = ui_screen_h > ui_screen_w;
 
     /* Black stage — no header, no tool strip. */
@@ -58,16 +53,7 @@ void ui_create_gallery(void)
     lv_obj_set_style_radius(ui_gallery_status, 4, 0);
     lv_obj_align(ui_gallery_status, LV_ALIGN_BOTTOM_MID, 0, -6);
 
-    ui_gallery_info_label = NULL;
-    ui_gallery_zoom_button = NULL;
-    ui_gallery_mode_button = NULL;
-    ui_gallery_prev_button = NULL;
-    ui_gallery_next_button = NULL;
-    ui_gallery_title_image = NULL;
-
     ui_gallery_shown_frame = -1;
-    ui_gallery_shown_title = -1;
-    ui_gallery_button_mode = -1;
     media_view_request(box_w, box_h);
     ESP_LOGI(TAG, "Gallery fullscreen (keys: K1/K2 step, long zoom; K0 back)");
 }

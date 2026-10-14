@@ -4,7 +4,7 @@
 
 A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
-| Audio (CD-player page) | Main menu | Gallery |
+| Audio | Main menu | Gallery |
 | --- | --- | --- |
 | ![Audio page](docs/images/audio-landscape.png) | ![Main menu](docs/images/menu-landscape.png) | ![Gallery page](docs/images/gallery-landscape.png) |
 
@@ -12,13 +12,15 @@ A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LV
 | --- | --- |
 | ![Home page](docs/images/home-landscape.png) | ![Settings page](docs/images/settings-landscape.png) |
 
-Portrait (240×320 — the disc sits on top, the metadata below it):
+Portrait (240×320):
 
 | Main menu | Audio |
 | --- | --- |
 | ![Portrait main menu](docs/images/menu-portrait.png) | ![Portrait Audio](docs/images/audio-portrait.png) |
 
 > The screenshots come from the host simulator (`simulator/`), which compiles the **real** `components/ui` and the real decoders, replacing only the board layer, the SD card and the audio output — so the picture matches the device. Originals are 320×240 and 240×320; what you see here is **2× nearest-neighbour** scaling, with no interpolated pixels.
+>
+> These particular stills predate the v4 UI (campus menu, CD-player Audio page) and have not been reshot yet — see `docs/notes/待办与已知问题.md` §5.
 
 `main/main.c` only starts things up: `board_init()`, `media_start()`, `ui_start()`.
 
@@ -88,6 +90,6 @@ Two things are outside that grant and are documented separately in
 
 - the third-party decoders and bitmap fonts bundled under `components/media/third_party/` — each keeps
   its own permissive licence (public domain or MIT-class, so all MIT-compatible);
-- the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, while
-  the menu icons (Apache-2.0 Material Symbols) and the vinyl disc are produced by scripts under
-  `assets/`.
+- the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, and the
+  menu icons come from Apache-2.0 Material Symbols. The Audio page carries no bitmap artwork (v4 page);
+  the vinyl disc and transport glyphs of the old CD-player page were deleted on 2026-10-11.

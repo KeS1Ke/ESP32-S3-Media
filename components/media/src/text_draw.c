@@ -278,26 +278,6 @@ static void ensure_fonts(void)
     gbk_pairs = size / 8;
 }
 
-void text_files_close(void)
-{
-    if (gbk_font) fclose(gbk_font);
-    if (unicode_map) fclose(unicode_map);
-    gbk_font = unicode_map = NULL;
-    gbk_pairs = 0;
-    gbk_missing_logged = false;
-    unigbk_missing_logged = false;
-    gbk_fail_us = 0;
-    unigbk_fail_us = 0;
-    jp_clear();
-    jp_fail_us = 0;
-    cached_path[0] = 0;
-    if (cached_text) {
-        free(cached_text);
-        cached_text = NULL;
-        cached_len = 0;
-    }
-}
-
 /* The table only holds code points that have a mapping, so the entry for a code
    point cannot be found by indexing; binary search the sorted pairs instead. */
 static bool unicode_to_gbk(uint32_t code, uint8_t *high, uint8_t *low)
@@ -592,13 +572,10 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
 #define TITLE_TEXT_MAX (239 * 3 + 1)
 
 /* Entry-point clamps mirroring media.c's buffers, which are not exported through
-   media_internal.h: TITLE_MAX_W (MEDIA_MAX_W) for both title renderers and
-   TITLE_VIEW_H (16) for the Gallery title strip, which is also the one cell
-   height the scrolling Audio line draws at. The callers clamp already, but the
-   renderers fill width * height pixels of caller-owned memory and must not depend
-   on that. */
+   media_internal.h: TITLE_MAX_W (MEDIA_MAX_W) for the scrolling title renderer.
+   The callers clamp already, but the renderer fills width * height pixels of
+   caller-owned memory and must not depend on that. */
 #define TITLE_MAX_W MEDIA_MAX_W
-#define TITLE_VIEW_H 16
 
 /* Titles are FAT names, i.e. whatever bytes the writer used: UTF-8, GBK or
    Shift-JIS. The loops below only understand Unicode code points, so they read a
@@ -609,41 +586,6 @@ static void draw_range(uint16_t *dst, int width, int height, const uint8_t *data
 static bool title_next(const uint8_t **cursor, const uint8_t *end, uint32_t *code, bool utf8);
 static void title_stream(const char *raw, uint8_t *scratch, size_t cap, const uint8_t **cursor, const uint8_t **end,
                          bool *is_utf8);
-
-void text_draw_title(uint16_t *dst, int width, int height, const char *utf8)
-{
-    if (!dst || width < 8 || height < 8) return;
-    if (width > TITLE_MAX_W) width = TITLE_MAX_W;
-    if (height > TITLE_VIEW_H) height = TITLE_VIEW_H;
-    for (int i = 0; i < width * height; ++i) dst[i] = TITLE_BG;
-    if (!utf8 || !utf8[0]) return;
-    uint8_t scratch[TITLE_TEXT_MAX];
-    const uint8_t *cursor = NULL;
-    const uint8_t *end = NULL;
-    bool is_utf8 = true;
-    title_stream(utf8, scratch, sizeof(scratch), &cursor, &end, &is_utf8);
-    int x = 0;
-    while (cursor < end && x + 8 <= width) {
-        uint32_t code = 0;
-        if (!title_next(&cursor, end, &code, is_utf8)) break;
-        if (code == 0xFEFF) continue;
-        int glyph = 16;
-        if (x + glyph > width) break;
-        if (code < 128) draw_ascii(dst, width, height, x, 0, code, TITLE_FG, 2);
-        else {
-            ensure_fonts();
-            uint8_t high = 0, low = 0;
-            bool drawn = false;
-            if (is_utf8) drawn = unicode_to_gbk(code, &high, &low) && draw_gbk(dst, width, height, x, 0, high, low, TITLE_FG);
-            else if (code <= 0xFFFF) drawn = draw_gbk(dst, width, height, x, 0, (uint8_t)(code >> 8), (uint8_t)code, TITLE_FG);
-            /* Only a real code point may be looked up in JP16: an unmapped byte
-               pair is an offset into the GBK bitmap, not a character. */
-            if (!drawn && is_utf8) drawn = draw_jp(dst, width, height, x, 0, jp_alias(code), TITLE_FG);
-            if (!drawn) draw_ascii(dst, width, height, x, 0, '?', TITLE_FG, 2);
-        }
-        x += glyph;
-    }
-}
 
 /* ---------------------------------------------------------------------------
    Scrolling title line.

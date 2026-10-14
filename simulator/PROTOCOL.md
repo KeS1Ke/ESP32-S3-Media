@@ -25,7 +25,7 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | 4 | uint32 | 宽（横屏 320，竖屏 240） |
 | 8 | uint32 | 高（横屏 240，竖屏 320） |
 | 12 | uint32 | 帧序号 seq，每发布一帧 +1（可用来判断有无新帧） |
-| 16 | uint32 | 页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings |
+| 16 | uint32 | 页面 id：0 菜单 / 1 Home / 2 Gallery / 3 Audio / 4 Settings / 5 Camera / 6 Wi-Fi / 7 Plans / 8 Usage |
 | 20 | uint32 | 姿态：0 横屏 / 1 竖屏 / 2 横屏倒置 / 3 竖屏倒置 |
 | 24 | uint32 | 标志位：bit0 = 有 SD 内容；bit1 = 扬声器在线（waveOut 设备已打开；打不开时音频页显示 `Speaker offline`） |
 | 28 | uint32 | 图库模式：0 Pics / 1 Video / 2 Text |
@@ -53,7 +53,9 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
 | `move <x> <y>` | `move 41 201` | 拖动 |
 | `up` | `up` | 抬起 |
 | `orient <0-3>` | `orient 1` | 模拟把板子转成该姿态（0 横屏 / 1 竖屏 / 2 横屏倒置 / 3 竖屏倒置） |
-| `key <name>` | `key esc` | 可选：`esc` 回主菜单（备用通道） |
+| `key <name>` | `key esc` | 可选：`esc`/`k0`/`k1`/`k2` 短按脉冲（备用通道） |
+| `key <name> hold <ms>` | `key k0 hold 600` | 按住物理键 `ms` 毫秒（长按路径）；`sim_ctl` 发送后会再睡 `hold+50ms` |
+| `cam unplug` / `cam plug` | `cam unplug` | 模拟板载 DVP 摄像头（GC0308）掉线/恢复：后端进入 `CAMERA_STATE_NO_DEVICE` / 恢复流。环境变量 `BX3_CAM=pattern\|file:<dir>\|v4l2:...`（默认 `pattern`）选择宿主摄像头后端 |
 | `quit` | `quit` | 让模拟器退出（正常结束） |
 
 坐标越界由模拟器夹到屏幕范围内，页面不必自己夹。
@@ -113,3 +115,23 @@ LVGL 9.2）在 Windows 主机上编译运行，把 320×240 / 240×320 的画面
   中位约 32 ms（触摸路径约 49 ms，含 host 侧为防丢拍多报的两拍按下）。
 - 板上的真实上限另有两处（模拟器**不**模拟）：SPI 40 MHz 下全屏 320×240 一帧 ≈30.7 ms（全屏重绘
   ≈32 fps，局部刷新才跟得上面板）；固件 `CONFIG_LV_DEF_REFR_PERIOD=33`（≈30 fps 目标刷新率）。
+
+## 7. 宿主摄像头（`BX3_CAM`）
+
+模拟器在 `simulator/host/host_camera.c` 实现冻结的 `camera.h` API（头文件优先取
+`components/camera/include/camera.h`）。启动前设置：
+
+| 值 | 含义 |
+| --- | --- |
+| `pattern`（默认） | 确定性滚动色条 + seq，供 `tests/test_camera.py` 核对像素 |
+| `file:<dir>` | 从目录循环解码 JPEG/PNG |
+| `v4l2:/dev/videoN` | 可选；本构建机通常无 V4L2 设备，会停留在 `NO_DEVICE` |
+
+`cam unplug` / `cam plug` 通过 `events.jsonl` 注入，不需要重启进程（真机 GC0308 板载、不可拔插，这里仅模拟 `NO_DEVICE`）。K0 拍照存盘为 `sdcard/DCIM/IMG_*.jpg`（JPEG）。页面 id **5** = Camera。
+
+
+## 集成页号与用量快照
+
+0 Menu，1 Home，2 Gallery，3 Audio，4 Settings（保留并重定向 Home），5 Camera，6 Wi-Fi，7 Plans，8 Usage。菜单五格为 Home/Gallery/Audio/Camera/Plans；Wi-Fi 从 Home 或 Usage 的 Set key 进入。
+
+`usage status` 写入 usage_status.json，仅含 seq、busy、has_key、has_snapshot、result 与三窗百分比，不含密钥。`BOX3_SIM_USAGE_DELAY_MS` 可模拟 1..30000 ms 的后台请求延迟，供非阻塞和过期结果验收。

@@ -1,7 +1,7 @@
 # ADR 0001 — v4 观感取代 CD 播放器页，Gallery 模式入口暂缺
 
-- 状态：已采纳
-- 日期：2026-10-08
+- 状态：已采纳；2026-10-11 追加决定（见文末）取代了「缓解」一节
+- 日期：2026-10-08（追加决定 2026-10-11）
 - 相关：PR #4 `feat/ui-v4`（`098d416`）→ 合并提交 `9337ee4`；被取代的 Audio 页来自 `0dbf584`
 
 ## 背景
@@ -25,14 +25,29 @@ PR 的分支**已包含** `0dbf584` 与 `559058c`（合并基 `4f1500e` = `main~
 
 - 好：四页观感统一；菜单可用用户壁纸；固件 flash 净增约 191 KiB（4 MB `factory` 分区内，余量充足）；实体键可用；顺带修掉 `main` 上缺失的四项媒体加固。
 - 代价：丢掉 CD 播放器页与像素曲名通道；`media_view_cycle()` 在合并后**没有调用者**，Gallery 锁在开机默认的 Pics，**卡上有 MJPEG / txt 也进不去**；`assets/vinyl/*`（约 175 KB）成为无人引用的死素材；README 截图与部分文档仍描述旧 UI。
-- 缓解：`media_view_cycle()` 与 View 模式分支代码都还在（`components/media/src/media.c`），补一个键位或触摸绑定即可恢复；未补之前，Video/Text 属于已知不可达功能。
+- 缓解（2026-10-11 已被取代，见下）：`media_view_cycle()` 与 View 模式分支代码都还在（`components/media/src/media.c`），补一个键位或触摸绑定即可恢复；未补之前，Video/Text 属于已知不可达功能。
 
 ## 替代方案
 
 1. 不合并 v4，保留 CD 播放器页 —— 否决：所有者选择了 v4 观感，且 v4 还携带媒体加固与模拟器构建。
 2. 合并但保留模式按钮（在 v4 布局里加一个控件）—— 未采纳：与"整屏无控件"的 v4 Gallery 设计冲突。
-3. 合并并立刻补模式入口 —— 当前未做，记为待办（见 `STATE.md` Q-002）。
+3. 合并并立刻补模式入口 —— 当前未做，记为待办（见 `docs/notes/待办与已知问题.md` §2 第 2 条「Gallery 的 Video/Text 入口」）。
 
 ## 为什么值得单独记录
 
 难以逆转（已合并 + 已烧录，revert 会连带丢掉四页 v4 改动）、令人意外（合并本身显示为 `clean`，看不出会少两项功能）、真实取舍（观感统一 vs 保住 CD 播放器页与三个视图模式）。
+
+---
+
+## 追加决定（2026-10-11）：删掉无人引用的死通道与死素材
+
+上面「缓解」把 `media_view_cycle()` 和像素标题通道留作恢复路径。2026-10-11 的决定是**不再保留**，理由：这两条通道在 v4 之后没有任何调用者，却仍在每次换图时空转渲染（`publish_view_title()` 会读 SD 卡与字库画一整条标题，画完直接丢掉），并占用两块 PSRAM 标题缓冲（`view_title[0]/[1]`，各 320×16×2 B）。
+
+1. 删除 Gallery 像素标题通道：`media_view_cycle()`、`media_view_title_copy()`、`title_copy_pixels()`、`publish_view_title()` 及其 5 个调用点、`view_title[0]/[1]` 与配套的 `view_title_*` 发布变量、`ui_view_title_buf`、`text_draw_title()`；`media_view_info_t` / `media_audio_info_t` 里随之失去读者的 `title_id/title_pixels/title_w/title_h/title` 字段一并去掉。
+2. 删除 `assets/vinyl/*`（8 个文件，约 175 KB）与 `simulator/shots_v3|shots_v4`（10 个 PNG，约 348 KB），并同步 `assets/LICENSING*.md` 与 README / docs 里的引用。
+3. 删除其余零读者代码：`media_ready()`、`text_files_close()`、`mp3_stream_shared()`、`ui_icon_button()`、`ui_button_set_text()`、`board_lcd_io()`，以及只被 `NULL` 写入的 UI 全局量（vinyl stub 符号与 v4 前的 Gallery 控件）。
+
+后果：
+- 好：固件不再为空转的标题条读卡与渲染；PSRAM 少两块标题缓冲；代码与素材各减一块无人维护的面积。
+- 代价：`media_view_cycle()` 不再存在，**恢复 Video/Text 入口需要先把模式切换函数写回来**；实现可按 git 历史（本决定之前是 `5d12be6`）取回，检索时用 `git show 5d12be6:components/media/src/media.c`。
+- `media_view_step()` / `media_view_page()` 仍在，Gallery 的 K1/K2 翻页与 TEXT 分页不受影响；未变的仍是「Video/Text 没有入口」这一条已知缺口。

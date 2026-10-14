@@ -50,7 +50,7 @@ The first build downloads LVGL 9.2.0 (pinned in `main/idf_component.yml`). The o
 | `partition_table/partition-table.bin` | `0x8000` | see the partition table in [Build & assets](build-and-assets.md) |
 | `box3_template.bin` | `0x10000` | application |
 
-At the end of the build a size check is printed, for example `0x13b3d0 bytes ... 69% free`. The application partition is 4 MB, so there is margin.
+At the end of the build a size check is printed, for example `<0x……> bytes ... <n>% free`. The application partition is 4 MB, so there is margin.
 
 `idf.py --no-ccache build` turns off the ccache compiler cache; with ccache enabled on this machine the build also works.
 
@@ -134,7 +134,7 @@ After flashing, reset and capture the log at `115200`; when things are normal th
 | `ES8311 online, id 83 11` | codec answers after a power-on cold reset |
 | `Speaker ready at 44100 Hz (371 ms output buffer)` | audio output ready |
 | `SD catalog: N audio, N pictures, N videos, N texts` + `SD card mounted` | card mounted and the catalog built |
-| `title "..." : <h>px tall in <w>x<h> box` | track title / title published, size falls inside the title box |
+| `title "<name>": <n> px wide` | the Audio title line was prepared; `<n>` is its natural width, and the line scrolls when it is wider than the box |
 
 What to look for when judging a failure: the **absence** of `panic`, `abort()`, `Guru Meditation`, `Task watchdog` and
 `rst:0x...` reset markers; and timestamps that increase continuously (a break means a reboot).
@@ -145,14 +145,14 @@ What to look for when judging a failure: the **absence** of `panic`, `abort()`, 
 | --- | --- | --- |
 | 1 | Look at the menu page | four icon buttons, layout not clipped |
 | 2 | Tap each of the four icons in turn and go back | every page opens and closes, and going back leaves no residue from the previous page |
-| 3 | Open the Audio page | disc bitmap, progress ring, track title area and the three transport buttons all in place |
-| 4 | Tap play | sound comes out; the progress ring advances; the icon switches to pause. Tap again to pause |
-| 5 | Tap next track repeatedly | the track title follows, without tearing or hanging |
-| 6 | Open Gallery and page through the images | large images display; while paging, the second one is already prefetched (log `from the prefetch`) |
+| 3 | Open the Audio page | progress bar, elapsed/total time, the bitmap title line, the status line, the volume slider and the key hints all in place |
+| 4 | Press K0 | sound comes out; the progress bar advances. Press K0 again to pause |
+| 5 | Press K2 repeatedly (next track) | the track title follows, without tearing or hanging |
+| 6 | Open Gallery and page through the images with K1/K2 | large images display; while paging, the second one is already prefetched (log `from the prefetch`) |
 | 7 | Change the accent colour on the Settings page | takes effect immediately |
 | 8 | Let the board settle on each of the four sides once | the picture and the touch rotate together, with no jitter back and forth near the boundaries |
 
-Item 3 can only be judged **by looking at the screen**: the serial port will not say whether the disc bitmap was drawn. The progress ring is thin and on the dark side, so it is the main thing to watch.
+Item 3 can only be judged **by looking at the screen**: the serial port will not say whether the title line and the volume row were laid out. The 3 px progress bar is thin, so it is the main thing to watch.
 
 ## Measured records
 
@@ -167,13 +167,7 @@ Item 3 can only be judged **by looking at the screen**: the serial port will not
 | Flashing | all three segments `Hash of data verified.` |
 | Continuous run | ≥ 142 s with no reboot, no panic, no watchdog |
 
-**The assets really are in the image** (byte counts computed from symbol addresses read with `xtensa-esp32s3-elf-nm`, not estimated):
-
-| Symbol | Expression | Bytes | Expected |
-| --- | --- | --- | --- |
-| `_binary_disc_132_rgb565a8_*` | `0x3c104b11 - 0x3c0f7ee1` | 52272 | 132×132×3 |
-| `_binary_disc_132_cyan_rgb565a8_*` | `0x3c111745 - 0x3c104b15` | 52272 | 132×132×3 |
-| `_binary_transport_{prev,play,pause,next}_rgb565a8_*` | each `0x…6c0` | 1728 each | 24×24×3 |
+**The assets of that build really were in the image** (byte counts computed from symbol addresses read with `xtensa-esp32s3-elf-nm`, not estimated): `_binary_disc_132_rgb565a8_*` and `_binary_disc_132_cyan_rgb565a8_*` at 52272 bytes each (132×132×3), and `_binary_transport_{prev,play,pause,next}_rgb565a8_*` at 1728 bytes each (24×24×3). Those symbols no longer exist — the vinyl bitmaps were deleted from the repository on 2026-10-11 (see `docs/adr/0001-v4-ui-supersedes-cd-player.md`), so nothing in the current image exports `_binary_disc_*` or `_binary_transport_*`, and there is no address table to keep here. The eight bitmaps embedded today (four backgrounds and four menu icons) were not measured this way; `ui_start()` asserts their sizes at boot.
 
 **All five pages exercised** (log timestamps within a single session):
 
@@ -182,12 +176,14 @@ Item 3 can only be judged **by looking at the screen**: the serial port will not
 | **All four pages opened and returned from** | `Open page 1` (Home) → `Open page 2` (Gallery) → `Open page 3` (Audio) → `Open page 4` (Settings), with a `Return to menu` between each pair; the menu page itself is the boot default, `Menu ready: four icon buttons` |
 | Opening the Audio page | `Open page 3` |
 | MP3 decoding starts | `box3_dec: mp3 ... size=6335010 audio_start=61316 bitrate=320kbps` |
-| Bitmap track title (landscape 154×32 box, original Japanese title) | `title "MILLENNIUM PARADE,... - Blue.mp3": 24px tall in 154x32 box` |
+| Bitmap track title (that build's landscape 154×32 box, original Japanese title) | `title "MILLENNIUM PARADE,... - Blue.mp3": 24px tall in 154x32 box` |
 | 12 next-track taps in a row, MP3 and FLAC included | 12 `box3_dec` + `title` pairs, none hung |
 | Gallery large image | `Picture .../105.png: PNG 1672x941 -> 182x102, 1992341 bytes, 7906 ms` |
 | Prefetch working | `prefetch 2/2 ready in 8067 ms` / `view 2/2 from the prefetch` |
 | Settings accent colour | `Accent changed to cyan` / `Accent changed to pink` |
 | Four-way rotation | `Orientation changed to portrait (240x320)` / `landscape` / `landscape-inverted` |
+
+The `title` row is in that build's format: the renderer has since become the single 16 px scrolling line, which logs `title "<name>": <n> px wide` (see the serial table in section A above).
 
 Known noise, not affecting function:
 

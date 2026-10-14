@@ -29,7 +29,7 @@ idf.py --no-ccache -p COM11 flash monitor
 
 > **When a board is available**: the material in this repository marked "on hardware / measured" comes in two batches — 2026-09-27…09-30 (a board was available then; the data on fonts, decode timings, the audio path and the display orientation was collected on those days) and 2026-10-07 (reflashed and ran one full power-on acceptance); "no dev board on this machine" in the two ticket documents at the root is the state on 2026-10-02 / 10-06, not a long-term conclusion. The newest build artifact in the workspace is `build/box3_template.bin` (1,291,216 B, mtime 2026-10-07 18:27). For the first flash, erase and reflash, entering download mode, failure recovery and the acceptance checklist, see [Flashing & acceptance](flashing-and-acceptance.md).
 
-`main/idf_component.yml` pins LVGL to 9.2.0. Two RGB565 illustrations, four icon bitmaps, **two discs** and four transport icons are all embedded into the firmware by `components/ui/CMakeLists.txt`. `ui_start()` checks that both illustrations are 153600 bytes (320×240 and 240×320, 2 bytes per pixel), that all four menu icons are 13068 bytes (66×66 RGB565A8), that both discs are 52272 bytes (132×132) and that all four transport icons are 1728 bytes (24×24); a wrong size stops at the boot check. The two groups of assertions are separate: a missing `EMBED_FILES` entry or a changed edge length without re-running the script both show up at boot, rather than waiting until some page is half-drawn before it reads out of bounds.
+`main/idf_component.yml` pins LVGL to 9.2.0. Eight bitmaps are embedded into the firmware by `components/ui/CMakeLists.txt`'s `EMBED_FILES`: the two menu backgrounds (`menu-bg-*`), the two Gallery placeholders (`school-*`) and the four menu icons. `ui_start()` checks that all four 320×240 / 240×320 RGB565 illustrations are 153600 bytes (2 bytes per pixel) and that all four menu icons are 13068 bytes (66×66 RGB565A8); a wrong size stops at the boot check. The assertions are separate: a missing `EMBED_FILES` entry or a changed edge length without re-running the script both show up at boot, rather than waiting until some page is half-drawn before it reads out of bounds.
 
 ## What to look for after flashing
 
@@ -44,17 +44,17 @@ When things are normal you see these log lines:
 - When the speaker is fine, `ES8311 online` and `Speaker ready at 44100 Hz`.
 - On rotation, `Orientation changed to ...`.
 
-Worth checking on the board: all four icons open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery switches between Pics / Video / Text; auto-rotate and the accent colour in Settings take effect immediately; the music page stays in its empty state when there is no card.
+Worth checking on the board: all four icons open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**there is no Pics / Video / Text entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); auto-rotate and the accent colour in Settings take effect immediately; the music page stays in its empty state when there is no card.
 
-The following items still need to be added after the Audio page rearrangement (for coordinates see [UI](ui.md), `ui_audio.c`):
+Worth checking on the Audio page (the v4 slim page; for coordinates see [UI](ui.md), code `ui_audio.c`):
 
-- The disc and the 148 px `lv_arc` around it are concentric (landscape: disc top-left at `(10,76)`; portrait: `(54,56)`), the ring's indicator arc follows the playback position, and it stays where it is when the total duration is 0.
-- With no track the three transport buttons dim and disable, and **the icons themselves dim too** (LVGL does not pass `LV_STATE_DISABLED` down to child objects, so the code sets `opa` by hand at `ui_audio.c:284-288`).
-- play and pause are two bitmaps, and the source is swapped with the playback state; hammering next track does not tear the track title.
-- When the track title uses bitmap glyphs (Chinese/Japanese names) the status line is hidden in landscape; ASCII track titles use Montserrat and get an ellipsis automatically when too long.
-- After the accent colour changes the disc switches to the bitmap with the cyan label (`ui_audio.c:120-123`), and the ring and the slider change colour at the same time.
-- The volume slider can be dragged at both heights (10 px / 8 px in landscape and portrait), the percentage label follows, and the UI does not stall while dragging (the I²C write happens in the media task).
-- The track title wraps and shrinks to fit a 154×32 (landscape) / 216×16 (portrait) box, without overflowing it or pressing onto the status line.
+- The 3 px progress bar at the top spans the content width, follows the playback position, and stays where it is when the total duration is 0.
+- The track title is a 16 px black bitmap line whose blank pixels are transparent; a long name scrolls from the start to the end and jumps back, and with no track the status line is shown instead.
+- Playback is all on the physical keys: K0 play/pause, K1 previous track, K2 next track, one action per press and no long-press actions.
+- The volume slider can be dragged and the percentage label follows, and the UI does not stall while dragging (the I²C write happens in the media task).
+- The title line does not overflow its box or press onto the status line; hammering next track does not tear the title or shear it against the pixels.
+- After the accent colour changes the progress bar, the slider and the buttons change colour together.
+- There is no wrap-and-shrink path left for the title: it is always the one 16 px line, and a name that does not fit scrolls.
 
 ## Menu wallpaper and gallery placeholder
 
@@ -88,21 +88,13 @@ a pure touch area — no background, outline or shadow is drawn, and the tile on
 
 The full attribution and licence text is in [assets/LICENSING.md](../../assets/LICENSING.md).
 
-## Disc and transport icons
+## Removed: disc and transport icons
 
-The centrepiece of the Audio page is a 132×132 vinyl disc plus four 24×24 transport icons, all **generated procedurally** by `assets/vinyl/make_vinyl.py`, pulling in no external assets and therefore carrying no third-party rights or attribution requirements. The reason for generating rather than downloading: dimensions have to be exact to the pixel (downloaded art needs rescaling and its transparent edges cut out) and the licence has to be confirmable as redistributable, and this script needs neither — it draws the grooves, the highlight, the centre label and the spindle hole with closed-form trigonometry, then averages over a 6× supersampling grid to get antialiased edges.
+`assets/vinyl/` — the two 132×132 discs and four 24×24 transport icons generated by `make_vinyl.py`, plus `preview.png`, about 175 KB in total — used to be embedded in the firmware by the CD-player generation of the Audio page. The v4 slim page has no disc and no transport buttons (playback is on K0/K1/K2), those bitmaps had no reader left once it shipped, and they were **deleted from the repository on 2026-10-11** (see the appended decision in `docs/adr/0001-v4-ui-supersedes-cd-player.md`). They never contained third-party material — the script drew them itself with closed-form trigonometry — so no licence or attribution obligation is left behind, and the matching section has been removed from `assets/LICENSING*.md` as well.
 
-| File | Role |
-| --- | --- |
-| `assets/vinyl/disc-132.rgb565a8` | the disc, pink label (default accent colour), 52272 bytes |
-| `assets/vinyl/disc-132-cyan.rgb565a8` | the same disc with a cyan label; used when the accent colour switches — the colour is baked into the bitmap, so both are needed |
-| `assets/vinyl/transport-{prev,play,pause,next}.rgb565a8` | transport icons, 1728 bytes each |
-| `assets/vinyl/make_vinyl.py` | generation script: with no arguments it rewrites the bitmaps, `--check` verifies byte for byte, `--preview` writes a preview image |
-| `assets/vinyl/preview.png` | preview image (a script artifact, for visual inspection) |
+To bring the CD-player look back, the script and the bitmaps can be recovered from git history: `git show 5d12be6:assets/vinyl/make_vinyl.py`, `git show 5d12be6:assets/vinyl/disc-132.rgb565a8`, and so on.
 
-The script's parameters are collected at the top of the file (groove spacing and luminance budget, highlight angle and gain, label radius ratio and so on), and it asserts "groove ripple ≤ ±8 grey levels, highlight lift ≤ 12 grey levels" — 16-bit colour is that coarse, and any larger change turns into steps. After a change, re-run the script and keep `UI_DISC_EDGE` / `UI_TRANSPORT_ICON_EDGE` in `ui_priv.h` and the simulator's `simulator/gen_assets.py` in sync.
-
-On the simulator side the same bitmaps are written out as C arrays by `gen_assets.py` (`_binary_disc_132_rgb565a8_start` and so on), because it has no IDF `EMBED_FILES`.
+The simulator does not mirror those bitmaps any more either: `simulator/gen_assets.py` now has 9 `PAIRS` (`jp16_bin` + the two `menu-bg` + the two `school` + the four icons), and the stale generated `simulator/host_assets.c` is not in the repository.
 
 ## Datasheets
 

@@ -30,7 +30,7 @@
 ```powershell
 cd <repo>\simulator
 
-python gen_assets.py          # 12 组素材 -> host_assets.c（两张插画 + 四个菜单图标 + 两张唱片 + 四个传输图标）
+python gen_assets.py          # 9 组素材 -> host_assets.c（jp16 字库 + 两张插画 + 两张图库占位 + 四个菜单图标）
 python seed_sdcard.py         # 造虚拟 SD 卡；已有真素材的目录只补空缺，不覆盖
 cmd /c build_sim.bat          # MSVC 编译，首次约 3 分钟（LVGL 入 obj\lvgl.lib），之后十几秒
 
@@ -259,7 +259,7 @@ loop=…/s tick=…/s`，掉帧时第一眼看这行就知道卡在哪一段（�
 | `host/host_media.c` | `media.h`：假 media 任务 + 真解码器 + 虚拟 SD 卡扫描；音乐播放状态机（播放/暂停/切歌/续播/音量）与 `media.c` 对齐 |
 | `host/host_audio.c` | `media_internal.h` 的 `audio_hw_*`：板上 `audio_out.c`（ES8311+I2S+功放）的主机替身，用 waveOut 接到默认输出设备；真值见"声音"一节 |
 | `host/host_platform.c` | `esp_timer`、FreeRTOS 任务、`heap_caps_*`（含 `realloc`，dr_flac 要用）的主机实现；顺带统计定时器与任务 sleep 的实际速率 |
-| `host/host_assets.c` | 由 `gen_assets.py` 生成的 12 组素材（`_binary_*_start/_end`）：两张插画、四个菜单图标、两张唱片、四个传输图标 |
+| `host_assets.c`（生成物，在本目录下） | 由 `gen_assets.py` 生成的 9 组素材（`_binary_*_start/_end`）：`jp16_bin`、两张插画、两张图库占位、四个菜单图标。被 `simulator/.gitignore` 挡住，不会入库；改动生成器后必须重跑 `gen_assets.py`，否则模拟器会因缺符号或旧符号链接失败 |
 | `shim/` | ESP-IDF 头文件替身（`esp_err.h`、`esp_log.h`、`driver/i2c_master.h`…）；`freertos/FreeRTOS.h` 里是主机 tick 率 |
 | `sim_vfs.[ch]` | 把固件里的 `/sdcard/...` 映射到本目录的 `sdcard/`（`sim_vfs_prefix.h` 用 `/FI` 注入，`fopen` 与 `fopen_s` 两个拼写都映射——dr_flac 用的是后者） |
 | `sdcard/` | 虚拟卡：`PICTURE/ VIDEO/ TEXT/ MUSIC/ SYSTEM/FONT/`；`seed_sdcard.py` 只补空缺（目录里已有真素材就不写占位文件） |

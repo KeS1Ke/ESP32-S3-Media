@@ -22,6 +22,10 @@
 #include "host_sim.h"
 #include "ui.h"      /* ui_start(): without this it is implicitly declared as int */
 #include "ui_priv.h"
+#include "wifi.h"
+#include "plan_monitor.h"
+
+int host_wifi_bars(const wifi_status_t *st);
 
 static char s_dir[MAX_PATH];
 static volatile LONG s_quit;
@@ -44,6 +48,15 @@ void host_sim_status(int *page, int *orientation, int *mode, int *flags)
         int bits = 0;
         if (media_sd_ready()) bits |= 1;
         if (media_audio_hw_ready()) bits |= 2;
+        /* PROTOCOL v1.1: bits 2-4 wifi_state_t, bits 5-6 signal bars (0-3). */
+        wifi_status_t ws;
+        wifi_get_status(&ws);
+        bits |= ((int)ws.state & 7) << 2;
+        bits |= (host_wifi_bars(&ws) & 3) << 5;
+        /* v1.2: bits 7-9 wifi_prov_state_t */
+        wifi_prov_status_t ps;
+        wifi_prov_get_status(&ps);
+        bits |= ((int)ps.state & 7) << 7;
         *flags = bits;
     }
 }
@@ -112,15 +125,64 @@ static void handle_command(char *line)
         host_sim_set_orientation(a);
     } else if (strcmp(verb, "key") == 0) {
         char name[16] = { 0 };
-        if (sscanf(line, "%*s %15s", name) == 1) {
+        char hold_tok[16] = { 0 };
+        int hold_ms = 0;
+        const int n = sscanf(line, "%*s %15s %15s %d", name, hold_tok, &hold_ms);
+        if (n >= 1) {
             /* Map to BOX3 physical keys so ui_keys_tick() sees the same path as hardware.
-               esc/k0 = K0 (back), k1 = prev/focus-up, k2 = next/confirm. */
-            if (strcmp(name, "esc") == 0 || strcmp(name, "k0") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K0));
-            else if (strcmp(name, "k1") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K1));
-            else if (strcmp(name, "k2") == 0) host_sim_post_key(BOARD_KEY_MASK(BOARD_KEY_K2));
+               esc/k0 = K0 (back), k1 = prev/focus-up, k2 = next/confirm.
+               Optional: "key k0 hold 600" keeps level set for long-press. */
+            uint32_t mask = 0;
+            if (strcmp(name, "esc") == 0 || strcmp(name, "k0") == 0) mask = BOARD_KEY_MASK(BOARD_KEY_K0);
+            else if (strcmp(name, "k1") == 0) mask = BOARD_KEY_MASK(BOARD_KEY_K1);
+            else if (strcmp(name, "k2") == 0) mask = BOARD_KEY_MASK(BOARD_KEY_K2);
+            if (mask != 0) {
+                if (n >= 3 && strcmp(hold_tok, "hold") == 0 && hold_ms > 0) {
+                    host_sim_post_key_hold(mask, (uint32_t)hold_ms);
+                } else {
+                    host_sim_post_key(mask);
+                }
+            }
         }
+    } else if (strcmp(verb, "cam") == 0) {
+        char what[16] = { 0 };
+        if (sscanf(line, "%*s %15s", what) == 1) {
+            if (strcmp(what, "unplug") == 0) host_sim_cam_unplug();
+            else if (strcmp(what, "plug") == 0) host_sim_cam_plug();
+        }
+    } else if (strcmp(verb, "wifi") == 0) {
+        char sub[16] = { 0 };
+        int off = 0;
+        if (sscanf(line, "%*s %15s %n", sub, &off) < 1) return;
+        const char *rest = off > 0 ? line + off : "";
+        if (strcmp(sub, "aps") == 0) host_wifi_set_aps(rest);
+        else if (strcmp(sub, "drop") == 0) host_wifi_drop();
+        else if (strcmp(sub, "rssi") == 0) host_wifi_set_rssi(atoi(rest));
+        /* Sim-only drivers for the harness until the Wi-Fi page is wired up. */
+        else if (strcmp(sub, "scan") == 0) wifi_scan_start();
+        else if (strcmp(sub, "status") == 0) host_wifi_dump_status();
+        else if (strcmp(sub, "forget") == 0) wifi_forget();
+        else if (strcmp(sub, "prov") == 0) {
+            char act[16] = { 0 };
+            unsigned n = 0;
+            if (sscanf(rest, "%15s %u", act, &n) >= 1) {
+                if (strcmp(act, "start") == 0) wifi_prov_start();
+                else if (strcmp(act, "stop") == 0) wifi_prov_stop();
+                else if (strcmp(act, "seed") == 0) host_wifi_prov_seed(n);
+                /* Same queue the UI's Set key uses: the command is only
+                   accepted here; the wifi worker applies it afterwards. */
+                else if (strcmp(act, "newsession") == 0) {
+                    if (wifi_request(WIFI_CMD_PROV_NEW_SESSION) != ESP_OK)
+                        printf("wifi: newsession rejected\n");
+                }
+            }
+        } else if (strcmp(sub, "seed") == 0) host_wifi_prov_seed((unsigned)strtoul(rest, NULL, 10));
+        else if (strcmp(sub, "clock") == 0) host_wifi_clock_advance(atoi(rest[0] == '+' ? rest + 1 : rest));
+        else if (strcmp(sub, "enable") == 0) wifi_set_enabled(atoi(rest) != 0);
     } else if (strcmp(verb, "quit") == 0) {
         host_sim_request_quit();
+    } else if (strcmp(verb, "usage") == 0) {
+        host_plan_monitor_dump_status();
     }
 }
 
@@ -144,7 +206,7 @@ static void pump_events(void)
         return;
     }
     host_fseek64(f, s_events_offset, SEEK_SET);
-    char line[256];
+    char line[2048];
     while (fgets(line, sizeof(line), f)) {
         /* A line without its terminator may still be mid-write: leave it for the
            next pass instead of acting on half a command. */
@@ -234,9 +296,14 @@ int main(int argc, char **argv)
     board_init();
     printf("box3_sim: media_start\n");
     media_start(NULL, NULL);
+    /* main.c calls wifi_init() after media; with no saved credentials it starts
+       SoftAP provisioning (wifi.h v2). */
+    printf("box3_sim: wifi_init\n");
+    wifi_init();
     printf("box3_sim: ui_start\n");
     host_sim_set_fps(fps_lock); /* before ui_start(): the presenter starts with the display */
     host_sim_set_fps_probe(fps_probe);
+    if (plan_monitor_start() != ESP_OK) fprintf(stderr, "plan monitor not started\n");
     ui_start();
     printf("box3_sim: running\n");
 

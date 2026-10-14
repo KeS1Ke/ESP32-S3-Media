@@ -8,7 +8,7 @@ This page folds the "device basic information" from the component datasheets und
 
 **In use (part of the boot chain)**: ESP32-S3R8 (U5, bare-die main controller), BY25Q128ES (U6, off-chip flash), ST7789VW with panel TFT024B579-B0, CHSC5432 with touch module TP-024BT462-B0, AW9523BTQR (U12), SC7A20HTR (U11), ES8311 (U9), NS4150B (U10), XHXDZ-2015 speaker, microSD socket J2.
 
-**Not in the boot chain (no code at all in the firmware)**: ES7210 (U8), GC0308 and its module socket J8, PT0805/A8 (Q4), SGM3157 (U7), CA-C03 (AE1, used in hardware but has no registers). The ESP32-S3-WROOM-1 module is not used on this board and serves only as a selection reference.
+**Not in the boot chain (no code at all in the firmware)**: ES7210 (U8), PT0805/A8 (Q4), SGM3157 (U7), CA-C03 (AE1, used in hardware but has no registers). The ESP32-S3-WROOM-1 module is not used on this board and serves only as a selection reference.
 
 This page has no on-hardware conclusions: everything here is the result of checking datasheets against code. Where it says "derived", "inferred" or "suspicious extraction", do not treat it as a conclusion before re-checking the source or the schematic sheet.
 
@@ -29,8 +29,8 @@ This page has no on-hardware conclusions: everything here is the result of check
 | Power amplifier | NS4150B, NSIWAY | 3.0 W mono class-D amplifier | No digital interface; CTRL = AW9523 P0_5 | Datasheet figure 3.0~5.0 V; the on-board source is to be verified | `audio_out.c` | In use |
 | Speaker | XHXDZ-2015, Xinghuaxin | 8 Ω / 0.8 W rated speaker | LS+/LS- | Passive | `audio_out.c` (volume) | In use |
 | Analogue switch | SGM3157, SG Micro | Single-channel ADC two-to-one select (not in the audio path) | IN = AW9523 P0_4; COM → GPIO1 | V+ 1.8~5.5 V; on board VDD_3V3 | none | Not enabled |
-| Camera | GC0308, GalaxyCore | VGA CMOS sensor | SCCB 0x21; DVP parallel | 2.7~3.3 V (2.8 V typical); on board VDD_2V8 (gated by P1_6) | none | Not enabled |
-| Camera module | TYS-SM30W-V1, TYS Intelligent | Module carrying the GC0308, fitted in J8 | Same as GC0308 | Not given in the datasheet | none | Not enabled |
+| Camera | GC0308, GalaxyCore | VGA CMOS sensor | SCCB 0x21; DVP parallel | 2.7~3.3 V (2.8 V typical); on board VDD_2V8 (gated by P1_6) | `camera_dvp.c` | Enabled (DVP, esp32-camera) |
+| Camera module | TYS-SM30W-V1, TYS Intelligent | Module carrying the GC0308, fitted in J8 | Same as GC0308 | Not given in the datasheet | same | Enabled |
 | Antenna | CA-C03, Guangzhou Cambricon | 2.4 GHz ISM SMD antenna | LNA_IN through a matching network | Passive | none | Used in hardware, no firmware |
 | Phototransistor | PT0805/A8, Chaomin Optoelectronics | Ambient light detection | Collector → OPTO_OUT → SGM3157 → GPIO1 | Passive (VCEO 70 V limit) | none | Not enabled |
 
@@ -51,7 +51,7 @@ This page has no on-hardware conclusions: everything here is the result of check
 - ESP_ADC connects to GPIO1; in Table 2-8 that pin (number 6) = TOUCH1 + ADC1_CH0, so it goes through ADC1; the ADC2 digital controller has an erratum and ADC2 cannot be used together with Wi-Fi, but neither affects this project. (esp32-s3_datasheet_cn Table 2-8; esp32-s3_errata_cn 9.1)
 - The errata sheet v1.2 has 7 items in total, and only these touch the peripherals used by this project: **5.1** the LCD module behaves unstably when `LCD_CAM_LCD_CLK_EQU_SYSCLK=1` (the LCD on this board goes over SPI2, so not applicable), **6.1** chips with a Date Code before 2219 cannot use USB-OTG Download (use USB-Serial-JTAG instead), **9.1** the SAR ADC2 digital controller does not work, **4.1** BIAS_SLEEP=0 together with PD_CUR=1 irreversibly damages the chip (triggered only when the ULP or the on-chip touch is used in Light/Deep-sleep). I²C, SPI, I²S and PSRAM have no entries in that version; **8.1** is about the on-chip touch sensor and has nothing to do with the external CHSC5432. (esp32-s3_errata_cn §4.1 / 5.1 / 6.1 / 8.1 / 9.1)
 #### Correspondence with the firmware
-- `sdkconfig.defaults`: esp32s3, 240 MHz, 16 MB flash, Octal PSRAM 80 MHz, `CONFIG_SPIRAM_USE_MALLOC`; the LCD DMA buffer (`board_lcd_alloc()`) and the PCM ring buffer (`audio_out.c`) are both allocated from PSRAM. `main/main.c` does only three steps (`board_init()` → `media_start()` → `ui_start()`); the firmware contains no ADC, camera, USB or sleep-mode code.
+- `sdkconfig.defaults`: esp32s3, 240 MHz, 16 MB flash, Octal PSRAM 80 MHz, `CONFIG_SPIRAM_USE_MALLOC`; the LCD DMA buffer (`board_lcd_alloc()`) and the PCM ring buffer (`audio_out.c`) are both allocated from PSRAM. `main/main.c` does only three steps (`board_init()` → `media_start()` → `ui_start()`); the firmware contains no ADC, USB or sleep-mode code; for the camera see the GC0308 section.
 #### Sources
 `esp32-s3_datasheet_cn` (Table 1-1, Table 2-8, Table 2-13, Table 3-1, Table 3-2, Table 3-5, Table 5-1, Table 5-2); `esp32-s3_errata_cn` v1.2; `esp32-s3-wroom-1_wroom-1u_datasheet_cn` Table 1 note b; `BOX3.txt` p.2, p.13; `sdkconfig.defaults`, `sdkconfig`.
 
@@ -145,7 +145,7 @@ This page has no on-hardware conclusions: everything here is the result of check
 - The datasheet contradicts itself: Table 4 says 12H/13H reset to FFH (GPIO mode), while a note on the typical application diagram says the power-on default state is determined by AD1/AD0; the code writes 13H explicitly, sidestepping the ambiguity. (AW9523BTQR.pdf p.2, p.17, p.20)
 #### Correspondence with the firmware
 - `board_io.c:146-148` three-step read-modify-write: `0x13` sets P1_7/P1_5/P1_4/P1_0 (locking them into GPIO mode), `0x05` clears the same four bits (making them outputs), `0x03` sets P1_7/P1_5/P1_4 and clears P1_0 (releasing the touch reset, turning on VDDA_3V3, turning on VBAT_EN, turning on the backlight); afterwards `aw_dump_state()` prints a snapshot of 12 registers, and the id read from 10H should be 0x23.
-- Six pin mappings agree across all three sources: P1_7 = TP_CAM_RESET, P1_6 = VDD_2V8_EN (deliberately left alone by the firmware, as it belongs to the camera rail), P1_5 = VDDA_3V3_EN (**never pulled low**: with this rail gone the codec and the microphone ADC would clamp SDA/SCL through their ESD diodes and take the whole bus down with them), P1_4 = VBAT_EN, P1_0 = LCD_BL (active low), P0_5 = PA_CTRL (`board_io.c:141-148`; `docs/板级.md`). The net pairings of the remaining P0/P1 bits disagree between the three sources, see b4.
+- Six pin mappings agree across all three sources: P1_7 = TP_CAM_RESET, P1_6 = VDD_2V8_EN (camera rail, driven high by `board_io_init()` and kept on), P1_5 = VDDA_3V3_EN (**never pulled low**: with this rail gone the codec and the microphone ADC would clamp SDA/SCL through their ESD diodes and take the whole bus down with them), P1_4 = VBAT_EN, P1_0 = LCD_BL (active low), P0_5 = PA_CTRL (`board_io.c:141-148`; `docs/板级.md`). The net pairings of the remaining P0/P1 bits disagree between the three sources, see b4.
 - The three operations in `audio_out.c` are all self-consistent with the datasheet: `pa_set()` writes 0x12 (locking P0_5 into GPIO mode), 0x04 (setting P0_5 as an output) and 0x02 (P0_5 = PA_CTRL high/low) in that order; `codec_power_cycle()` writes bit5 of 0x03 (P1_5 = VDDA_3V3_EN) low for 50 ms and then high again. 0x02 is P0 and 0x03 is P1, and the two adjacent numbers are easy to mix up.
 #### Sources
 `AW9523BTQR.pdf` (page numbers above); `components/board/src/board_io.c`, `components/media/src/audio_out.c`; `docs/板级.md`; `BOX3.txt` p.10; `atk-schematic.txt` line 1176.
@@ -252,7 +252,7 @@ This page has no on-hardware conclusions: everything here is the result of check
 
 ## Others
 
-### GC0308 (camera sensor, not enabled)
+### GC0308 (camera sensor, enabled)
 #### Basic information
 - Part number GC0308, GalaxyCore; 1/6.5″ VGA CMOS image sensor, resolution 640×480, pixel size 3.4 µm, 10-bit ADC, up to 30 fps @ 24 MHz; CSP 20-ball package; built-in ISP (AE/AWB). Operating temperature −30~80 ℃, stable imaging −10~60 ℃, optimum lens chief ray angle CRA 25°. Two figures disagree for the pixel array: the technical specification table says 648 × 488 and the block diagram says 648H × 492V (**document inconsistency / suspicious extraction**). (GC0308.pdf p.1, p.3, p.4, p.5, p.32)
 #### Bus and address
@@ -260,12 +260,12 @@ This page has no on-hardware conclusions: everything here is the result of check
 - The data port is a DVP parallel port: D[7:0], PCLK, HSYNC and VSYNC outputs, with INCLK as the input master clock (24 MHz needed for 30 fps VGA); PWDN: 0 = normal operation, 1 = standby; RESETB: 0 = reset, 1 = normal operation. (GC0308.pdf p.3, p.30, p.31)
 #### Supply and levels
 - A single supply of 2.7 / 2.8 / 3.3 V (the features page says "Single power supply requirement (2.8v)"); operating current 25 mA (typical), 10 µA in standby, power consumption 70 mW @ 30 fps VGA; IO thresholds VIH ≥ 0.7×VDD28, VIL ≤ 0.2×VDD28. At pin level there are only AVDD25 (internal analogue voltage, with 0.1/0.47 µF to ground) and DVDD28 (the main supply); **this datasheet has no separate IOVDD / DOVDD**, and the supply ranges of those two are "not given in the datasheet". (GC0308.pdf p.3, p.4, p.10, p.30, p.31)
-- On board the 2.8 V is produced by U4 (RT9193-28GB) and enabled by AW9523 P1_6 (VDD_2V8_EN, deliberately left alone by the firmware); the reset is P1_7 (TP_CAM_RESET). (BOX3 schematic p.1, p.10)
+- On board the 2.8 V is produced by U4 (RT9193-28GB) and enabled by AW9523 P1_6 (VDD_2V8_EN, driven high by `board_io_init()` and kept on); the reset is P1_7 (TP_CAM_RESET). (BOX3 schematic p.1, p.10)
 #### Key points
 - Register paging: bit0 of `P0:0xfe` = page_select (0 = REGF0, the common page; 1 = REGF1), and in the same register bit7 = soft_reset and bit4 = CISCTL_restart_n (active low). Common registers: `P0:0x00 Chip_ID` default 0x9b (read-only), `P0:0x01 Hb` default 0x6a, `P0:0x02 Vb` default 0x70, `P0:0x03/0x04` exposure, `P0:0x09/0x0a` window height default 488, `P0:0x0b/0x0c` window width default 648, `P0:0x29 bypass_mode`. (GC0308.pdf p.10, p.13, p.16, p.27, p.28)
 - Frame/line timing: `Ft = VB + Vt + 8` (in units of row_time), `VB = Bt + St + Et`, `row_time = Hb + Sh_delay + win_width + 4`; when the exposure time is longer than `win_height + VB` the frame rate is determined by the exposure. Output formats YCbCr 4:2:2 / RGB565 / Raw Bayer; the input clock can be divided on chip (`P0:0x28 clk_div_mode`). The power-up/reset order is described only at pin level, and there is no strict "power up → release RESETB → write registers → output image" timing table in the extracted text. (GC0308.pdf p.3, p.9, p.13, p.16, p.31)
 #### Correspondence with the firmware
-- There is **no camera code at all in the firmware** (searching the firmware sources `components/`, `main/` for `GC0308` / `gc0308` returns nothing; `README.md`, `README.zh-CN.md` and this document mention it only to record that it is not wired in); `components/media/src/video.c` plays video files from the SD card and has nothing to do with the camera. Board-level interfacing (schematic text layer): J8 pin 6 = TP_CAM_RESET, pin 7 = CAM_VSYNC, pin 9 = CAM_LREF, pin 13 = CAM_MCLK (Y2 24 MHz through R46), pin 17 = CAM_PCLK, data lines CAM_D0~D7; on the ESP32-S3 side these correspond to GPIO6 (VSYNC), GPIO46 (LREF), GPIO45 (PCLK), GPIO4/5/7~12 (D6/D7/D0~D5). The datasheet gives HSYNC while the on-board net is LREF, and the two are configured differently in LCD_CAM, so this needs confirmation from the schematic sheet (see b12). (atk-schematic.txt lines 385, 1030)
+- Driven by `components/camera/src/camera_dvp.c` through `espressif/esp32-camera` (`^2.1.8`): QVGA 320×240 RGB565, SCCB shares I²C0 (0x21, `sccb_i2c_port = 0`), `pin_xclk/pin_reset/pin_pwdn = -1` (MCLK comes from the Y2 24 MHz crystal, reset is shared with touch on P1_7), and the HAL byte-swaps each pixel to little-endian. Pins: D0–D5 = GPIO7–12, D6/D7 = GPIO4/5, PCLK = GPIO45, VSYNC = GPIO6, HREF (CAM_LREF) = GPIO46; full table in [Board](board.md#on-board-camera-gc0308-j8). HSYNC vs LREF is item b12, still to be confirmed on hardware. (atk-schematic.txt lines 385, 1030)
 #### Sources
 `GC0308.pdf` (page numbers above); `BOX3.txt` p.2, p.8, p.13; `atk-schematic.txt` lines 385, 1030.
 

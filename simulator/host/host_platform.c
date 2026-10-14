@@ -26,6 +26,7 @@ const char *esp_err_to_name(esp_err_t err)
     case ESP_ERR_NOT_FOUND: return "ESP_ERR_NOT_FOUND";
     case ESP_ERR_NOT_SUPPORTED: return "ESP_ERR_NOT_SUPPORTED";
     case ESP_ERR_TIMEOUT: return "ESP_ERR_TIMEOUT";
+    case ESP_ERR_INVALID_RESPONSE: return "ESP_ERR_INVALID_RESPONSE";
     default: return "ESP_ERR_UNKNOWN";
     }
 }
@@ -54,12 +55,6 @@ size_t heap_caps_get_free_size(uint32_t caps)
 {
     (void)caps;
     return 4u * 1024u * 1024u;
-}
-
-size_t heap_caps_get_largest_free_block(uint32_t caps)
-{
-    (void)caps;
-    return 2u * 1024u * 1024u;
 }
 
 /* ---------------- esp_timer ---------------- */
@@ -149,18 +144,6 @@ esp_err_t esp_timer_start_periodic(esp_timer_handle_t timer, uint64_t period_us)
     return timer->thread ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t esp_timer_stop(esp_timer_handle_t timer)
-{
-    if (!timer) return ESP_ERR_INVALID_ARG;
-    InterlockedExchange(&timer->running, 0);
-    if (timer->thread) {
-        WaitForSingleObject(timer->thread, 1000);
-        CloseHandle(timer->thread);
-        timer->thread = NULL;
-    }
-    return ESP_OK;
-}
-
 /* ---------------- FreeRTOS tasks ---------------- */
 
 typedef struct {
@@ -225,7 +208,5 @@ void vTaskDelay(TickType_t ticks)
 }
 
 int host_platform_loop_rate(void) { return (int)InterlockedCompareExchange(&s_delay_rate, 0, 0); }
-
-void vTaskDelete(void *handle) { (void)handle; }
 
 TickType_t xTaskGetTickCount(void) { return (TickType_t)(GetTickCount64() / (1000u / configTICK_RATE_HZ)); }

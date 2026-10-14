@@ -12,3 +12,13 @@ managed_components/
 # Graphify's own index of this tree (cache/, graph.json, graph.html...). Tool
 # output that is rebuilt from the sources, so it never belongs in a commit.
 graphify-out/
+
+# Host tests and scripts. Portal unit tests write exe/obj next to their sources;
+# media command tests write under .artifacts/.
+__pycache__/
+*.py[cod]
+*.exe
+*.obj
+*.pdb
+*.ilk
+obj/

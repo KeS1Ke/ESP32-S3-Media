@@ -1,5 +1,5 @@
-idf_component_register(SRCS "src/media.c" "src/audio_out.c" "src/audio_dec.c" "src/picture.c"
-                            "src/video.c" "src/text_draw.c"
+idf_component_register(SRCS "src/media.c" "src/media_command_queue.c" "src/audio_out.c" "src/audio_dec.c" "src/picture.c"
+                            "src/video.c" "src/text_draw.c" "src/capture.c" "src/camera_control.c"
                             "third_party/tjpgd/tjpgd.c" "third_party/pngle/pngle.c"
                             "third_party/pngle/miniz.c"
                        INCLUDE_DIRS "include"
@@ -7,6 +7,7 @@ idf_component_register(SRCS "src/media.c" "src/audio_out.c" "src/audio_dec.c" "s
                                          "third_party/pngle" "third_party/font"
                        REQUIRES fatfs sdmmc esp_driver_sdspi esp_driver_i2s esp_driver_i2c
                                 esp_driver_gpio esp_timer esp_psram spi_flash board
+                                espressif__esp32-camera camera
                        EMBED_FILES "third_party/font/jp16.bin")
 
 # miniz.c is compiled here on purpose: pngle.c only takes miniz's declarations

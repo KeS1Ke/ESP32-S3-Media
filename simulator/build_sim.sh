@@ -34,13 +34,19 @@ CFLAGS_COMMON=(-std=gnu11 -O2 -Wall -Wno-unused-parameter -Wno-sign-compare -Wno
   -D_GNU_SOURCE -pthread
   -I"$HERE" -I"$HERE/shim" -I"$HERE/host"
   -I"$LVGL" -I"$LVGL/src"
-  -I"$ROOT/components/ui/include" -I"$ROOT/components/ui/src"
+  -I"$ROOT/components/plan_monitor/include" -I"$HERE/third_party/cJSON"
+  -I"$ROOT/components/ui/include" -I"$ROOT/components/ui/src" -I"$ROOT/components/wifi/include" -I"$ROOT/components/settings_store/include"
   -I"$ROOT/components/board/include"
   -I"$ROOT/components/media/include" -I"$ROOT/components/media/src"
   -I"$ROOT/components/media/third_party"
   -I"$ROOT/components/media/third_party/tjpgd"
   -I"$ROOT/components/media/third_party/pngle"
   -I"$ROOT/components/media/third_party/font")
+# Prefer firmware camera.h when 艾拉 lands it; otherwise simulator/include/camera.h.
+if [[ -f "$ROOT/components/camera/include/camera.h" ]]; then
+  CFLAGS_COMMON+=(-I"$ROOT/components/camera/include")
+fi
+CFLAGS_COMMON+=(-I"$HERE/include")
 
 mkdir -p "$HERE/obj/lvgl"
 
@@ -105,8 +111,16 @@ SIM_SRCS=(
   "$HERE/host/sim_main.c"
   "$HERE/host/host_board.c"
   "$HERE/host/host_media.c"
+  "$HERE/host/host_camera.c"
   "$AUDIO_SRC"
   "$HERE/host/host_platform.c"
+  "$HERE/host/host_wifi.c"
+  "$HERE/host/host_wifi_portal.c"
+  "$HERE/host/host_settings_store.c"
+  "$ROOT/components/wifi/src/wifi_plan_portal.c"
+  "$ROOT/components/wifi/src/wifi_util.c"
+  "$ROOT/components/wifi/src/wifi_control.c"
+  "$ROOT/components/settings_store/src/settings_control.c"
   "$HERE/sim_vfs.c"
   "$HERE/host_assets.c"
   "$ROOT/components/ui/src/ui_state.c"
@@ -115,11 +129,22 @@ SIM_SRCS=(
   "$ROOT/components/ui/src/ui_home.c"
   "$ROOT/components/ui/src/ui_gallery.c"
   "$ROOT/components/ui/src/ui_audio.c"
+  "$ROOT/components/ui/src/ui_camera.c"
+  "$ROOT/components/ui/src/ui_plans.c"
+  "$ROOT/components/ui/src/ui_usage.c"
+  "$ROOT/components/plan_monitor/src/plan_control.c"
+  "$ROOT/components/plan_monitor/src/opencode_go_parse.c"
+  "$HERE/host/host_plan_monitor.c"
+  "$HERE/host/host_usage_store.c"
+  "$HERE/third_party/cJSON/cJSON.c"
+  "$ROOT/components/media/src/camera_control.c"
   "$ROOT/components/ui/src/ui_settings.c"
   "$ROOT/components/ui/src/ui_shell.c"
+  "$ROOT/components/ui/src/ui_wifi.c"
   "$ROOT/components/media/src/picture.c"
   "$ROOT/components/media/src/text_draw.c"
   "$ROOT/components/media/src/audio_dec.c"
+  "$ROOT/components/media/src/media_command_queue.c"
   "$ROOT/components/media/third_party/pngle/pngle.c"
   "$ROOT/components/media/third_party/pngle/miniz.c"
   "$ROOT/components/media/third_party/tjpgd/tjpgd.c"
@@ -143,3 +168,10 @@ fi
   }
 
 echo "BUILD OK -> $HERE/box3_sim"
+
+# Exercise the firmware parser against host fixtures and malformed windows.
+"$CC" -std=gnu11 -O2 -I"$HERE/shim" -I"$ROOT/components/plan_monitor/include" \
+  -I"$HERE/third_party/cJSON" "$HERE/host/test_opencode_parse.c" \
+  "$ROOT/components/plan_monitor/src/opencode_go_parse.c" "$HERE/third_party/cJSON/cJSON.c" \
+  -lm -o "$HERE/test_opencode_parse"
+"$HERE/test_opencode_parse" "$HERE/fixtures"

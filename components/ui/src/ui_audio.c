@@ -12,13 +12,13 @@ static uint32_t ui_media_period = UI_MEDIA_REFRESH_MS;
 
 static void refresh_volume(void)
 {
-    ui_audio_volume = media_audio_volume();
+    const int volume = media_audio_volume();
     char text[16];
-    snprintf(text, sizeof(text), "Vol %d%%", ui_audio_volume);
+    snprintf(text, sizeof(text), "Vol %d%%", volume);
     ui_set_text(ui_audio_volume_label, text);
     if (ui_audio_volume_slider && !lv_slider_is_dragged(ui_audio_volume_slider) &&
-        lv_slider_get_value(ui_audio_volume_slider) != ui_audio_volume) {
-        lv_slider_set_value(ui_audio_volume_slider, ui_audio_volume, LV_ANIM_OFF);
+        lv_slider_get_value(ui_audio_volume_slider) != volume) {
+        lv_slider_set_value(ui_audio_volume_slider, volume, LV_ANIM_OFF);
     }
 }
 
@@ -32,7 +32,7 @@ static void volume_changed(lv_event_t *event)
 void ui_create_audio(void)
 {
     ui_page_header("Audio");
-    ui_audio_volume = media_audio_volume();
+    const int volume = media_audio_volume();
     const bool portrait = ui_screen_h > ui_screen_w;
     const int margin = UI_MARGIN;
     const int top = UI_HEADER_H + 6;
@@ -50,7 +50,6 @@ void ui_create_audio(void)
     lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(ui_audio_progress, 1, LV_PART_MAIN);
     lv_obj_set_style_radius(ui_audio_progress, 1, LV_PART_INDICATOR);
-    ui_audio_disc = NULL;
 
     /* One bitmap line at one cell height in either orientation: the media task
        draws Latin, CJK and JP with the same font and scrolls a name that is wider
@@ -100,7 +99,7 @@ void ui_create_audio(void)
     lv_obj_clear_flag(ui_audio_volume_slider, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_ext_click_area(ui_audio_volume_slider, 16);
     lv_slider_set_range(ui_audio_volume_slider, 0, 100);
-    lv_slider_set_value(ui_audio_volume_slider, ui_audio_volume, LV_ANIM_OFF);
+    lv_slider_set_value(ui_audio_volume_slider, volume, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(ui_audio_volume_slider, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ui_audio_volume_slider, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(ui_audio_volume_slider, 4, LV_PART_MAIN);
@@ -113,20 +112,13 @@ void ui_create_audio(void)
     lv_obj_set_style_pad_all(ui_audio_volume_slider, 6, LV_PART_KNOB);
     lv_obj_add_event_cb(ui_audio_volume_slider, volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    /* Track transport stays on the physical keys. */
-    ui_audio_prev_button = NULL;
-    ui_audio_play_button = NULL;
-    ui_audio_next_button = NULL;
-    ui_audio_play_icon = NULL;
-
-    ui_entrance(ui_audio_time_label, 0, 40);
-    ui_entrance(ui_audio_status_label, 0, 60);
-    ui_entrance(ui_audio_volume_label, 0, 80);
-    ui_entrance(ui_audio_volume_slider, 0, 80);
+    ui_entrance(ui_audio_time_label, 40);
+    ui_entrance(ui_audio_status_label, 60);
+    ui_entrance(ui_audio_volume_label, 80);
+    ui_entrance(ui_audio_volume_slider, 80);
     refresh_volume();
 
     ui_audio_shown_title = -1;
-    ui_audio_shown_state = -1;
 }
 
 static void format_clock(char *text, size_t length, int milliseconds)
@@ -150,35 +142,24 @@ static void bind_audio_title_mask(lv_image_dsc_t *desc, const uint8_t *mask, int
     desc->data = mask;
 }
 
-static bool show_title(lv_obj_t *image, lv_image_dsc_t *desc, uint16_t *buffer, int cap_w, int cap_h,
-                       bool (*copy)(uint16_t *, int, int, int *, int *, int *), int *shown_id)
+static void refresh_title(void)
 {
+    if (!ui_audio_title_image) return;
+    lv_obj_remove_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
     int width = 0;
     int height = 0;
     int id = 0;
-    if (!image || !buffer || !ui_audio_title_mask || !copy(buffer, cap_w, cap_h, &width, &height, &id)) return false;
-    if (id == *shown_id) return false;
-    if (width < 1 || height < 1 || width > cap_w || height > cap_h) return false;
+    if (!ui_audio_title_buf || !ui_audio_title_mask ||
+        !media_audio_title_copy(ui_audio_title_buf, UI_TITLE_BUF_W, UI_AUDIO_TITLE_BUF_H, &width, &height, &id)) return;
+    if (id == ui_audio_shown_title) return;
+    if (width < 1 || height < 1 || width > UI_TITLE_BUF_W || height > UI_AUDIO_TITLE_BUF_H) return;
     /* Audio ink is RGB565 0. TITLE_BG and anything else stay transparent. */
     const int pixels = width * height;
-    for (int i = 0; i < pixels; ++i) ui_audio_title_mask[i] = buffer[i] == 0 ? 255 : 0;
-    bind_audio_title_mask(desc, ui_audio_title_mask, width, height);
-    lv_image_set_src(image, desc);
-    lv_obj_set_size(image, width, height);
-    *shown_id = id;
-    return true;
-}
-
-static void refresh_title(void)
-{
-    /* Every title is the media task's bitmap line, so the status line below is
-       always visible and always keeps its 4 px gap: there is no second text path
-       that could overlay it. */
-    if (ui_audio_status_label) lv_obj_remove_flag(ui_audio_status_label, LV_OBJ_FLAG_HIDDEN);
-    if (!ui_audio_title_image) return;
-    lv_obj_remove_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
-    show_title(ui_audio_title_image, &ui_audio_title_dsc, ui_audio_title_buf, UI_TITLE_BUF_W,
-               UI_AUDIO_TITLE_BUF_H, media_audio_title_copy, &ui_audio_shown_title);
+    for (int i = 0; i < pixels; ++i) ui_audio_title_mask[i] = ui_audio_title_buf[i] == 0 ? 255 : 0;
+    bind_audio_title_mask(&ui_audio_title_dsc, ui_audio_title_mask, width, height);
+    lv_image_set_src(ui_audio_title_image, &ui_audio_title_dsc);
+    lv_obj_set_size(ui_audio_title_image, width, height);
+    ui_audio_shown_title = id;
 }
 
 static void refresh_audio(const media_audio_info_t *info)
@@ -215,7 +196,6 @@ static void refresh_audio(const media_audio_info_t *info)
 
     refresh_volume();
 
-    ui_audio_shown_state = info->state;
     refresh_title();
 }
 

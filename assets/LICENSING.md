@@ -79,16 +79,12 @@ The per-tile gradient colours are the `TILES` table in `icons/make_icons.py`. Th
 embedded by `components/ui/CMakeLists.txt` (IDF `EMBED_FILES`) and bound in `ui_menu.c`; the menu
 used LVGL's built-in symbol font before that. Firmware docs: `docs/构建与素材.md`.
 
-## Audio page: vinyl disc and transport glyphs
+## Audio page: no bitmap assets
 
-No third-party material. `vinyl/make_vinyl.py` draws the 132x132 record and the four 24x24 transport
-glyphs itself (concentric grooves, a soft specular band, a gradient centre label, a spindle hole; the
-glyphs are analytic rounded shapes rasterised on a supersampled grid). The outputs are
-`vinyl/disc-132.rgb565a8` and `vinyl/disc-132-cyan.rgb565a8` (52272 bytes each, differing only in the
-baked centre-label colour so the page can follow the Settings accent toggle) plus
-`vinyl/transport-{prev,play,pause,next}.rgb565a8` (1728 bytes each). Since nothing is copied from an
-external work, no attribution is required and no licence file applies; the script is the source of
-truth for the artwork.
-
-The same generators are mirrored into `simulator/gen_assets.py` for the host build. Firmware docs:
-`docs/构建与素材.md`.
+The v4 Audio page draws no artwork: it is a progress bar, the bitmap marquee title line and the volume
+slider. The CD-player generation that preceded it had a 132x132 vinyl record plus four 24x24 transport
+glyphs, generated procedurally by `vinyl/make_vinyl.py` with no third-party material and therefore no
+attribution requirement. Those bitmaps had no remaining reader once the v4 page shipped and were
+deleted from the repository on 2026-10-11, together with the script (see
+`docs/adr/0001-v4-ui-supersedes-cd-player.md`); nothing here licenses them because nothing here ships
+them. Firmware docs: `docs/构建与素材.md`.

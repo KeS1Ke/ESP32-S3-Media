@@ -1,6 +1,7 @@
 #include "ui_priv.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -9,8 +10,26 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "settings_store.h"
 
 static const char *TAG = "box3_menu";
+
+#if defined(__has_include) && __has_include("camera.h")
+#include "camera.h"
+#else
+#error "camera.h required (components/camera/include); 艾拉 owns the HAL"
+#endif
+
+/* The camera HAL comes from components/camera (firmware) and simulator/host/host_camera.c
+   (simulator); ui_camera.c owns the page. GNU weak fallbacks used to live here, but a weak
+   definition already satisfies the reference, so the archive members with the real
+   implementations were never pulled in: the firmware linked the stubs and ui_camera.c was
+   dead code. They also do not compile under MSVC. */
+
+static void keys_camera_capture(void)
+{
+    if (media_camera_capture() != ESP_OK) ESP_LOGW(TAG, "Camera capture request rejected");
+}
 
 static const char *orientation_name(board_orient_t orientation)
 {
@@ -25,9 +44,10 @@ static const char *orientation_name(board_orient_t orientation)
 
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
-   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4):
+   Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4 + camera):
    Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
+   Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
             Home/Settings: K0=back */
 #define UI_KEY_LONG_US 400000
@@ -56,6 +76,21 @@ static void keys_gallery_zoom(void)
 
 static void keys_short(board_key_t key)
 {
+    if (ui_page == PAGE_PLANS || ui_page == PAGE_USAGE) {
+        if (key == BOARD_KEY_K0) {
+            ui_page = ui_page == PAGE_USAGE ? PAGE_PLANS : PAGE_MENU;
+            ui_rebuild_requested = true;
+        }
+        return;
+    }
+
+    if (ui_page == PAGE_WIFI) {
+        if (key == BOARD_KEY_K0) ui_wifi_key_confirm();
+        else if (key == BOARD_KEY_K1) ui_wifi_key_prev();
+        else if (key == BOARD_KEY_K2) ui_wifi_key_next();
+        return;
+    }
+
     if (ui_page == PAGE_MENU) return;
     if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
         if (key == BOARD_KEY_K0) keys_go_menu();
@@ -78,6 +113,19 @@ static void keys_short(board_key_t key)
             ESP_LOGI(TAG, "Audio K2: next track");
             media_audio_next();
         }
+        return;
+    }
+    if (ui_page == PAGE_CAMERA) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Camera K0: capture");
+            keys_camera_capture();
+        } else if (key == BOARD_KEY_K1) {
+            ESP_LOGI(TAG, "Camera K1: last-shot review");
+            ui_camera_toggle_review();
+        } else if (key == BOARD_KEY_K2) {
+            ESP_LOGI(TAG, "Camera K2: fit/fill");
+            ui_camera_cycle_fit();
+        }
     }
 }
 
@@ -85,9 +133,22 @@ static void keys_short(board_key_t key)
    have no long map, so a held key must still get its release action. */
 static bool keys_long(board_key_t key)
 {
+    if (ui_page == PAGE_WIFI && key == BOARD_KEY_K0) {
+        keys_go_menu();
+        return true;
+    }
+
     if (ui_page == PAGE_GALLERY) {
         if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
             keys_gallery_zoom();
+            return true;
+        }
+        return false;
+    }
+    if (ui_page == PAGE_CAMERA) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Camera K0 long: back");
+            keys_go_menu();
             return true;
         }
         return false;
@@ -144,7 +205,23 @@ void ui_keys_tick(void)
             s_armed |= bit;
             s_long_done &= ~bit;
             s_down_us[i] = now;
-            /* sim_ctl pulses: press edge with level never held → short click. */
+            /* Camera K0: short=capture, long=back.
+               Host posts level before edge on holds, so:
+               - level set  → real/sim hold: arm only, wait for long or release
+                 (confirm-non-long-before-capture).
+               - level clear → short pulse: capture immediately so two sim_ctl
+                 shorts cannot coalesce/defer into a single DCIM write.
+               摄像头 K0：短按拍照 / 长按返回。host 长按先 level 后 edge，因此
+               有 level=等待长按或抬起；无 level=短脉冲立刻拍照，避免两下短按
+               被延后合并成一次落盘。 */
+            if (ui_page == PAGE_CAMERA && key == BOARD_KEY_K0) {
+                if (level & bit) continue;
+                keys_short(key);
+                s_armed &= ~bit;
+                continue;
+            }
+            /* Other pages/keys: sim_ctl short pulses (down with level never held)
+               still fire immediately as a short click. */
             if (!(level & bit)) {
                 keys_short(key);
                 s_armed &= ~bit;
@@ -173,10 +250,16 @@ void ui_show_page(void)
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
+    if (ui_camera_timer) {
+        lv_timer_delete(ui_camera_timer);
+        ui_camera_timer = NULL;
+    }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
     memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
     memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
+    if (ui_page == PAGE_SETTINGS) ui_page = PAGE_HOME;
+    media_camera_visible(ui_page == PAGE_CAMERA);
     if (ui_page != PAGE_GALLERY) media_view_halt();
     /* The Audio marquee only runs while its page is on screen; opening it also
        restarts the line, so the name is readable from the first character. */
@@ -185,14 +268,13 @@ void ui_show_page(void)
        screen is gone and the media task may reuse that buffer at once. Entering
        the Gallery rebinds on the first refresh. */
     media_view_bound(-1);
-    ui_gallery_image = ui_gallery_info_label = ui_gallery_zoom_button = NULL;
-    ui_gallery_status = ui_gallery_mode_button = ui_gallery_prev_button = ui_gallery_next_button = ui_gallery_title_image = NULL;
-    ui_audio_volume_label = ui_audio_time_label = ui_audio_play_button = NULL;
+    ui_gallery_image = NULL;
+    ui_gallery_status = NULL;
+    ui_audio_volume_label = ui_audio_time_label = NULL;
     ui_audio_volume_slider = NULL;
-    ui_audio_prev_button = ui_audio_next_button = ui_audio_title_image = NULL;
+    ui_audio_title_image = NULL;
     ui_audio_total_label = ui_audio_status_label = NULL;
-    ui_audio_disc = ui_audio_progress = ui_audio_play_icon = NULL;
-    ui_settings_auto_switch = NULL;
+    ui_audio_progress = NULL;
     lv_obj_clean(lv_screen_active());
     ui_root = lv_screen_active();
     lv_obj_clear_flag(ui_root, LV_OBJ_FLAG_SCROLLABLE);
@@ -205,13 +287,9 @@ void ui_show_page(void)
     lv_obj_set_style_bg_grad_color(ui_root, lv_color_hex(UI_BG_BOTTOM), 0);
     lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
-    switch (ui_page) {
-    case PAGE_HOME: ui_create_home(); break;
-    case PAGE_GALLERY: ui_create_gallery(); break;
-    case PAGE_AUDIO: ui_create_audio(); break;
-    case PAGE_SETTINGS: ui_create_settings(); break;
-    default: ui_page = PAGE_MENU; ui_create_menu(); break;
-    }
+    /* 卢基尼 owns the create dispatch (incl. PAGE_CAMERA → ui_create_camera). */
+    ui_create_for_page(ui_page);
+
 }
 
 static bool orientation_apply(board_orient_t next)
@@ -252,7 +330,17 @@ static void apply_pending(void)
 
 static void accel_changed(void)
 {
-    if (ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+}
+
+static void settings_persist_tick(void)
+{
+    static settings_t prior;
+    static bool init;
+    settings_t now = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+    if (!init) { prior = now; init = true; return; }
+    if (prior.auto_rotate == now.auto_rotate && prior.accent_cyan == now.accent_cyan) return;
+    if (settings_store_request_save(&now) == ESP_OK) prior = now;
 }
 
 static void lvgl_task(void *arg)
@@ -268,6 +356,7 @@ static void lvgl_task(void *arg)
         uint32_t wait_ms = lv_timer_handler();
         ui_keys_tick();
         apply_pending();
+        settings_persist_tick();
 
         const int64_t now = esp_timer_get_time();
         if (!board_accel_ready() && now - last_recover >= 1000000) {
@@ -335,6 +424,12 @@ static void lvgl_tick(void *arg)
 
 void ui_start(void)
 {
+    settings_t settings = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+    if (settings_store_load(&settings) == ESP_OK) {
+        ui_auto_rotate = settings.auto_rotate;
+        ui_accent_cyan = settings.accent_cyan;
+    }
+
     ESP_ERROR_CHECK((size_t)(_binary_menu_bg_320x240_rgb565_end - _binary_menu_bg_320x240_rgb565_start) ==
                             BOARD_LCD_WIDTH * BOARD_LCD_HEIGHT * sizeof(uint16_t)
                         ? ESP_OK
@@ -364,6 +459,7 @@ void ui_start(void)
         {"home", _binary_icon_home_rgb565a8_start, _binary_icon_home_rgb565a8_end},
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
+        {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
         {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {
@@ -378,8 +474,21 @@ void ui_start(void)
     lv_init();
     ui_display = lv_display_create(BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
     size_t buffer_size = BOARD_LCD_WIDTH * BOARD_LCD_DRAW_LINES * sizeof(lv_color16_t);
+    /* SoftAP is already up by the time the UI starts, so the two full DMA
+     * draw buffers may not fit in internal RAM. Halving once is enough to
+     * boot; a still-missing buffer is a real failure. */
     void *buffer1 = board_lcd_alloc(buffer_size);
     void *buffer2 = board_lcd_alloc(buffer_size);
+    if (!buffer1 || !buffer2) {
+        if (buffer1) heap_caps_free(buffer1);
+        if (buffer2) heap_caps_free(buffer2);
+        buffer_size /= 2;
+        ESP_LOGW(TAG, "LCD draw buffers halved to %u bytes (largest DMA block %u)",
+                 (unsigned)buffer_size,
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        buffer1 = board_lcd_alloc(buffer_size);
+        buffer2 = board_lcd_alloc(buffer_size);
+    }
     ESP_ERROR_CHECK(buffer1 && buffer2 ? ESP_OK : ESP_ERR_NO_MEM);
     lv_display_set_buffers(ui_display, buffer1, buffer2, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_color_format(ui_display, LV_COLOR_FORMAT_RGB565);
@@ -395,14 +504,12 @@ void ui_start(void)
     /* LVGL scans a title out over a whole refresh period while the media task may
        redraw its own title buffers underneath, so the UI binds this copy instead
        (media_audio_title_copy()). Sized for the largest title the media task
-       publishes; see UI_TITLE_BUF_W in ui_priv.h. Gallery no longer shows a pixel
-       title, so ui_view_title_buf stays NULL. A failed allocation only leaves
+       publishes; see UI_TITLE_BUF_W in ui_priv.h. A failed allocation only leaves
        Audio titles empty. */
     ui_audio_title_buf =
         heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ui_audio_title_mask =
         heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    ui_view_title_buf = NULL;
     if (!ui_audio_title_buf || !ui_audio_title_mask) {
         ESP_LOGW(TAG, "audio title copy not allocated: titles stay empty");
     }
@@ -414,7 +521,7 @@ void ui_start(void)
     lv_indev_set_read_cb(touch, board_touch_read);
     BaseType_t lvgl_started = xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
     if (lvgl_started != pdPASS) ESP_LOGE(TAG, "lvgl task not started");
-    ESP_LOGI(TAG, "Menu ready: four icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
+    ESP_LOGI(TAG, "Menu ready: five icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
              board_accel_ready() ? "on" : "off");
     ESP_LOGI(TAG, "Free PSRAM heap: %zu bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }

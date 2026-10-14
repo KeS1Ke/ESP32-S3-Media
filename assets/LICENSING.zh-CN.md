@@ -72,13 +72,10 @@
 `components/ui/CMakeLists.txt` 用 IDF 的 `EMBED_FILES` 嵌入，并在 `ui_menu.c` 里绑定；
 在此之前菜单用的是 LVGL 内置的符号字体。固件文档：`docs/构建与素材.md`。
 
-## Audio 页：唱片与传输图标
+## Audio 页：不含位图素材
 
-**不含任何第三方素材。** `vinyl/make_vinyl.py` 自己画出 132×132 的唱片与四枚 24×24 的传输字形
-（同心沟槽、一条柔和的高光带、渐变中心 label、轴孔；字形是解析式圆角形状在超采样网格上光栅化）。
-产出为 `vinyl/disc-132.rgb565a8` 与 `vinyl/disc-132-cyan.rgb565a8`（各 52272 字节，只有烘进位图的
-中心 label 颜色不同，好让页面跟随 Settings 的强调色开关），以及
-`vinyl/transport-{prev,play,pause,next}.rgb565a8`（各 1728 字节）。既然没有从外部作品复制任何东西，
-就不需要署名，也没有许可文件适用；脚本本身即是该素材的权威来源。
-
-同一批生成器在宿主构建里镜像为 `simulator/gen_assets.py`。固件文档：`docs/构建与素材.md`。
+v4 的 Audio 页不画任何插画：一条进度条、16 px 的位图滚动曲名行、音量滑杆。之前的 CD 播放器版有
+一张 132×132 唱片与四枚 24×24 传输字形，由 `vinyl/make_vinyl.py` 程序化生成、不含任何第三方素材，
+因此本来也没有署名要求。v4 页上线后这批位图再无读者，已于 2026-10-11 随脚本一起从仓库删除
+（见 `docs/adr/0001-v4-ui-supersedes-cd-player.md`）；本文件不再为它们声明许可，因为固件也不再分发
+它们。固件文档：`docs/构建与素材.md`。
