@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，四个图标分别打开 Home、Gallery、Audio、Settings。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，五个图标分别打开 Home、Gallery、Audio、Camera、Plans。设置在 Home 里。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
 
 | Audio | 主菜单 | Gallery |
 | --- | --- | --- |
@@ -22,13 +22,16 @@ ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋
 >
 > 这几张图仍是 v4 之前的界面（校园主菜单 + CD 播放器版 Audio），尚未重拍；见 `docs/notes/待办与已知问题.md` §5。
 
-`main/main.c` 只做启动：`board_init()`、`media_start()`、`ui_start()`。
+`main/main.c` 依次启动板级、设置存储、Wi-Fi、媒体任务、用量监控和界面：`board_init()`、`settings_store_init()`、`wifi_init()`、`media_start()`、`plan_monitor_start()`、`ui_start()`。
 
 ```mermaid
 flowchart LR
-  app["app_main"] --> board["board：I2C、AW9523、LCD"]
-  board --> media["media 任务：SD、解码、喇叭"]
-  media --> ui["lvgl 任务：页面、触摸、转屏"]
+  app["app_main"] --> board["board_init"]
+  board --> set["settings_store_init"]
+  set --> wifi["wifi_init"]
+  wifi --> media["media_start"]
+  media --> plan["plan_monitor_start"]
+  plan --> ui["ui_start"]
 ```
 
 ## 文档
@@ -41,13 +44,13 @@ flowchart LR
 | 二级 | [框架](docs/框架.md) · [English](docs/en/framework.md) | 分层、模块归属、接口契约、新增功能块步骤 |
 | 二级 | [板级](docs/板级.md) · [English](docs/en/board.md) | I²C、AW9523、引脚、上电顺序 |
 | 二级 | [显示与旋转](docs/显示与旋转.md) · [English](docs/en/display-and-rotation.md) | ST7789、触摸映射、重力方向 |
-| 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单和四个页面的布局与操作 |
+| 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单和各功能页的布局与操作，含 Camera、Plans、Wi-Fi |
 | 二级 | [媒体](docs/媒体.md) · [English](docs/en/media.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
 | 二级 | [器件](docs/器件.md) · [English](docs/en/components.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |
 | 二级 | [构建与素材](docs/构建与素材.md) · [English](docs/en/build-and-assets.md) | 芯片配置、分区、嵌入图片、许可、验收 |
 | 二级 | [烧录与验收](docs/烧录与验收.md) · [English](docs/en/flashing-and-acceptance.md) | 首次烧录 / 擦除重烧 / 失败恢复 / 上电验收清单与记录模板（已实机验证 2026-10-07） |
 
-芯片和板卡手册放在本地工作区的 `instruction/`，属于参考资料，不随本仓库提交；其要点已整理进 [器件](docs/器件.md)。摄像头 GC0308 与麦克风 ES7210 的资料也在那里；当前启动链包含显示、触摸、加速度、存储卡和喇叭。
+芯片和板卡手册放在本地工作区的 `instruction/`，属于参考资料，不随本仓库提交；其要点已整理进 [器件](docs/器件.md)。麦克风 ES7210 仍未接入。GC0308 已接入，进入 Camera 页时由媒体任务打开，不在 `app_main` 里同步初始化。启动链在显示、触摸、加速度、存储卡和喇叭之外，还包含设置存储、Wi-Fi 和用量监控。
 
 ## 编译和烧录
 

@@ -4,19 +4,19 @@
 
 [Back to overview](../../README.md)
 
-`components/ui` owns five screens: the main menu, Home, Gallery, Audio and Settings. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
+`components/ui` owns the main menu plus Home, Gallery, Audio, Camera, Wi-Fi, Plans and Usage. `PAGE_SETTINGS` is rewritten to Home; there is no separate Settings screen. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
 
 Widgets are created and deleted only in the LVGL task. Taps, back and accent-colour changes all record a request first, and the task clears the screen and rebuilds the current page. Rotation goes through the same rebuild path.
 
 ## Navigation and appearance
 
-The four icons of the main menu are ordered Home, Gallery, Audio, Settings. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages have a 36×36 `<` in the top-left corner that returns to the main menu; the fullscreen Gallery is the exception — it has no header, and K0 returns to the menu.
+The five icons of the main menu are ordered Home, Gallery, Audio, Camera, Plans. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages other than the fullscreen Gallery have a 36×36 `<` in the top-left corner, an accent rule, and a Wi-Fi signal glyph at the top right. Gallery has no header; K0 returns to the menu.
 
-Sub-page backgrounds run from `#0a0e1f` to `#101a38` as a gradient, cards are `#1a2140`, body text `#f5f7ff`, muted text `#6b7494` (`UI_TEXT_MUTED` — used by card titles, the Home card titles, the Audio status line, the `Vol` prefix and the device line), dim text `#a6b0d6` (`UI_TEXT_DIM` — used by the Gallery status line (including `Decoding N%`), `/ 总时长`, the volume percentage, and `Sensor offline` and the Accent note in Settings; do not confuse it with muted text, it is brighter). The accent colour defaults to pink `#ffa8cb` (dark end `#d96a9e`) and can be switched to cyan `#5ee8f2` (dark end `#2f8fdd`). Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. (The colour values follow the tokens in `components/ui/src/ui_priv.h`; `UI_TEXT_DIM`/`UI_TEXT_MUTED` are at `ui_priv.h:23-24`.)
+Sub-pages use a paper palette: background `#F2EDE4` to `#E8E2D6`, cards `#FFFCF7`, body `#1C1915`, muted text `#8A8478` (`UI_TEXT_MUTED`), dim text `#4A453C` (`UI_TEXT_DIM`, darker than muted). The accent defaults to Warm terracotta `#C45C26` and can switch to Cool teal `#1F7A8C`. Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. Colour values follow the tokens in `components/ui/src/ui_priv.h`.
 
 ### Entrance animation
 
-Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, delay)` fades style opacity from 0 to 255 over 160 ms, with each widget starting after `delay` milliseconds. It changes opacity only, without moving widgets or affecting layout. The page header animates its back button, title and rules. Home starts its hero at 40 ms and staggers each remaining row by 30 ms; Gallery has no entrance animation; Audio uses 40/60/80 ms for time, status and volume; Settings uses 40/50 and 70/80 ms for its two rows and 120 ms for the device label. The four menu buttons start at 40 ms and are staggered by 55 ms. Media refresh remains 200 ms by default and 40 ms on Audio.
+Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, delay)` fades style opacity from 0 to 255 over 160 ms, with each widget starting after `delay` milliseconds. It changes opacity only, without moving widgets or affecting layout. The page header animates its back button, title and rules. Gallery has no entrance animation. Audio uses 40/60/80 ms for time, status and volume. On Home, auto-rotate, accent and the device line start at 100/130/160 ms. The five menu buttons start at 40 ms and are staggered by 45 ms. Media refresh remains 200 ms by default and 40 ms on Audio.
 
 These values survive a rebuild and return to their defaults after a reset:
 
@@ -25,26 +25,21 @@ These values survive a rebuild and return to their defaults after a reset:
 | Current page | Main menu | UI |
 | Gallery mode, file index, text page | Pics, the first one | media task |
 | Picture Fit / Zoom | Fit | UI |
-| Volume | 25% | UI and ES8311 |
-| Auto rotate | On | UI |
-| Accent colour | Pink | UI |
+| Volume | 25% | UI and ES8311, RAM for this power-up only |
+| Auto rotate | On | UI, stored in NVS `box3_set` |
+| Accent colour | Warm | UI, stored in NVS `box3_set` |
 
-Auto rotate, accent colour and volume live only in this power-up's memory.
+Auto rotate and accent are loaded from NVS in `ui_start()` and written back when they change. Volume is not stored; a reset returns it to 25%.
 
 ## Main menu
 
-The background is the user-provided wallpaper. Landscape places four transparent 66×66 touch buttons along the bottom; portrait uses a 196×160 translucent dock with 74×74 buttons in a 2×2 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
+The background is the user-provided wallpaper. Landscape places five transparent 66×66 touch buttons in a 3+2 grid; portrait uses a 196×248 translucent dock with 74×74 buttons in a 2×3 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
 
 ## Home
 
-Four status cards, refreshed roughly once a second. Two columns in landscape, four rows in portrait.
+One scrollable page. The status block refreshes about once a second: Display (Landscape, Portrait, and both 180° poses), then Sensor (Online / Offline), Uptime, and Storage (the SD summary and the remaining KB of 8-bit heap). Below that are the auto-rotate switch, the accent button (Warm / Cool), and `Wi-Fi >`. The device line reads `BOX3 / ST7789 / CHSC5432`. K0 returns to the menu.
 
-| Card | Content |
-| --- | --- |
-| Display | Landscape, Portrait, Landscape 180, Portrait 180 |
-| SC7A20H | Online or Offline |
-| Uptime | minutes and seconds converted from `esp_timer_get_time()` |
-| SD / Mem | file counts for the four classes, and the remaining KB of 8-bit-accessible heap |
+When the sensor is offline the auto-rotate switch keeps its previous ON state and is greyed out, with `Sensor offline` beside it. Turning auto-rotate off stops the 100 ms pose sample, but the LVGL task still calls `board_accel_poll()` once a second as a health probe. Accent toggles between Warm and Cool, the rebuilt borders and sliders pick up the new colour, and the choice is written to NVS.
 
 Leaving this page deletes the 1-second timer, so that it cannot write to labels that have already been cleared.
 
@@ -84,15 +79,19 @@ Volume has its own row below the status: `Vol N%` on the left and a horizontal s
 
 Dragging updates the percentage immediately and calls `media_audio_set_volume()` to publish the requested volume. The media task applies it to the ES8311, so the UI callback does not wait for I²C. Rotation and page changes keep the volume and initialize the rebuilt slider from it; reset restores 25%, with no NVS writes.
 
-The upper progress bar is read-only because the media layer has no seek command. Volume uses touch; track changes and play/pause use the physical keys. Time, status, progress and title refresh from media snapshots every 200 ms.
+The upper progress bar is read-only because the media layer has no seek command. Volume uses touch; track changes and play/pause use the physical keys. Time, status, progress and title refresh from media snapshots at the page rate (40 ms on Audio, 200 ms elsewhere).
 
-## Settings
+## Camera
 
-Two cards side by side in landscape, stacked in portrait.
+Opened from the menu. The header returns to the menu, and so does a long press of K0. A short press of K0 takes a still, saved as `/sdcard/DCIM/IMG_NNNN.JPG`. A short press of K1 reviews the latest shot, or shows `No shot yet — press K0` when there is none. A short press of K2 toggles fit and fill. Mir / Flip / R90 in the top-right change only the preview, not the file on the card. The preview source is always 320×240; the display buffer becomes 240×320 only while R90 is on. While the camera is not streaming, the overlay reads `Opening camera...`, `Camera error`, or `Camera not ready — check GC0308 (J8)`.
 
-- Auto rotate: the switch genuinely turns orientation detection on and off. When the sensor is not online the switch **keeps its previous ON state and is greyed out and disabled**, the card reads `Sensor offline`, and tapping it has no effect. If the sensor comes back online while the user is still on this page, the page is rebuilt and the switch becomes tappable again. With auto rotate off the 100 ms pose sampling stops, but the LVGL task still calls `board_accel_poll()` once at 1 Hz as a health probe (it only looks at the online state and does not trigger rotation), so if the sensor drops out while auto rotate is off, this page is likewise rebuilt and disables the switch once the dropout is detected.
-- Accent: the button toggles between Pink and Cyan; after the rebuild the borders and sliders use the new colour immediately.
-- Bottom device line: `BOX3 | ST7789 | CHSC5432`.
+## Wi-Fi
+
+Opened from `Wi-Fi >` on Home. There is no on-screen keyboard. The button reads `Set up Wi-Fi` when disconnected and `Set up new network` when connected, with Forget beside it. A short press of K0 starts or stops provisioning; a long press returns to the menu and leaves the hotspot up. While connected, K1/K2 move between Set up and Forget. The provisioning view shows a QR code (120×120 in landscape, 104×104 in portrait), the hotspot name, the password, and a status line (`Waiting for phone...`, `Phone connected`, `Connecting to "..."`, `Done - hotspot closed`, `Failed - retry on phone`). During provisioning the status-bar glyph blinks its three bars in the accent colour; there is no separate hotspot icon. A failed saved network shows `Connection failed - tap Set up`. Details are in [Provisioning](provisioning.md).
+
+## Plans and Usage
+
+Plans, opened from the menu, has a single OpenCode Go row. That row opens Usage: Rolling, Weekly, Monthly, plus Refresh, Set key and Clear. Set key opens the provisioning hotspot so the key can be submitted from the phone portal. K0 goes from Usage back to Plans, and from Plans back to the menu. The header back button follows the same stack. Details are in [Usage](usage.md).
 
 ## Code
 
@@ -101,5 +100,10 @@ Two cards side by side in landscape, stacked in portrait.
 - `components/ui/src/ui_home.c`
 - `components/ui/src/ui_gallery.c`
 - `components/ui/src/ui_audio.c`
-- `components/ui/src/ui_settings.c`
+- `components/ui/src/ui_camera.c`
+- `components/ui/src/ui_wifi.c`
+- `components/ui/src/ui_plans.c`
+- `components/ui/src/ui_usage.c`
+- `components/ui/src/ui_state.c`
+- `components/ui/src/ui_settings.c` (stub that forwards to Home)
 - `components/ui/src/ui_widgets.c`

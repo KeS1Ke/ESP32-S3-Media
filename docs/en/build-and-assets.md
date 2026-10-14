@@ -29,7 +29,7 @@ idf.py --no-ccache -p COM11 flash monitor
 
 > **When a board is available**: the material in this repository marked "on hardware / measured" comes in two batches — 2026-09-27…09-30 (a board was available then; the data on fonts, decode timings, the audio path and the display orientation was collected on those days) and 2026-10-07 (reflashed and ran one full power-on acceptance); "no dev board on this machine" in the two ticket documents at the root is the state on 2026-10-02 / 10-06, not a long-term conclusion. The newest build artifact in the workspace is `build/box3_template.bin` (1,291,216 B, mtime 2026-10-07 18:27). For the first flash, erase and reflash, entering download mode, failure recovery and the acceptance checklist, see [Flashing & acceptance](flashing-and-acceptance.md).
 
-`main/idf_component.yml` pins LVGL to 9.2.0. Eight bitmaps are embedded into the firmware by `components/ui/CMakeLists.txt`'s `EMBED_FILES`: the two menu backgrounds (`menu-bg-*`), the two Gallery placeholders (`school-*`) and the four menu icons. `ui_start()` checks that all four 320×240 / 240×320 RGB565 illustrations are 153600 bytes (2 bytes per pixel) and that all four menu icons are 13068 bytes (66×66 RGB565A8); a wrong size stops at the boot check. The assertions are separate: a missing `EMBED_FILES` entry or a changed edge length without re-running the script both show up at boot, rather than waiting until some page is half-drawn before it reads out of bounds.
+`main/idf_component.yml` pins LVGL to 9.2.0. `components/ui/CMakeLists.txt` embeds two menu backgrounds (`menu-bg-*`), two Gallery placeholders (`school-*`), and six menu icons (home, gallery, audio, camera, plans, settings). `ui_start()` checks that the four 320×240 / 240×320 RGB565 illustrations are 153600 bytes, and that the home/gallery/audio/camera/settings icons are 13068 bytes each (66×66 RGB565A8). The plans icon is embedded but is not in that boot check. A wrong size stops at boot.
 
 ## What to look for after flashing
 
@@ -39,12 +39,12 @@ When things are normal you see these log lines:
 
 - `AW9523 configured`, touch reset released, backlight on.
 - `SC7A20H ready, WHO_AM_I=0x11`. When the chip is absent it is `SC7A20H unavailable`, and the menu still comes up.
-- `Menu ready`; the `orientation auto=` at the end of the same line reports **whether the accelerometer is online or offline** (`board_accel_ready()`, `ui_shell.c:290-291`), not the value of the auto-rotate switch — `ui_auto_rotate` is always `true` at boot (`ui_state.c:10`), so the switch state has to be read in Settings.
+- `Menu ready`; the `orientation auto=` at the end of the same line reports **whether the accelerometer is online or offline** (`board_accel_ready()`), not the value of the auto-rotate switch. The switch and the accent are loaded from NVS `box3_set` and shown on Home.
 - After inserting a card, `SD catalog: N audio, N pictures, N videos, N texts` (`scan_card()`, called at `media.c:844`, logging at `media.c:262`) comes first, immediately followed by `SD card mounted` (`media.c:857`); on hardware on 2026-10-07 that was `11 audio, 2 pictures, 1 videos, 0 texts`. **The catalogue is logged before the mount**, so do not go looking for them in the intuitive order.
 - When the speaker is fine, `ES8311 online` and `Speaker ready at 44100 Hz`.
 - On rotation, `Orientation changed to ...`.
 
-Worth checking on the board: all four icons open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**there is no Pics / Video / Text entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); auto-rotate and the accent colour in Settings take effect immediately; the music page stays in its empty state when there is no card.
+Worth checking on the board: the five menu icons (Home, Gallery, Audio, Camera, Plans) each open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**there is no Pics / Video / Text entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); auto-rotate and the accent on Home take effect immediately and survive the next boot; the music page stays in its empty state when there is no card.
 
 Worth checking on the Audio page (the v4 slim page; for coordinates see [UI](ui.md), code `ui_audio.c`):
 
@@ -71,15 +71,15 @@ The main-menu fullscreen background uses the commander-supplied wallpaper (`menu
 
 ## Menu icons
 
-The four entry icons are iOS-style app tiles: a vertical gradient, a square with 22.37% corner radius (downsampled from 4× supersampling), a white
+The menu icons are iOS-style app tiles: a vertical gradient, a square with 22.37% corner radius (downsampled from 4× supersampling), a white
 symbol, and one baked drop shadow. The symbols come from the rounded variant of Google Material Symbols (Apache-2.0); the colours are written in the
-script's `TILES` table.
+script's `TILES` table. The menu draws home, gallery, audio, camera and plans. The settings tile is still generated and embedded, but it is not a menu slot.
 
 | File | Role |
 | --- | --- |
-| `assets/icons/source/{home,gallery,audio,settings}.png` | symbol source images (96×96, black with alpha) |
-| `assets/icons/icon-{home,gallery,audio,settings}.rgb565a8` | tiles embedded in the firmware, 13068 bytes each (66×66) |
-| `assets/icons/make_icons.py` | composition script: with no arguments it rewrites the bitmaps, `--check` verifies they are up to date, `--preview` pastes the four tiles back onto the real background for a preview image |
+| `assets/icons/source/{home,gallery,audio,camera,settings,plans}.png` | symbol source images (96×96, black with alpha) |
+| `assets/icons/icon-{home,gallery,audio,camera,settings,plans}.rgb565a8` | tiles embedded in the firmware, 13068 bytes each (66×66) |
+| `assets/icons/make_icons.py` | composition script: with no arguments it rewrites the bitmaps, `--check` verifies they are up to date, `--preview` pastes the tiles back onto the real background for a preview image |
 
 The 56×56 tile sits centred in a 66×66 canvas, and the 5 px left around it is where the drop shadow goes. On the firmware side the button is therefore
 a pure touch area — no background, outline or shadow is drawn, and the tile on screen is itself the button (`ui_menu.c`). To change an icon, replace
@@ -94,7 +94,7 @@ The full attribution and licence text is in [assets/LICENSING.md](../../assets/L
 
 To bring the CD-player look back, the script and the bitmaps can be recovered from git history: `git show 5d12be6:assets/vinyl/make_vinyl.py`, `git show 5d12be6:assets/vinyl/disc-132.rgb565a8`, and so on.
 
-The simulator does not mirror those bitmaps any more either: `simulator/gen_assets.py` now has 9 `PAIRS` (`jp16_bin` + the two `menu-bg` + the two `school` + the four icons), and the stale generated `simulator/host_assets.c` is not in the repository.
+The simulator does not mirror those bitmaps any more either: `simulator/gen_assets.py` now has 11 `PAIRS` (`jp16_bin` + the two `menu-bg` + the two `school` + the six icons), and the stale generated `simulator/host_assets.c` is not in the repository.
 
 ## Datasheets
 

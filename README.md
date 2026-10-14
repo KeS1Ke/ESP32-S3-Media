@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the four icons open Home, Gallery, Audio and Settings. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the five icons open Home, Gallery, Audio, Camera and Plans. Settings live on Home. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 | Audio | Main menu | Gallery |
 | --- | --- | --- |
@@ -22,13 +22,16 @@ Portrait (240×320):
 >
 > These particular stills predate the v4 UI (campus menu, CD-player Audio page) and have not been reshot yet — see `docs/notes/待办与已知问题.md` §5.
 
-`main/main.c` only starts things up: `board_init()`, `media_start()`, `ui_start()`.
+`main/main.c` starts the board, settings store, Wi-Fi, media task, plan monitor, then the UI: `board_init()`, `settings_store_init()`, `wifi_init()`, `media_start()`, `plan_monitor_start()`, `ui_start()`.
 
 ```mermaid
 flowchart LR
-  app["app_main"] --> board["board: I2C, AW9523, LCD"]
-  board --> media["media task: SD, decode, speaker"]
-  media --> ui["lvgl task: pages, touch, rotation"]
+  app["app_main"] --> board["board_init"]
+  board --> set["settings_store_init"]
+  set --> wifi["wifi_init"]
+  wifi --> media["media_start"]
+  media --> plan["plan_monitor_start"]
+  plan --> ui["ui_start"]
 ```
 
 ## Documentation
@@ -41,13 +44,13 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Framework](docs/en/framework.md) · [中文](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
 | 2 | [Board](docs/en/board.md) · [中文](docs/板级.md) | I²C, AW9523, pin map, power-up order |
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
-| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the four pages |
+| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans and Wi-Fi |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). That includes the GC0308 camera and the ES7210 microphone, neither of which is in the current boot chain. The chain covers the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). The ES7210 microphone is still not in the firmware. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi and the plan monitor, on top of the display, touch, accelerometer, SD card and speaker.
 
 ## Build and flash
 

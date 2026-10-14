@@ -20,8 +20,9 @@ The scan only looks at the direct child files of a directory and does not go one
 | --- | --- | --- |
 | `/sdcard/MUSIC` | `wav` `mp3` `flac` | Audio |
 | `/sdcard/PICTURE` | `png` `jpg` `jpeg` `bmp` | Gallery, Pics |
-| `/sdcard/VIDEO` | `avi` | Gallery, Video |
-| `/sdcard/TEXT` | `txt` | Gallery, Text |
+| `/sdcard/DCIM` | `jpg` `jpeg` `png` `bmp` | Gallery, Pics (camera stills `IMG_NNNN.JPG`) |
+| `/sdcard/VIDEO` | `avi` | Gallery, Video (no UI entry; see below) |
+| `/sdcard/TEXT` | `txt` | Gallery, Text (no UI entry; see below) |
 | `/sdcard/SYSTEM/FONT` | `GBK16.FON`, `UNIGBK.BIN`, `JP16.BIN` | Chinese bitmap glyphs, Unicode mapping, Japanese bitmap glyphs |
 
 The SD summary on Home looks like `2a 5p 1v 3t` with a card present — audio, picture, video and text counts in that order; without a card it is `no card`.

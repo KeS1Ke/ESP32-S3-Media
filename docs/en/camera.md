@@ -14,15 +14,15 @@ The board is the ALIENTEK **ATK_DNESP32S3B3**, which has an **on-board** J8 came
 
 | Item | Contract |
 | --- | --- |
-| Page id | `PAGE_CAMERA = 5` (existing ids 0..4 — menu / Home / Gallery / Audio / Settings — unchanged) |
-| Main menu | Five entries: Home, Gallery, Audio, Camera, Settings; landscape 3+2, portrait 2×3; icon `assets/icons/icon-camera.rgb565a8` |
+| Page id | `PAGE_CAMERA = 5`. Ids 0..4 remain menu / Home / Gallery / Audio / Settings (Settings is rewritten to Home when shown). Wi-Fi is 6, Plans is 7, Usage is 8 |
+| Main menu | Five entries: Home, Gallery, Audio, Camera, Plans; landscape 3+2, portrait 2×3; icon `assets/icons/icon-camera.rgb565a8` |
 | Back | Tap the header (same as Audio), or long-press K0 |
 | Enter / leave | `camera_open()` on entering, `camera_close()` on leaving |
 
 ## Preview
 
 - An LVGL timer (~33 ms) calls `camera_grab()` and draws the RGB565 frame full-screen.
-- Frames are always **320×240**; portrait crops to **240×320**.
+- The preview source is always **320×240**. Portrait scales that frame with fit/fill. The display buffer becomes **240×320** only while R90 is on.
 - A short K2 press toggles `fit` (letterbox) and `fill` (cover-crop).
 
 ### Orientation toggles
@@ -41,7 +41,7 @@ These toggles act **only on the UI display layer**. The K1 review thumbnail and 
 
 | Overlay | Meaning |
 | --- | --- |
-| Not ready | `Camera not ready — check GC0308 (J8)` (`CAMERA_STATE_NO_DEVICE` / `ERROR`, e.g. no answer at 0x21) |
+| Not ready | Opening: `Opening camera...`. Error: `Camera error`. No device: `Camera not ready — check GC0308 (J8)` |
 | Shot counter and orientation marks | Number of saved shots; active toggles shown as `M` / `F` / `R90` |
 | White flash | ~150 ms full-screen white flash on a successful capture |
 
@@ -78,7 +78,7 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 - GPIO45 / GPIO46 are strapping pins: does the board cold-boot cleanly with the module driving them?
 - Image orientation (decides whether the toggle defaults need changing).
 - Preview tearing with Wi-Fi on (the esp32-camera README warns that RGB written straight to PSRAM can drop data).
-- SCCB shares I2C0 without taking `board_i2c_lock()`; single transactions are serialised by the `i2c_master` driver, but concurrency with touch reads, volume writes and the audio bus-reset recovery must be tested.
+- SCCB takes `board_i2c_lock()` through a linker wrapper. What still needs a hardware check is whether that lock is enough when touch reads, volume writes and the audio bus-reset recovery run at the same time.
 
 ## Code
 
@@ -92,4 +92,4 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 
 ## Task and frame ownership
 
-The UI copies preview pixels into its own buffer and immediately releases the HAL frame. Camera open/close and capture/save are commands consumed by the media task. Capture completion is a snapshot (`media_camera_info`); successful saves append the new picture to the catalog. SCCB transactions use the board I2C lock through linker wrappers. Settings are part of Home; the menu has Home/Gallery/Audio/Camera. Page ids 0..5 remain stable.
+The UI copies preview pixels into its own buffer and immediately releases the HAL frame. Camera open/close and capture/save are commands consumed by the media task. Capture completion is a snapshot (`media_camera_info`); successful saves append the new picture to the catalog. SCCB transactions use the board I2C lock through linker wrappers. Settings live on Home. The menu is Home/Gallery/Audio/Camera/Plans. Camera stays page id 5; Wi-Fi, Plans and Usage are 6, 7 and 8.
