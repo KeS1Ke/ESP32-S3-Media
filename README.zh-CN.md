@@ -8,9 +8,9 @@ ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋
 | --- | --- | --- |
 | ![Audio 页](docs/images/audio-landscape.png) | ![主菜单](docs/images/menu-landscape.png) | ![Gallery 页](docs/images/gallery-landscape.png) |
 
-| Home | Settings |
+| Home | Plans |
 | --- | --- |
-| ![Home 页](docs/images/home-landscape.png) | ![Settings 页](docs/images/settings-landscape.png) |
+| ![Home 页](docs/images/home-landscape.png) | ![Plans 页](docs/images/plans-landscape.png) |
 
 竖屏（240×320）：
 
@@ -18,7 +18,7 @@ ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋
 | --- | --- |
 | ![竖屏主菜单](docs/images/menu-portrait.png) | ![竖屏 Audio](docs/images/audio-portrait.png) |
 
-> `docs/images/` 里的图是旧界面静帧（校园主菜单 + CD 播放器版 Audio），原图 320×240 与 240×320，这里按 **2 倍最近邻**放大。宿主模拟器已不在本仓库，这些图尚未按当前界面重拍；见 `docs/notes/待办与已知问题.md` §5。
+> 图按当前界面排版，用固件自带的壁纸、图标和校园插画合成，再按 **2 倍最近邻**放大。主菜单是五枚图标；Gallery 为整屏画面；Home 含自动旋转；Plans 为 OpenCode Go。
 
 `main/main.c` 依次启动板级、设置存储、Wi-Fi、媒体任务、用量监控和界面：`board_init()`、`settings_store_init()`、`wifi_init()`、`media_start()`、`plan_monitor_start()`、`ui_start()`。
 

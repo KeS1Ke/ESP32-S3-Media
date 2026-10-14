@@ -8,9 +8,9 @@ A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LV
 | --- | --- | --- |
 | ![Audio page](docs/images/audio-landscape.png) | ![Main menu](docs/images/menu-landscape.png) | ![Gallery page](docs/images/gallery-landscape.png) |
 
-| Home | Settings |
+| Home | Plans |
 | --- | --- |
-| ![Home page](docs/images/home-landscape.png) | ![Settings page](docs/images/settings-landscape.png) |
+| ![Home page](docs/images/home-landscape.png) | ![Plans page](docs/images/plans-landscape.png) |
 
 Portrait (240×320):
 
@@ -18,7 +18,7 @@ Portrait (240×320):
 | --- | --- |
 | ![Portrait main menu](docs/images/menu-portrait.png) | ![Portrait Audio](docs/images/audio-portrait.png) |
 
-> The PNGs in `docs/images/` are older stills (campus menu, CD-player Audio page), 320×240 and 240×320, shown here at **2× nearest-neighbour**. The host simulator is no longer in this tree, and these stills have not been reshot for the current UI — see `docs/notes/待办与已知问题.md` §5.
+> Stills follow the current layout and use the firmware's own wallpaper, icons and campus illustration, scaled **2× nearest-neighbour**. The menu has five icons; Gallery is fullscreen; Home includes auto-rotate; Plans is OpenCode Go.
 
 `main/main.c` starts the board, settings store, Wi-Fi, media task, plan monitor, then the UI: `board_init()`, `settings_store_init()`, `wifi_init()`, `media_start()`, `plan_monitor_start()`, `ui_start()`.
 
