@@ -135,6 +135,9 @@ esp_err_t usage_store_set_key(const char *plan_id, const char *key, size_t len)
         return err;
     }
     err = nvs_set_str(h, nk, tmp);
+    /* A longer replacement can fail while the old value still occupies the slot. */
+    if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE && nvs_erase_key(h, nk) == ESP_OK)
+        err = nvs_set_str(h, nk, tmp);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     plan_monitor_secure_zero(tmp, sizeof(tmp));

@@ -242,7 +242,7 @@ static void page_refresh(void)
     /* Why the hotspot just closed (shown once on the normal view). */
     if (ps.state != s_last_pstate) {
         if (ps.state == WIFI_PROV_TIMEOUT) ui_set_text(s_hint, "Hotspot timed out. Tap Set up to retry.");
-        else if (ps.state == WIFI_PROV_DONE) ui_set_text(s_hint, "Set up complete.");
+        else if (ps.state == WIFI_PROV_DONE) ui_set_text(s_hint, "Wi-Fi saved. Submit the API key on the phone.");
         else if (ps.state == WIFI_PROV_OFF && s_last_pstate == WIFI_PROV_FAILED)
             ui_set_text(s_hint, "Hotspot closed after too many failed tries.");
         else if (!prov && st.state == WIFI_ST_FAILED) ui_set_text(s_hint, "Connection failed - tap Set up");

@@ -57,9 +57,13 @@ esp_err_t opencode_go_parse_body(const char *json, size_t len, usage_snapshot_t 
  * Caller ensures STA is up. api_key is borrowed for the call only; local
  * copies are wiped; never written to logs. timeout_ms <=0 → Kconfig default.
  * On success fills *out and returns ESP_OK; otherwise ESP_ERR_* and *result
- * (if non-NULL) explains Auth / Forbidden / HTTP / Parse / No key. */
+ * (if non-NULL) explains Auth / Forbidden / HTTP / Parse / No key.
+ * opencode_go_abort_fetch() makes an in-flight call return so a newer key
+ * can be stored without waiting out the HTTPS timeout. */
 esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
                             int timeout_ms, opencode_go_result_t *result);
+void opencode_go_abort_fetch(void);
+void opencode_go_fetch_begin(void);
 
 /* ---------- NVS store (namespace "box3_pm", keys k_<plan_id> / c_<plan_id>) ----------
  * Independent from Wi-Fi (box3_wifi) and settings (box3_set). Never logs full keys.
@@ -74,7 +78,8 @@ esp_err_t usage_store_init(void);
  * On success logs only plan_id + length — never the secret. */
 esp_err_t usage_store_get_key(const char *plan_id, char *out, size_t cap);
 
-/* len is the key byte length (no NUL). Rejects len outside [MIN,MAX] or embedded NUL. */
+/* len is the key byte length (no NUL). Rejects len outside [MIN,MAX] or embedded NUL.
+ * Replaces the key already stored for this plan_id. */
 esp_err_t usage_store_set_key(const char *plan_id, const char *key, size_t len);
 
 esp_err_t usage_store_clear_key(const char *plan_id);

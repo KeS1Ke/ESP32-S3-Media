@@ -1,25 +1,21 @@
 ---
 updated: 2026-10-14
-base_commit: ffcb310c196ff4c3e79ca287a421713da7760ccc
-verify: "idf.py build; git diff --check"
+base_commit: 44e8be3
+verify: "2026-10-14 用量自动刷新改为 15 分钟。COM11 已烧录 box3_template.bin 0x285550，Hash of data verified。开机后 Wi-Fi 就绪会先拉一次，之后每 15 分钟一次。"
 ---
 
 # 目标
 
-菜单固件源码（Home / Gallery / Audio / Camera / Plans）与 GitHub `origin/main` 一致。
+配网页保存 OpenCode Go 密钥要有可见结果，并且连上 Wi-Fi 后热点不要立刻关掉。
 
-# 进度与验收
+# 进度
 
-- `ffcb310`：摄像头预览与拍照、Wi-Fi 热点配网、OpenCode Go 用量、Home 内自动旋转/强调色（NVS）、媒体命令队列。入口 `main/main.c`，菜单 `components/ui/src/ui_menu.c`。
-- 2026-10-14 未重跑 `idf.py build` 与 `git diff --check`。
-
-# 阻塞
-
-- 无。
+- [x] 保存按钮立刻改文案，失败（过短、403/400、无响应）也写在按钮上。
+- [x] STA 连上后热点至少再留 2 分钟（或剩余配网倒计时），供手机提交密钥。
+- [x] 密钥写入后先公布 has_key，再去做 HTTPS 用量请求。
+- [x] 2026-10-14 已烧录 COM11（bootloader、分区表、应用均校验通过）。
 
 # 边界
 
-- Camera、手机配网、真实 OpenCode API 没有真机验收记录。
-- Gallery 固定 Pics；Video/Text 没有入口。
-- 音量只在本次上电内存；ES7210 麦克风未接入。
-- `build/`、`sdkconfig`、`managed_components/`、`.artifacts/`、`graphify-out/` 不入库。
+- 门户页 `portal.html` 保持在 8 KB 以内。
+- 完整密钥不进日志、不进按钮以外的页面文本；按钮只显示掩码。

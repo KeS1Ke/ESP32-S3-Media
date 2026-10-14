@@ -7,6 +7,8 @@
 #include "plan_monitor.h"
 
 static const char *TAG_PLANS = "box3_plans";
+static lv_obj_t *s_right;
+static lv_timer_t *s_timer;
 
 /* Right-side summary for the OpenCode Go row: percent / No key / Offline. */
 static void plans_summary(char *out, size_t cap)
@@ -15,8 +17,30 @@ static void plans_summary(char *out, size_t cap)
     plan_monitor_info(&info);
     const usage_window_t *rolling = &info.snapshot.rolling;
     if (!info.has_key) snprintf(out, cap, "No key");
+    else if (info.busy && !info.has_snapshot) snprintf(out, cap, "...");
+    else if (info.result == OPENCODE_GO_AUTH) snprintf(out, cap, "Auth failed");
+    else if (info.result == OPENCODE_GO_FORBIDDEN) snprintf(out, cap, "Forbidden");
     else if (!info.has_snapshot || rolling->status == USAGE_WIN_UNKNOWN) snprintf(out, cap, "Offline");
     else snprintf(out, cap, "%d%%", rolling->percent);
+}
+
+static void plans_tick(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!s_right) return;
+    char summary[24];
+    plans_summary(summary, sizeof(summary));
+    ui_set_text(s_right, summary);
+    bool muted = summary[0] == 'N' || summary[0] == 'O' || summary[0] == '.';
+    lv_obj_set_style_text_color(s_right, lv_color_hex(muted ? UI_TEXT_MUTED : UI_TEXT), 0);
+}
+
+static void plans_delete(lv_event_t *event)
+{
+    (void)event;
+    if (s_timer) lv_timer_delete(s_timer);
+    s_timer = NULL;
+    s_right = NULL;
 }
 
 static void open_usage_event(lv_event_t *event)
@@ -58,8 +82,9 @@ void ui_create_plans(void)
     lv_obj_t *chev = ui_label(row, ">", 14, UI_TEXT_MUTED);
     lv_obj_align(chev, LV_ALIGN_LEFT_MID, 110, -6);
 
-    lv_obj_t *right = ui_label(row, summary, 14,
-                               (summary[0] == 'N' || summary[0] == 'O') ? UI_TEXT_MUTED : UI_TEXT);
+    bool muted = summary[0] == 'N' || summary[0] == 'O' || summary[0] == '.';
+    lv_obj_t *right = ui_label(row, summary, 14, muted ? UI_TEXT_MUTED : UI_TEXT);
+    s_right = right;
     lv_obj_set_width(right, content_w / 2);
     lv_label_set_long_mode(right, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(right, LV_TEXT_ALIGN_RIGHT, 0);
@@ -70,6 +95,13 @@ void ui_create_plans(void)
 
     lv_obj_t *div = ui_hairline(ui_root, content_w);
     lv_obj_set_pos(div, margin, top + row_h);
+
+    lv_obj_t *lifetime = lv_obj_create(ui_root);
+    lv_obj_remove_style_all(lifetime);
+    lv_obj_set_size(lifetime, 0, 0);
+    lv_obj_clear_flag(lifetime, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(lifetime, plans_delete, LV_EVENT_DELETE, NULL);
+    s_timer = lv_timer_create(plans_tick, 500, NULL);
 
     ui_entrance(row, 40);
     ui_entrance(div, 60);

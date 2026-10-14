@@ -2,6 +2,7 @@
  * Page: components/wifi/web/portal.html, embedded as text; every "{{TOKEN}}"
  * in it is replaced by the session token when served. The token is also
  * returned by GET /scan. */
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include "esp_http_server.h"
@@ -241,15 +242,21 @@ static esp_err_t h_connect(httpd_req_t *req)
 
 static esp_err_t h_plan_key(httpd_req_t *req)
 {
+    ESP_LOGI(TAG, "POST /plan/key (%u bytes)", (unsigned)req->content_len);
     if (!host_ok(req)) return send_status(req, "403 Forbidden", "bad host");
     if (!req->content_len) return send_status(req, "400 Bad Request", "empty body");
     if (req->content_len > 1024) return send_status(req, "413 Payload Too Large", "body too large");
-    char body[1025] = {0}, mask[32] = {0}, escaped[100];
+    /* Off the httpd stack: a 1 KB body plus the form parser overflows the task. */
+    char *body = calloc(1, (size_t)req->content_len + 1);
+    if (!body) return send_status(req, "500 Internal Server Error", "oom");
+    char mask[32] = {0}, escaped[100];
     size_t got = 0;
+    const size_t cap = (size_t)req->content_len + 1;
     /* Same cumulative budget as /connect (R1), not a fresh timer per byte. */
-    body_rx_t rx = recv_body(req, body, sizeof(body), &got);
-    if (rx == BODY_GONE) return ESP_OK;
+    body_rx_t rx = recv_body(req, body, cap, &got);
+    if (rx == BODY_GONE) { free(body); return ESP_OK; }
     if (rx != BODY_OK) {
+        free(body);
         ESP_LOGW(TAG, "POST /plan/key: body timeout (%u/%u bytes, budget %d ms)",
                  (unsigned)got, (unsigned)req->content_len, BODY_BUDGET_MS);
         return send_status(req, "408 Request Timeout", "body timeout");
@@ -259,10 +266,15 @@ static esp_err_t h_plan_key(httpd_req_t *req)
     wifi_prov_token_copy(session);   /* snapshot: a rotation must not tear the compare (R5) */
     esp_err_t err = wifi_plan_key_form(body, got, session, mask, sizeof(mask), &has_key);
     wifi_secure_zero(session, sizeof(session));
-    wifi_secure_zero(body, sizeof(body));
-    if (err == ESP_ERR_INVALID_STATE) return send_status(req, "403 Forbidden", "invalid session");
-    if (err != ESP_OK) return send_status(req, "400 Bad Request", "invalid key request");
+    wifi_secure_zero(body, cap);
+    free(body);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "POST /plan/key rejected: %s", esp_err_to_name(err));
+        if (err == ESP_ERR_INVALID_STATE) return send_status(req, "403 Forbidden", "invalid session");
+        return send_status(req, "400 Bad Request", "invalid key request");
+    }
     wifi_json_escape(mask, escaped, sizeof(escaped));
+    ESP_LOGI(TAG, "POST /plan/key -> %s has_key=%d", esp_err_to_name(err), (int)has_key);
     char response[160];
     snprintf(response, sizeof(response), "{\"has_key\":%s,\"mask\":\"%s\"}", has_key ? "true" : "false", escaped);
     httpd_resp_set_type(req, "application/json");
@@ -285,7 +297,7 @@ esp_err_t wifi_portal_start(void)
     cfg.max_open_sockets = 4;
     cfg.lru_purge_enable = true;
     cfg.max_uri_handlers = 16;
-    cfg.stack_size = 6144;
+    cfg.stack_size = 8192;
     cfg.recv_wait_timeout = BODY_WAIT_S;   /* finite per-read wait; see BODY_BUDGET_MS */
     cfg.send_wait_timeout = BODY_WAIT_S;   /* a client that never reads the 408 must not add the 5 s default */
     esp_err_t err = httpd_start(&s_srv, &cfg);

@@ -1,6 +1,7 @@
 /* SoftAP + captive-portal provisioning lifecycle (design v2 §2, §6).
  * One worker task per AP session drives the countdown, the 15 s connect
- * timeout, the 3 s "Done" grace period and the shutdown. HTTP handlers never
+ * timeout, and shutdown. After STA connects the portal stays up (at least two
+ * minutes) so the phone can still submit an API key. HTTP handlers never
  * stop the server themselves; they only set flags for the worker. */
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -19,7 +20,9 @@ static const char *TAG = "wifi_prov";
 
 #define TICK_MS            200
 #define CONNECT_TIMEOUT_MS 15000
-#define DONE_GRACE_MS      3000
+/* After STA connects, keep the portal up so the phone can still POST the
+ * API key. At least this long, or the remainder of the session countdown. */
+#define KEY_SUBMIT_MS      120000
 #define MAX_BAD_SUBMITS    5
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -30,7 +33,7 @@ static TaskHandle_t s_task;
 static volatile bool s_active, s_stop_req;
 static volatile wifi_prov_state_t s_stop_as;  /* final state for a worker-initiated stop */
 static char s_token[WIFI_PROV_TOKEN_LEN + 1];
-static int64_t s_deadline_ms, s_connect_deadline_ms, s_done_at_ms;
+static int64_t s_deadline_ms, s_connect_deadline_ms;
 static int s_bad;
 static bool s_evt_registered;
 
@@ -220,16 +223,24 @@ static void prov_task(void *arg)
                 esp_err_t e = wifi_priv_save_target();
                 if (e != ESP_OK) ESP_LOGW(TAG, "save creds: %s", esp_err_to_name(e));
                 ESP_LOGI(TAG, "provisioned \"%s\"", ws.ssid);
-                s_done_at_ms = t + DONE_GRACE_MS;
+                if (s_deadline_ms < t + KEY_SUBMIT_MS) s_deadline_ms = t + KEY_SUBMIT_MS;
                 set_state(WIFI_PROV_DONE);
             } else if (ws.state == WIFI_ST_FAILED) {
                 fail_attempt("sta failed");
             } else if (t >= s_connect_deadline_ms) {
                 fail_attempt("timeout");
             }
-        } else if (ps.state == WIFI_PROV_DONE && t >= s_done_at_ms) {
-            s_stop_as = WIFI_PROV_DONE;
-            s_stop_req = true;
+        } else if (ps.state == WIFI_PROV_DONE) {
+            /* Session clock, not a 3 s drop: the phone is still on this page
+             * to submit the API key. Stop and the deadline still close the AP. */
+            int64_t left = (s_deadline_ms - t + 999) / 1000;
+            if (left <= 0) { s_stop_as = WIFI_PROV_DONE; s_stop_req = true; left = 0; }
+            if (left != ps.seconds_left) {
+                taskENTER_CRITICAL(&s_mux);
+                s_st.seconds_left = (uint16_t)left;
+                taskEXIT_CRITICAL(&s_mux);
+                wifi_priv_bump_seq();
+            }
         }
 
         if (ps.state != WIFI_PROV_DONE && ps.state != WIFI_PROV_CONNECTING) {

@@ -8,6 +8,10 @@
 #include "plan_monitor.h"
 
 static const char *TAG = "opencode_go";
+static volatile bool s_abort_fetch;
+
+void opencode_go_abort_fetch(void) { s_abort_fetch = true; }
+void opencode_go_fetch_begin(void) { s_abort_fetch = false; }
 
 #ifndef CONFIG_PLAN_MONITOR_OPENCODE_TIMEOUT_MS
 #define CONFIG_PLAN_MONITOR_OPENCODE_TIMEOUT_MS 15000
@@ -25,6 +29,7 @@ typedef struct {
 
 static esp_err_t http_event(esp_http_client_event_t *e)
 {
+    if (s_abort_fetch) return ESP_FAIL;
     if (e->event_id != HTTP_EVENT_ON_DATA || !e->user_data) return ESP_OK;
     resp_acc_t *a = (resp_acc_t *)e->user_data;
     if (e->data_len <= 0 || !e->data) return ESP_OK;
@@ -67,6 +72,13 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
         return ESP_ERR_INVALID_ARG;
     }
 
+    /* Try IPv4, then IPv6. AF_UNSPEC can stall on a dead AAAA; pinning one
+     * family fails fast when that family has no route. Only a connect failure
+     * advances to the other family. */
+    static const esp_http_client_addr_type_t k_fam[] = {
+        HTTP_ADDR_TYPE_INET, HTTP_ADDR_TYPE_INET6,
+    };
+    static const char *const k_fam_name[] = { "ipv4", "ipv6" };
     esp_http_client_config_t cfg = {
         .url = OPENCODE_GO_USAGE_URL,
         .method = HTTP_METHOD_GET,
@@ -76,23 +88,25 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
         .user_data = &acc,
         .keep_alive_enable = false,
     };
-
-    esp_http_client_handle_t cli = esp_http_client_init(&cfg);
-    if (!cli) {
-        plan_monitor_secure_zero(auth, sizeof(auth));
-        free(resp);
-        return ESP_ERR_NO_MEM;
+    esp_err_t err = ESP_FAIL;
+    int status = 0;
+    for (size_t i = 0; i < 2; i++) {
+        acc.len = 0;
+        if (s_abort_fetch) { err = ESP_ERR_INVALID_STATE; break; }
+        cfg.addr_type = k_fam[i];
+        esp_http_client_handle_t cli = esp_http_client_init(&cfg);
+        if (!cli) { err = ESP_ERR_NO_MEM; break; }
+        esp_http_client_set_header(cli, "Authorization", auth);
+        esp_http_client_set_header(cli, "Accept", "application/json");
+        esp_http_client_set_header(cli, "Accept-Encoding", "identity");
+        err = esp_http_client_perform(cli);
+        status = esp_http_client_get_status_code(cli);
+        esp_http_client_cleanup(cli);
+        if (err == ESP_OK) break;
+        ESP_LOGW(TAG, "plan=opencode_go %s fail err=%s", k_fam_name[i], esp_err_to_name(err));
+        if (s_abort_fetch || err != ESP_ERR_HTTP_CONNECT) break;
     }
-
-    esp_http_client_set_header(cli, "Authorization", auth);
-    esp_http_client_set_header(cli, "Accept", "application/json");
-    esp_http_client_set_header(cli, "Accept-Encoding", "identity");
-    /* Wipe auth ASAP after set_header copies it into the client. */
     plan_monitor_secure_zero(auth, sizeof(auth));
-
-    esp_err_t err = esp_http_client_perform(cli);
-    int status = esp_http_client_get_status_code(cli);
-    esp_http_client_cleanup(cli);
 
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "plan=opencode_go fetch fail err=%s", esp_err_to_name(err));

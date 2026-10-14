@@ -37,25 +37,23 @@ button{background:#2d7ff9;border:0;margin-top:16px}button:disabled{opacity:.5}
 <div id="msg" role="status"></div>
 </main>
 <script>
-/* ---- Endpoints / token: keep aligned with components/wifi/src/wifi_portal.c ---- */
 var EP_SCAN = "/scan", EP_CONNECT = "/connect", EP_STATUS = "/status";
-var TOKEN = "{{TOKEN}}";          /* replaced by the firmware when serving GET / */
-var POLL_MS = 1000, POLL_MAX = 30; /* board tries STA for 15 s; allow AP channel hop */
-/* Security: password/token never go into URLs, storage, console or page text. */
+var TOKEN = "{{TOKEN}}";
+var POLL_MS = 1000, POLL_MAX = 30;
 
 var T = {
  zh:{title:"BOX3 Wi-Fi 配网",pick:"选择网络",rescan:"重新扫描",ssid:"网络名称（SSID，可手填隐藏网络）",pass:"密码",
   passhint:"8–63 位；开放网络留空",connect:"连接",scanning:"正在扫描…",none:"没有找到网络，可手动输入",
-  sending:"正在提交…",connecting:"正在连接，请稍候…",connected:"已连接！IP：",closing:"热点即将关闭，可以断开手机了。",
+  sending:"正在提交…",connecting:"正在连接，请稍候…",connected:"已连接！IP：",closing:"热点仍开着，请保存密钥后再断开。",
   auth:"连接失败：密码错误，请重试。",no_ap:"连接失败：找不到该网络。",other:"连接失败，请重试。",timeout:"连接超时，请重试。",
   bad:"请输入网络名称；密码须为 8–63 位或留空。",forbid:"会话已失效，请刷新页面或在设备上重新开始配网。",busy:"设备正忙，请稍后再试。",
-  lost:"与设备的连接中断（热点可能在切换信道），正在重试…"},
+  lost:"连接中断，正在重试…"},
  en:{title:"BOX3 Wi-Fi setup",pick:"Choose a network",rescan:"Scan again",ssid:"Network name (SSID, or type a hidden one)",pass:"Password",
   passhint:"8–63 characters; leave empty for open networks",connect:"Connect",scanning:"Scanning…",none:"No networks found; type one in",
-  sending:"Sending…",connecting:"Connecting, please wait…",connected:"Connected! IP: ",closing:"The hotspot will close now; you can disconnect.",
+  sending:"Sending…",connecting:"Connecting, please wait…",connected:"Connected! IP: ",closing:"Hotspot stays up — save the key, then disconnect.",
   auth:"Failed: wrong password, try again.",no_ap:"Failed: network not found.",other:"Failed, please try again.",timeout:"Timed out, try again.",
   bad:"Enter a network name; password must be 8–63 characters or empty.",forbid:"Session expired. Reload, or restart setup on the device.",busy:"Device busy, try again shortly.",
-  lost:"Lost contact with the device (hotspot may be changing channel), retrying…"}
+  lost:"Link lost, retrying…"}
 };
 var lang = /^zh/i.test(navigator.language || "") ? "zh" : "en";
 function $(id){return document.getElementById(id);}
@@ -105,7 +103,7 @@ function submit(ev){
  var pl = new Blob([pw.value]).size, sl = new Blob([ssid]).size;
  if (!sl || sl > 32 || (pl && (pl < 8 || pl > 63))) { msg("bad", "err"); return; }
  var body = "ssid=" + enc(ssid) + "&pass=" + enc(pw.value) + "&token=" + enc(TOKEN);
- pw.value = "";                          /* clear immediately after reading */
+ pw.value = "";
  $("go").disabled = true; msg("sending");
  var x = new XMLHttpRequest();
  x.open("POST", EP_CONNECT);
@@ -139,12 +137,26 @@ function poll(n){
 $("lang").onclick = function(){ lang = lang === "zh" ? "en" : "zh"; applyLang(); };
 $("rescan").onclick = scan;
 $("f").onsubmit = submit;
-$("savekey").onclick=function(){
- var k=$("api").value.trim();$("api").value="";
- var x=new XMLHttpRequest();x.open("POST","/plan/key");
+var kl=0,kb="";
+function keyEnd(s){kl=0;var b=$("savekey");b.disabled=false;b.textContent=s;}
+function keyPost(n){
+ var x=new XMLHttpRequest();x.open("POST","/plan/key");x.timeout=5000;
  x.setRequestHeader("Content-Type","application/x-www-form-urlencoded");
- x.onload=function(){$("msg").textContent=x.status===200?"Submitted / 已提交":"Failed / 失败";};
- x.send("action=set&plan=opencode_go&token="+enc(TOKEN)+"&key="+enc(k));k="";
+ x.onload=function(){
+  var j={};try{j=JSON.parse(x.responseText);}catch(e){}
+  if(x.status===200)$("api").value="";
+  keyEnd(x.status!==200?(x.status===403?"Expired / 请刷新":"Failed / 失败"):(j.has_key?"Saved "+(j.mask||""):"Queued / 已提交"));
+ };
+ x.onerror=x.ontimeout=function(){if(n)setTimeout(function(){keyPost(0);},700);else keyEnd("No reply / 请重连热点");};
+ x.send("action=set&plan=opencode_go&token="+enc(TOKEN)+"&key="+enc(kb));
+}
+$("savekey").onmousedown=function(e){e.preventDefault();};
+$("savekey").onclick=$("savekey").ontouchend=function(ev){
+ if(ev.type!=="click")ev.preventDefault();
+ if(kl)return;kb=$("api").value.trim();
+ if(kb.length<8||kb.length>256){keyEnd("8-256 / 长度不对");return;}
+ kl=1;this.disabled=true;this.textContent="Saving / 保存中";
+ setTimeout(function(){keyPost(1);},400);
 };
 applyLang(); scan();
 </script>
