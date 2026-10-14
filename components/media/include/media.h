@@ -44,8 +44,10 @@ int media_audio_volume(void);
    character. */
 void media_title_area(int width, int height);
 /* Whether the Audio page is on screen. The media task only advances the marquee
-   while it is: an off-screen title must not keep repainting a buffer nobody
-   reads, and opening the page repaints it from the start. */
+   while it is, and a song that is playing pauses once the page leaves. An
+   off-screen title must not keep repainting a buffer nobody reads, and the
+   speaker must not keep going after the user has left. Opening the page
+   repaints the title from the start; playback stays paused until K0. */
 void media_audio_visible(bool visible);
 
 typedef enum { MEDIA_VIEW_PICTURE = 0, MEDIA_VIEW_VIDEO = 1, MEDIA_VIEW_TEXT = 2 } media_view_t;
@@ -71,6 +73,13 @@ media_view_t media_view_get(void);
 void media_view_info(media_view_info_t *out);
 void media_view_request(int box_w, int box_h);
 void media_view_step(int delta);
+/* Unlink the picture on screen and drop it from the catalog. The path is
+   copied here, before the command is queued, so a later step cannot make the
+   delete land on a different file. The media task does the unlink. Returns
+   false when the Gallery is not open, the card has no picture, a delete is
+   already waiting, or the queue rejects it. Leaving the page does not cancel
+   a delete that was accepted. */
+bool media_view_delete(void);
 void media_view_page(int delta);
 void media_view_play_toggle(void);
 void media_view_halt(void);

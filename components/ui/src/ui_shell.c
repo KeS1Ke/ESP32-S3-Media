@@ -45,12 +45,19 @@ static const char *orientation_name(board_orient_t orientation)
 
 /* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
    Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4 + camera):
-   Gallery: K0=back; K1/K2 short=prev/next, long=toggle zoom
+   Gallery: K0 short=back, K0 long=ask to delete the picture; K1/K2 short=prev/next, long=toggle zoom.
+            While the prompt is up: K2 deletes the file, K0 or K1 cancels.
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
             Home: K0=back */
 #define UI_KEY_LONG_US 400000
+#define UI_GALLERY_DELETE_US 5000000
+#define UI_GALLERY_DELETE_NOTE_US 2000000
+
+static bool ui_gallery_delete_prompt;
+static int64_t ui_gallery_delete_deadline_us;
+static int64_t ui_gallery_delete_note_us;
 
 static void keys_go_menu(void)
 {
@@ -63,6 +70,44 @@ static void keys_gallery_zoom(void)
 {
     ui_gallery_zoom = !ui_gallery_zoom;
     ui_gallery_apply_scale();
+}
+
+static bool gallery_prompt_live(void)
+{
+    if (!ui_gallery_delete_prompt) return false;
+    if (ui_page != PAGE_GALLERY || esp_timer_get_time() >= ui_gallery_delete_deadline_us) {
+        ui_gallery_delete_prompt = false;
+        return false;
+    }
+    return true;
+}
+
+static bool keys_gallery_delete_prompt(void)
+{
+    media_view_info_t info;
+    if (gallery_prompt_live()) return true;
+    media_view_info(&info);
+    if (info.mode != MEDIA_VIEW_PICTURE || info.count <= 0) return false;
+    ui_gallery_delete_prompt = true;
+    ui_gallery_delete_deadline_us = esp_timer_get_time() + UI_GALLERY_DELETE_US;
+    if (ui_gallery_status) ui_set_text(ui_gallery_status, "Delete? K2 yes");
+    ESP_LOGI(TAG, "Gallery K0 long: delete?");
+    return true;
+}
+
+bool ui_gallery_status_override(const char **text)
+{
+    if (!text) return false;
+    if (gallery_prompt_live()) {
+        *text = "Delete? K2 yes";
+        return true;
+    }
+    if (ui_gallery_delete_note_us != 0 && esp_timer_get_time() < ui_gallery_delete_note_us) {
+        *text = "Delete failed";
+        return true;
+    }
+    ui_gallery_delete_note_us = 0;
+    return false;
 }
 
 static void keys_short(board_key_t key)
@@ -88,6 +133,14 @@ static void keys_short(board_key_t key)
         return;
     }
     if (ui_page == PAGE_GALLERY) {
+        if (gallery_prompt_live()) {
+            ui_gallery_delete_prompt = false;
+            if (key == BOARD_KEY_K2) {
+                ESP_LOGI(TAG, "Gallery K2: delete");
+                if (!media_view_delete()) ui_gallery_delete_note_us = esp_timer_get_time() + UI_GALLERY_DELETE_NOTE_US;
+            }
+            return;
+        }
         if (key == BOARD_KEY_K0) keys_go_menu();
         else if (key == BOARD_KEY_K1) media_view_step(-1);
         else if (key == BOARD_KEY_K2) media_view_step(1);
@@ -130,6 +183,8 @@ static bool keys_long(board_key_t key)
     }
 
     if (ui_page == PAGE_GALLERY) {
+        if (key == BOARD_KEY_K0) return keys_gallery_delete_prompt();
+        if (gallery_prompt_live()) return true;
         if (key == BOARD_KEY_K1 || key == BOARD_KEY_K2) {
             keys_gallery_zoom();
             return true;
@@ -183,9 +238,9 @@ void ui_keys_tick(void)
             continue;
         }
 
-        /* Gallery / Home: K0 is immediate back (no long-press). */
-        if ((down & bit) && key == BOARD_KEY_K0 &&
-            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME)) {
+        /* Home: K0 is immediate back. Gallery K0 stays armed so a short release
+           returns and a hold can ask to delete. */
+        if ((down & bit) && key == BOARD_KEY_K0 && ui_page == PAGE_HOME) {
             keys_go_menu();
             s_armed &= ~bit;
             s_long_done &= ~bit;
@@ -249,13 +304,15 @@ void ui_show_page(void)
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
     media_camera_visible(ui_page == PAGE_CAMERA);
     if (ui_page != PAGE_GALLERY) media_view_halt();
-    /* The Audio marquee only runs while its page is on screen; opening it also
-       restarts the line, so the name is readable from the first character. */
+    /* The Audio page owns its marquee and its speaker. Leaving pauses playback;
+       opening the page restarts the title from the first character. */
     media_audio_visible(ui_page == PAGE_AUDIO);
     /* The clean below destroys the image objects, so whatever frame was on
        screen is gone and the media task may reuse that buffer at once. Entering
        the Gallery rebinds on the first refresh. */
     media_view_bound(-1);
+    ui_gallery_delete_prompt = false;
+    ui_gallery_delete_note_us = 0;
     ui_gallery_image = NULL;
     ui_gallery_status = NULL;
     ui_audio_volume_label = ui_audio_time_label = NULL;

@@ -10,6 +10,7 @@ static bool is_view_command(media_command_kind_t kind)
     case MEDIA_COMMAND_VIEW_PLAY:
     case MEDIA_COMMAND_VIEW_CYCLE:
         return true;
+    case MEDIA_COMMAND_VIEW_DELETE: /* kept: names a file already chosen */
     case MEDIA_COMMAND_AUDIO_TOGGLE:
     case MEDIA_COMMAND_AUDIO_NEXT:
     case MEDIA_COMMAND_AUDIO_PREV:

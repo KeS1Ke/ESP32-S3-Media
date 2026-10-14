@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，五个图标分别打开 Home、Gallery、Audio、Camera、Plans。设置在 Home 里。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。
+ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋转菜单。上电进入无文字主菜单，五个图标分别打开 Home、Gallery、Audio、Camera、Plans。设置在 Home 里。屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。Home 里可以给设备配网；Plans 读取 OpenCode Go 用量。
 
 | Audio | 主菜单 | Gallery |
 | --- | --- | --- |
@@ -18,9 +18,7 @@ ESP-IDF 5.5.5 与 LVGL 9.2.0 在正点原子 ESP32-S3-BOX3 上跑的一块可旋
 | --- | --- |
 | ![竖屏主菜单](docs/images/menu-portrait.png) | ![竖屏 Audio](docs/images/audio-portrait.png) |
 
-> 截图由宿主模拟器（`simulator/`）产出：它编译的是**真实的** `components/ui` 与真实解码器，只把板级、SD 与音频输出换成主机实现，所以画面与实机一致。原图 320×240 与 240×320，这里按 **2 倍最近邻**放大，像素未被插值。
->
-> 这几张图仍是 v4 之前的界面（校园主菜单 + CD 播放器版 Audio），尚未重拍；见 `docs/notes/待办与已知问题.md` §5。
+> `docs/images/` 里的图是旧界面静帧（校园主菜单 + CD 播放器版 Audio），原图 320×240 与 240×320，这里按 **2 倍最近邻**放大。宿主模拟器已不在本仓库，这些图尚未按当前界面重拍；见 `docs/notes/待办与已知问题.md` §5。
 
 `main/main.c` 依次启动板级、设置存储、Wi-Fi、媒体任务、用量监控和界面：`board_init()`、`settings_store_init()`、`wifi_init()`、`media_start()`、`plan_monitor_start()`、`ui_start()`。
 
@@ -46,6 +44,9 @@ flowchart LR
 | 二级 | [显示与旋转](docs/显示与旋转.md) · [English](docs/en/display-and-rotation.md) | ST7789、触摸映射、重力方向 |
 | 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单和各功能页的布局与操作，含 Camera、Plans、Wi-Fi |
 | 二级 | [媒体](docs/媒体.md) · [English](docs/en/media.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
+| 二级 | [配网](docs/配网.md) · [English](docs/en/provisioning.md) | SoftAP 强制门户、凭据与会话 |
+| 二级 | [用量](docs/用量.md) · [English](docs/en/usage.md) | OpenCode Go 密钥与 Rolling / Weekly / Monthly |
+| 二级 | [摄像头](docs/摄像头.md) · [English](docs/en/camera.md) | GC0308 预览与拍照 |
 | 二级 | [器件](docs/器件.md) · [English](docs/en/components.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |
 | 二级 | [构建与素材](docs/构建与素材.md) · [English](docs/en/build-and-assets.md) | 芯片配置、分区、嵌入图片、许可、验收 |
 | 二级 | [烧录与验收](docs/烧录与验收.md) · [English](docs/en/flashing-and-acceptance.md) | 首次烧录 / 擦除重烧 / 失败恢复 / 上电验收清单与记录模板（已实机验证 2026-10-07） |
@@ -64,24 +65,6 @@ idf.py --no-ccache -p COM11 flash monitor
 LVGL 版本钉在 `main/idf_component.yml`。两张校园插画已经放在 `assets/`，构建时不用重新下载。第一次构建会安装 LVGL 组件。目标芯片、分区和烧录后要看的日志见 [构建与素材](docs/构建与素材.md)；首次烧录、擦除重烧和失败恢复见 [烧录与验收](docs/烧录与验收.md)。
 
 本仓库标"实机／实测"的数据分两批采集：2026-09-27～09-30 与 2026-10-07，两批都有开发板在手。
-
-## 没有硬件也能跑
-
-[`simulator/`](simulator/README.md) 在主机上编出同一套界面：它编译的是**真实的** `components/ui`
-与真实图片/文本/音频解码器，只替换板级、SD 卡与音频输出。它把画面渲染成 320×240 的窗口、用 HTTP 提供，
-上面那些截图就是这么来的。
-
-```powershell
-cd simulator
-python gen_assets.py            # 素材 -> host_assets.c
-python seed_sdcard.py           # 造一张虚拟 SD 卡
-cmd /c build_sim.bat            # MSVC；首次约 3 分钟，之后十几秒
-python web\sim_server.py --port 8731
-```
-
-`simulator/README.md` 明确写了它能验什么、**不能**验什么——media 任务的并发、AVI 播放、SD/FatFS
-与 I²C/SPI 时序都在"不能"那一列，那些必须上板。它的编译产物与示例 SD 卡都不入库
-（里面的示例音乐不属于本项目，不便再分发）。
 
 ## 许可
 

@@ -118,6 +118,11 @@ static volatile int audio_title_id;
    request that lands first makes a later consume obsolete. */
 static media_command_queue_t command_queue;
 static portMUX_TYPE command_mux = portMUX_INITIALIZER_UNLOCKED;
+/* One confirmed delete. The UI copies the path under command_mux; the media
+   task unlinks that path even if the Gallery has since closed. A second
+   confirm is rejected until this one is taken. */
+static char pending_delete_path[288];
+static int pending_delete;
 static uint32_t view_epoch;
 static int view_cancel;
 static uint32_t view_cancel_epoch;
@@ -173,7 +178,8 @@ static volatile int audio_title_dirty;
 /* Audio page visibility, published by the UI task. The marquee only advances
    while the page is on screen; the media task repaints from the start when it
    comes back, and a dirty flag raised while the page was hidden is not consumed
-   until then. */
+   until then. Playback uses the same flag: a song that is playing pauses on the
+   next slice once the page is gone. */
 static volatile int audio_visible;
 /* Marquee state. Only the media task touches it: the prepared line (its cells are
    already decoded, so a repaint reads no glyph from the card), the natural width
@@ -516,6 +522,15 @@ static bool open_audio_index(int index, bool flush)
 static void audio_slice(void)
 {
     if (audio_state != 1) return;
+    /* The page owns the speaker. Leaving it is the same pause as K0: the DAC
+       stops, the file and position stay, and the next K0 on this page resumes.
+       Checked before any pull, so a toggle that lands after the page is already
+       gone does not write a slice. */
+    if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
+        set_audio_state(2);
+        snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
+        return;
+    }
     if (!audio && !open_audio_index(audio_index, true)) {
         set_audio_state(0);
         return;
@@ -661,6 +676,86 @@ static int view_kind(void)
     return KIND_PICTURE;
 }
 
+static void forget_frames(void);
+
+static bool path_on_card(const char *path)
+{
+    const char *dotdot;
+    if (strncmp(path, "/sdcard/", 8) != 0 || path[8] == '\0') return false;
+    for (dotdot = path; (dotdot = strstr(dotdot, "..")) != NULL; dotdot += 2) {
+        const char before = (dotdot == path) ? '/' : dotdot[-1];
+        const char after = dotdot[2];
+        if (before == '/' && (after == '/' || after == '\0')) return false;
+    }
+    return true;
+}
+
+/* Caller holds command_mux. Removes the picture whose path still matches. */
+static void catalog_drop_picture(const char *path)
+{
+    item_t *list = list_of(KIND_PICTURE);
+    int count = counts[KIND_PICTURE];
+    int found = -1;
+    int left;
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        if (strcmp(list[i].path, path) == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (found < 0) return;
+    if (found < count - 1) {
+        memmove(&list[found], &list[found + 1], (size_t)(count - found - 1) * sizeof(*list));
+    }
+    memset(&list[count - 1], 0, sizeof(*list));
+    left = count - 1;
+    if (indexes[KIND_PICTURE] > found) indexes[KIND_PICTURE]--;
+    else if (indexes[KIND_PICTURE] == found && found >= left) indexes[KIND_PICTURE] = left > 0 ? left - 1 : 0;
+    if (left <= 0) indexes[KIND_PICTURE] = 0;
+    else if (indexes[KIND_PICTURE] >= left) indexes[KIND_PICTURE] = left - 1;
+    __atomic_store_n(&counts[KIND_PICTURE], left, __ATOMIC_RELEASE);
+}
+
+/* Unlink the path captured at confirm time. File work stays outside command_mux. */
+static void take_view_delete(void)
+{
+    char path[288];
+    int err;
+
+    portENTER_CRITICAL(&command_mux);
+    if (!pending_delete) {
+        portEXIT_CRITICAL(&command_mux);
+        return;
+    }
+    memcpy(path, pending_delete_path, sizeof(path));
+    path[sizeof(path) - 1] = '\0';
+    pending_delete = 0;
+    portEXIT_CRITICAL(&command_mux);
+
+    if (!path_on_card(path)) {
+        snprintf(view_detail, sizeof(view_detail), "Delete failed");
+        ESP_LOGW(TAG, "refusing to delete %s", path);
+        return;
+    }
+    if (remove(path) != 0) {
+        err = errno;
+        if (err != ENOENT) {
+            snprintf(view_detail, sizeof(view_detail), "Delete failed");
+            ESP_LOGW(TAG, "delete %s failed: errno=%d", path, err);
+            return;
+        }
+    }
+    portENTER_CRITICAL(&command_mux);
+    catalog_drop_picture(path);
+    portEXIT_CRITICAL(&command_mux);
+    /* Indexes no longer name the cached pictures. */
+    forget_frames();
+    decoded_serial = -1;
+    ESP_LOGI(TAG, "deleted %s", path);
+}
+
 /* Applies one view command already popped from the FIFO. Epoch check and the
    state update share command_mux. No decode or file work runs here. */
 static void take_view_cmd(int cmd, uint32_t epoch)
@@ -725,6 +820,7 @@ static void dispatch_one_command(void)
     else if (command.kind == MEDIA_COMMAND_VIEW_PAGE_NEXT) view_cmd = 4;
     else if (command.kind == MEDIA_COMMAND_VIEW_PAGE_PREV) view_cmd = 5;
     else if (command.kind == MEDIA_COMMAND_VIEW_PLAY) view_cmd = 6;
+    else if (command.kind == MEDIA_COMMAND_VIEW_DELETE) take_view_delete();
     if (view_cmd != 0) take_view_cmd(view_cmd, command.view_epoch);
 }
 
@@ -1396,6 +1492,41 @@ void media_view_request(int width, int height)
 void media_view_step(int delta)
 {
     submit_command(delta >= 0 ? MEDIA_COMMAND_VIEW_NEXT : MEDIA_COMMAND_VIEW_PREV, true);
+}
+
+bool media_view_delete(void)
+{
+    bool rejected = false;
+    uint32_t dropped = 0;
+    media_command_t command;
+    int index;
+    int count;
+
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE) || !media_sd_ready()) return false;
+    portENTER_CRITICAL(&command_mux);
+    index = indexes[KIND_PICTURE];
+    count = counts[KIND_PICTURE];
+    if (view_armed == 0 || mode != MEDIA_VIEW_PICTURE || pending_delete || count <= 0 || index < 0 || index >= count ||
+        !path_on_card(list_of(KIND_PICTURE)[index].path)) {
+        portEXIT_CRITICAL(&command_mux);
+        return false;
+    }
+    memcpy(pending_delete_path, list_of(KIND_PICTURE)[index].path, sizeof(pending_delete_path));
+    pending_delete_path[sizeof(pending_delete_path) - 1] = '\0';
+    pending_delete = 1;
+    command.kind = MEDIA_COMMAND_VIEW_DELETE;
+    command.argument = 0;
+    command.view_epoch = view_epoch;
+    if (!media_command_queue_push(&command_queue, command)) {
+        pending_delete = 0;
+        rejected = true;
+        dropped = command_queue.dropped;
+    } else if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
+    }
+    portEXIT_CRITICAL(&command_mux);
+    if (rejected) note_command_dropped(dropped);
+    return !rejected;
 }
 
 void media_view_page(int delta)

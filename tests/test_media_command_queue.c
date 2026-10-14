@@ -168,6 +168,7 @@ static void test_discard_stale_view_keeps_audio_and_current(void)
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_AUDIO_TOGGLE, 1, 99)));
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_VIEW_NEXT, 2, 5)));
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_VIEW_PREV, 3, 4)));
+    assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_VIEW_DELETE, 10, 4)));
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_AUDIO_PREV, 4, 4)));
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_VIEW_PAGE_NEXT, 5, 5)));
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_VIEW_PAGE_PREV, 6, 0)));
@@ -176,9 +177,10 @@ static void test_discard_stale_view_keeps_audio_and_current(void)
     assert(media_command_queue_push(&queue, make_cmd(MEDIA_COMMAND_AUDIO_NEXT, 9, 5)));
 
     media_command_queue_discard_stale_view(&queue, 5);
-    assert(queue.count == 6);
+    assert(queue.count == 7);
     assert_pop(&queue, MEDIA_COMMAND_AUDIO_TOGGLE, 1, 99);
     assert_pop(&queue, MEDIA_COMMAND_VIEW_NEXT, 2, 5);
+    assert_pop(&queue, MEDIA_COMMAND_VIEW_DELETE, 10, 4);
     assert_pop(&queue, MEDIA_COMMAND_AUDIO_PREV, 4, 4);
     assert_pop(&queue, MEDIA_COMMAND_VIEW_PAGE_NEXT, 5, 5);
     assert_pop(&queue, MEDIA_COMMAND_VIEW_PLAY, 7, 5);

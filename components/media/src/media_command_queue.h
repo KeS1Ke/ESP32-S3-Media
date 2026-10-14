@@ -19,6 +19,8 @@
  *
  * discard_stale_view drops view commands whose view_epoch is not equal
  * to epoch. Audio commands stay even when their stored epoch differs.
+ * MEDIA_COMMAND_VIEW_DELETE stays as well: it is not a view command for
+ * this purpose.
  * Comparison is equality only, so a wrapped uint32_t value is not
  * treated as newer by greater-than. Retained commands keep their
  * relative order.
@@ -38,7 +40,10 @@ typedef enum media_command_kind {
     MEDIA_COMMAND_VIEW_PAGE_NEXT,
     MEDIA_COMMAND_VIEW_PAGE_PREV,
     MEDIA_COMMAND_VIEW_PLAY,
-    MEDIA_COMMAND_VIEW_CYCLE
+    MEDIA_COMMAND_VIEW_CYCLE,
+    /* Kept across a page-epoch change. The path was chosen when the command
+       was queued, so leaving the Gallery must not drop a delete already confirmed. */
+    MEDIA_COMMAND_VIEW_DELETE
 } media_command_kind_t;
 
 typedef struct media_command {

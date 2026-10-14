@@ -36,6 +36,7 @@ The LVGL side submits discrete commands to a shared 32-slot FIFO. The media task
 | `media_audio_toggle` | audio 1 | toggle play and pause |
 | `media_audio_next` / `prev` | audio 2 / 3 | change track; if it was playing, the new track keeps playing |
 | `media_view_step` | view 1 / 2 | previous and next item in the current mode, and stop any playing video |
+| `media_view_delete` | view delete (kept across a page change) | unlink the picture chosen at confirm time and drop it from the catalog. A file that is already gone is still dropped from the catalog. Rejected when the Gallery is closed, the mode is not pictures, a delete is already waiting, or the queue is full |
 | `media_view_page` | view 4 / 5 | page the text forward and backward |
 | `media_view_play_toggle` | view 6, or flipping the pause flag directly | start the video, or pause / resume the current video |
 | `media_view_halt` | stop flag | leaving the Gallery: immediately clears `view_armed`, advances the epoch and drops old view commands; the worker handles the stop request for its epoch |

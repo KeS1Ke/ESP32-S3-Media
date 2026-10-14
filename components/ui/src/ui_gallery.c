@@ -4,8 +4,23 @@
 
 static const char *TAG = "box3_menu";
 
-/* Fullscreen gallery: image fills the screen; K0/K1/K2 own navigation/zoom.
-   No touch transport bar. */
+/* Fullscreen gallery: image fills the screen. K0 short returns, K0 long asks
+   to delete; K1/K2 step, and a long press toggles zoom. No touch transport bar. */
+
+void ui_gallery_show_placeholder(void)
+{
+    const bool portrait = ui_screen_h > ui_screen_w;
+    if (!ui_gallery_image) return;
+    ui_bind_rgb565(&ui_gallery_image_dsc,
+                   (const uint16_t *)(portrait ? _binary_school_240x320_rgb565_start : _binary_school_320x240_rgb565_start),
+                   portrait ? BOARD_LCD_NATIVE_WIDTH : BOARD_LCD_WIDTH,
+                   portrait ? BOARD_LCD_NATIVE_HEIGHT : BOARD_LCD_HEIGHT);
+    lv_image_set_src(ui_gallery_image, &ui_gallery_image_dsc);
+    lv_obj_set_size(ui_gallery_image, ui_gallery_image_dsc.header.w, ui_gallery_image_dsc.header.h);
+    ui_gallery_apply_scale();
+    ui_gallery_shown_frame = 0;
+    media_view_bound(-1);
+}
 
 void ui_gallery_apply_scale(void)
 {
@@ -52,5 +67,5 @@ void ui_create_gallery(void)
 
     ui_gallery_shown_frame = -1;
     media_view_request(box_w, box_h);
-    ESP_LOGI(TAG, "Gallery fullscreen (keys: K1/K2 step, long zoom; K0 back)");
+    ESP_LOGI(TAG, "Gallery fullscreen (keys: K1/K2 step, long zoom; K0 back, long delete)");
 }

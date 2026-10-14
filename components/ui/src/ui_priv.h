@@ -141,6 +141,10 @@ void ui_create_menu(void);
 void ui_create_home(void);
 void ui_create_gallery(void);
 void ui_gallery_apply_scale(void);
+void ui_gallery_show_placeholder(void);
+/* While a delete confirm or a rejected delete is on screen, the status line
+   belongs to that message. *text is a stable literal. */
+bool ui_gallery_status_override(const char **text);
 void ui_create_audio(void);
 void ui_create_camera(void);
 /* Create dispatch for inner pages (incl. PAGE_CAMERA). ui_shell should call this

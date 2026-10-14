@@ -216,8 +216,13 @@ void ui_refresh_media(lv_timer_t *timer)
     }
     if (ui_page == PAGE_GALLERY && ui_gallery_image && ui_gallery_status) {
         media_view_info_t info;
+        const char *override = NULL;
         media_view_info(&info);
-        if (info.progress >= 0) {
+        if (ui_gallery_status_override(&override)) {
+            ui_set_text(ui_gallery_status, override);
+        } else if (strcmp(info.detail, "Delete failed") == 0) {
+            ui_set_text(ui_gallery_status, info.detail);
+        } else if (info.progress >= 0) {
             char progress[24];
             snprintf(progress, sizeof(progress), "Decoding %d%%", info.progress);
             ui_set_text(ui_gallery_status, progress);
@@ -227,6 +232,9 @@ void ui_refresh_media(lv_timer_t *timer)
             ui_set_text(ui_gallery_status, counter);
         } else {
             ui_set_text(ui_gallery_status, info.detail);
+        }
+        if (info.count <= 0) {
+            if (ui_gallery_shown_frame > 0) ui_gallery_show_placeholder();
         }
         const bool show_sd = info.count > 0 && info.pixels && info.width > 0 && info.frame_id > 0;
         if (show_sd && info.frame_id != ui_gallery_shown_frame) {

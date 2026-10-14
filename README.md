@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the five icons open Home, Gallery, Audio, Camera and Plans. Settings live on Home. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the five icons open Home, Gallery, Audio, Camera and Plans. Settings live on Home. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses. Home can provision Wi-Fi; Plans reads OpenCode Go usage.
 
 | Audio | Main menu | Gallery |
 | --- | --- | --- |
@@ -18,9 +18,7 @@ Portrait (240×320):
 | --- | --- |
 | ![Portrait main menu](docs/images/menu-portrait.png) | ![Portrait Audio](docs/images/audio-portrait.png) |
 
-> The screenshots come from the host simulator (`simulator/`), which compiles the **real** `components/ui` and the real decoders, replacing only the board layer, the SD card and the audio output — so the picture matches the device. Originals are 320×240 and 240×320; what you see here is **2× nearest-neighbour** scaling, with no interpolated pixels.
->
-> These particular stills predate the v4 UI (campus menu, CD-player Audio page) and have not been reshot yet — see `docs/notes/待办与已知问题.md` §5.
+> The PNGs in `docs/images/` are older stills (campus menu, CD-player Audio page), 320×240 and 240×320, shown here at **2× nearest-neighbour**. The host simulator is no longer in this tree, and these stills have not been reshot for the current UI — see `docs/notes/待办与已知问题.md` §5.
 
 `main/main.c` starts the board, settings store, Wi-Fi, media task, plan monitor, then the UI: `board_init()`, `settings_store_init()`, `wifi_init()`, `media_start()`, `plan_monitor_start()`, `ui_start()`.
 
@@ -46,6 +44,9 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
 | 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans and Wi-Fi |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
+| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | SoftAP captive portal, credentials and session |
+| 2 | [Usage](docs/en/usage.md) · [中文](docs/用量.md) | OpenCode Go key and the Rolling / Weekly / Monthly windows |
+| 2 | [Camera](docs/en/camera.md) · [中文](docs/摄像头.md) | GC0308 preview and still capture |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
@@ -64,25 +65,6 @@ idf.py --no-ccache -p COM11 flash monitor
 LVGL is pinned in `main/idf_component.yml`. The two campus illustrations are already in `assets/`, so the build does not have to download them. The first build installs the LVGL component. For the target chip, the partitions and the log lines to look for after flashing, see [构建与素材 — Build & assets](docs/构建与素材.md); for the first flash, erase and reflash, and failure recovery, see [烧录与验收 — Flashing & acceptance](docs/烧录与验收.md).
 
 Everything in this repository marked "on hardware" or "measured" was collected in two batches, 2026-09-27…09-30 and 2026-10-07, both with a board attached.
-
-## Run it without hardware
-
-[`simulator/`](simulator/README.md) builds the same UI for the host: it compiles the **real**
-`components/ui` and the real picture/text/audio decoders, replacing only the board layer, the SD
-card and the audio output. It renders into a 320×240 window served over HTTP — the screenshots above
-were produced that way.
-
-```powershell
-cd simulator
-python gen_assets.py            # bitmaps -> host_assets.c
-python seed_sdcard.py           # build a virtual SD card
-cmd /c build_sim.bat            # MSVC; first run ~3 minutes, then seconds
-python web\sim_server.py --port 8731
-```
-
-`simulator/README.md` is explicit about what it can and cannot verify — media-task concurrency,
-AVI playback, SD/FatFS and I²C/SPI timing are on the "cannot" list, those need the board. Its build
-outputs and the sample SD card are gitignored (the sample music is not ours to redistribute).
 
 ## License
 
