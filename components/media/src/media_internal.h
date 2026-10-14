@@ -15,7 +15,6 @@
 #define MEDIA_OUT_HZ 44100
 
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
-bool audio_hw_ok(void);
 void audio_hw_set_volume(int percent);
 /* Resampler state only. Safe while audio for the previous stream is still queued,
    which is what lets a track that simply ended run into the next one seamlessly. */

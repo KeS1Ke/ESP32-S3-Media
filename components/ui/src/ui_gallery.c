@@ -12,13 +12,10 @@ void ui_gallery_apply_scale(void)
     if (!ui_gallery_image || ui_gallery_image_dsc.header.w == 0 || ui_gallery_image_dsc.header.h == 0) return;
     const int area_w = ui_screen_w;
     const int area_h = ui_screen_h;
-    uint32_t scale = 256;
-    if (media_view_get() == MEDIA_VIEW_PICTURE) {
-        const uint32_t sx = (uint32_t)area_w * 256U / ui_gallery_image_dsc.header.w;
-        const uint32_t sy = (uint32_t)area_h * 256U / ui_gallery_image_dsc.header.h;
-        const uint32_t fit = sx < sy ? sx : sy;
-        scale = ui_gallery_zoom ? fit * 384U / 256U : fit;
-    }
+    const uint32_t sx = (uint32_t)area_w * 256U / ui_gallery_image_dsc.header.w;
+    const uint32_t sy = (uint32_t)area_h * 256U / ui_gallery_image_dsc.header.h;
+    const uint32_t fit = sx < sy ? sx : sy;
+    const uint32_t scale = ui_gallery_zoom ? fit * 384U / 256U : fit;
     lv_image_set_scale(ui_gallery_image, scale);
     lv_obj_align(ui_gallery_image, LV_ALIGN_CENTER, 0, 0);
 }

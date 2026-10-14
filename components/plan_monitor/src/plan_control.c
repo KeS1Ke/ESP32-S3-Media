@@ -3,20 +3,12 @@
 #include "wifi.h"
 #include <string.h>
 #include <time.h>
-#ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 #define LOCK() portENTER_CRITICAL(&s_mux)
 #define UNLOCK() portEXIT_CRITICAL(&s_mux)
 #define DELAY() vTaskDelay(pdMS_TO_TICKS(20))
-#else
-#include "host_os.h"
-static CRITICAL_SECTION s_mux;
-#define LOCK() EnterCriticalSection(&s_mux)
-#define UNLOCK() LeaveCriticalSection(&s_mux)
-#define DELAY() Sleep(20)
-#endif
 
 enum { CMD_NONE, CMD_REFRESH, CMD_SET, CMD_CLEAR };
 static int s_command;
@@ -94,11 +86,7 @@ static void fetch(plan_monitor_info_t *info, char *key)
     }
 }
 
-#ifdef ESP_PLATFORM
 static void plan_task(void *arg)
-#else
-static DWORD WINAPI plan_task(LPVOID arg)
-#endif
 {
     (void)arg;
     for (;;) {
@@ -144,9 +132,6 @@ static DWORD WINAPI plan_task(LPVOID arg)
         }
         UNLOCK();
     }
-#ifndef ESP_PLATFORM
-    return 0;
-#endif
 }
 
 esp_err_t plan_monitor_start(void)
@@ -154,9 +139,6 @@ esp_err_t plan_monitor_start(void)
     if (s_ready) return ESP_OK;
     esp_err_t err = usage_store_init();
     if (err != ESP_OK) return err;
-#ifndef ESP_PLATFORM
-    InitializeCriticalSection(&s_mux);
-#endif
     char key[USAGE_API_KEY_MAX + 1] = {0};
     s_info.has_key = usage_store_get_key(PLAN_ID_OPENCODE_GO, key, sizeof(key)) == ESP_OK;
     if (s_info.has_key) usage_store_mask_key(key, s_info.key_mask, sizeof(s_info.key_mask));
@@ -164,13 +146,7 @@ esp_err_t plan_monitor_start(void)
     s_info.has_snapshot = s_info.has_key && usage_store_load_cache(PLAN_ID_OPENCODE_GO, &s_info.snapshot,
                                                 &s_info.fetched_unix) == ESP_OK;
     s_info.result = s_info.has_key ? OPENCODE_GO_HTTP : OPENCODE_GO_NO_KEY;
-#ifdef ESP_PLATFORM
     if (xTaskCreate(plan_task, "plan_monitor", 8192, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
-#else
-    HANDLE thread = CreateThread(NULL, 0, plan_task, NULL, 0, NULL);
-    if (!thread) return ESP_ERR_NO_MEM;
-    CloseHandle(thread);
-#endif
     s_ready = true;
     wifi_plan_key_register(portal_key);
     return ESP_OK;

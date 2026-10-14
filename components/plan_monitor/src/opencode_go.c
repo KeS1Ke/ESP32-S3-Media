@@ -6,7 +6,6 @@
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "plan_monitor.h"
-#include "plan_monitor_priv.h"
 
 static const char *TAG = "opencode_go";
 

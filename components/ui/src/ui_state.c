@@ -1,8 +1,6 @@
 #include "ui_priv.h"
 
 lv_display_t *ui_display;
-lv_obj_t *ui_menu_buttons[5];
-lv_obj_t *ui_menu_icons[5];
 board_orient_t ui_orientation = BOARD_ORIENT_LANDSCAPE;
 int ui_screen_w = BOARD_LCD_WIDTH;
 int ui_screen_h = BOARD_LCD_HEIGHT;
@@ -41,7 +39,7 @@ void ui_create_for_page(ui_page_t page)
     case PAGE_WIFI: ui_create_wifi(); break;
     case PAGE_PLANS: ui_create_plans(); break;
     case PAGE_USAGE: ui_create_usage(); break;
-    case PAGE_SETTINGS: ui_create_settings(); break;
+    case PAGE_SETTINGS: ui_create_home(); break;
     case PAGE_MENU:
     default: break;
     }

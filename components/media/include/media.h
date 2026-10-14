@@ -12,7 +12,6 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
    check as media_sd_ready(): no card still previews, only saving fails. */
 bool media_ready(void);
 bool media_sd_ready(void);
-bool media_audio_hw_ready(void);
 void media_sd_summary(char *buffer, size_t length);
 
 typedef struct {
@@ -112,7 +111,6 @@ typedef struct {
     bool busy;
     esp_err_t error;
     int count;
-    char path[96];
 } media_camera_info_t;
 void media_camera_visible(bool visible);
 esp_err_t media_camera_capture(void);

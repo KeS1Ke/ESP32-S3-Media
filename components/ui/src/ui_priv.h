@@ -8,23 +8,6 @@
 #include "media.h"
 #include "wifi.h"
 
-/* LVGL 9.2 only ships decade OPA macros; a few in-between help soft rules. */
-#ifndef LV_OPA_12
-#define LV_OPA_12 31
-#endif
-#ifndef LV_OPA_25
-#define LV_OPA_25 64
-#endif
-#ifndef LV_OPA_45
-#define LV_OPA_45 115
-#endif
-#ifndef LV_OPA_65
-#define LV_OPA_65 166
-#endif
-#ifndef LV_OPA_85
-#define LV_OPA_85 217
-#endif
-
 typedef enum {
     PAGE_MENU,
     PAGE_HOME,
@@ -72,8 +55,6 @@ typedef enum {
 #define UI_AUDIO_REFRESH_MS 40
 
 extern lv_display_t *ui_display;
-extern lv_obj_t *ui_menu_buttons[5];
-extern lv_obj_t *ui_menu_icons[5];
 extern board_orient_t ui_orientation;
 extern int ui_screen_w;
 extern int ui_screen_h;
@@ -125,7 +106,6 @@ extern const uint8_t _binary_school_240x320_rgb565_end[];
    length in step with it. */
 #define UI_ICON_EDGE 66
 #define UI_ICON_BYTES (UI_ICON_EDGE * UI_ICON_EDGE * 3)
-#define UI_DIVIDER 0xD4CBB8
 
 extern const uint8_t _binary_icon_home_rgb565a8_start[];
 extern const uint8_t _binary_icon_home_rgb565a8_end[];
@@ -135,8 +115,6 @@ extern const uint8_t _binary_icon_audio_rgb565a8_start[];
 extern const uint8_t _binary_icon_audio_rgb565a8_end[];
 extern const uint8_t _binary_icon_camera_rgb565a8_start[];
 extern const uint8_t _binary_icon_camera_rgb565a8_end[];
-extern const uint8_t _binary_icon_settings_rgb565a8_start[];
-extern const uint8_t _binary_icon_settings_rgb565a8_end[];
 
 /* size only picks a font bucket: >= 28 selects Montserrat 32, everything else
    Montserrat 14. No other sizes exist. */
@@ -165,7 +143,6 @@ void ui_create_gallery(void);
 void ui_gallery_apply_scale(void);
 void ui_create_audio(void);
 void ui_create_camera(void);
-void ui_create_settings(void);
 /* Create dispatch for inner pages (incl. PAGE_CAMERA). ui_shell should call this
    from ui_show_page() instead of an in-file switch — Sanya owns open/close keys. */
 void ui_create_for_page(ui_page_t page);

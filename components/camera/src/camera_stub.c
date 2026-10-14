@@ -28,17 +28,6 @@ camera_state_t camera_state(void)
     return s_state;
 }
 
-void camera_info(camera_info_t *out)
-{
-    if (!out) {
-        return;
-    }
-    out->backend = "none";
-    out->src_w = 0;
-    out->src_h = 0;
-    out->fps_x10 = 0;
-}
-
 bool camera_grab(camera_frame_t *out, uint32_t last_seq)
 {
     (void)out;

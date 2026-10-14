@@ -71,22 +71,6 @@ static bool key_len_ok(size_t len)
     return len >= USAGE_API_KEY_MIN && len <= USAGE_API_KEY_MAX;
 }
 
-bool usage_store_has_key(const char *plan_id)
-{
-    char nk[16];
-    if (nvs_key_for(plan_id, KEY_PREFIX, nk) != ESP_OK) return false;
-    if (usage_store_init() != ESP_OK) return false;
-
-    nvs_handle_t h;
-    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
-
-    size_t need = 0;
-    esp_err_t err = nvs_get_str(h, nk, NULL, &need);
-    nvs_close(h);
-    /* need includes NUL; reject empty string. */
-    return err == ESP_OK && need > 1;
-}
-
 esp_err_t usage_store_get_key(const char *plan_id, char *out, size_t cap)
 {
     if (!out || cap == 0) return ESP_ERR_INVALID_ARG;

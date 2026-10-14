@@ -1,19 +1,11 @@
 /* A bounded command queue keeps provisioning/server/NVS waits off LVGL. */
 #include "wifi.h"
-#ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 #define LOCK() portENTER_CRITICAL(&s_mux)
 #define UNLOCK() portEXIT_CRITICAL(&s_mux)
 #define DELAY() vTaskDelay(pdMS_TO_TICKS(20))
-#else
-#include "host_os.h"
-static CRITICAL_SECTION s_mux;
-#define LOCK() EnterCriticalSection(&s_mux)
-#define UNLOCK() LeaveCriticalSection(&s_mux)
-#define DELAY() Sleep(20)
-#endif
 
 static wifi_command_t s_queue[8];
 static unsigned s_read, s_write, s_count;
@@ -32,11 +24,7 @@ esp_err_t wifi_request(wifi_command_t command)
     return ESP_OK;
 }
 
-#ifdef ESP_PLATFORM
 static void control_task(void *arg)
-#else
-static DWORD WINAPI control_task(LPVOID arg)
-#endif
 {
     (void)arg;
     for (;;) {
@@ -56,23 +44,13 @@ static DWORD WINAPI control_task(LPVOID arg)
             }
         } else DELAY();
     }
-#ifndef ESP_PLATFORM
-    return 0;
-#endif
 }
 
 esp_err_t wifi_control_start(void)
 {
     if (s_ready) return ESP_OK;
-#ifdef ESP_PLATFORM
     if (xTaskCreate(control_task, "wifi_control", 6144, NULL, 4, NULL) != pdPASS)
         return ESP_ERR_NO_MEM;
-#else
-    InitializeCriticalSection(&s_mux);
-    HANDLE thread = CreateThread(NULL, 0, control_task, NULL, 0, NULL);
-    if (!thread) return ESP_ERR_NO_MEM;
-    CloseHandle(thread);
-#endif
     s_ready = true;
     return ESP_OK;
 }

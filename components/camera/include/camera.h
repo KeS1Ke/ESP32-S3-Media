@@ -17,20 +17,12 @@ typedef struct {
     uint16_t *pixels;   /* RGB565 little-endian, width*height, owned by camera */
     int width, height;  /* == CAMERA_FRAME_W/H */
     uint32_t seq;       /* increments per new frame */
-    int64_t  ts_us;
 } camera_frame_t;
-
-typedef struct {
-    const char *backend;   /* "dvp", "none", "host-pattern", "host-file", "host-v4l2" */
-    int src_w, src_h;      /* native source resolution */
-    int fps_x10;           /* measured fps * 10 */
-} camera_info_t;
 
 /* Lifecycle. open() is non-blocking: it starts the backend task; poll state. */
 esp_err_t camera_open(void);
 void      camera_close(void);
 camera_state_t camera_state(void);
-void      camera_info(camera_info_t *out);
 
 /* Latest preview frame. Returns false if no frame newer than *last_seq
    (pass 0 first). On true the frame stays valid until camera_release(). */

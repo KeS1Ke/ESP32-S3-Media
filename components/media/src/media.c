@@ -203,8 +203,6 @@ static media_start_t start_args;
 
 static item_t *list_of(int kind) { return catalog + kind * MEDIA_MAX_ITEMS; }
 
-static void paint_audio_title(const char *title);
-
 static const char *base_name(const char *path)
 {
     const char *slash = strrchr(path, '/');
@@ -1220,7 +1218,6 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 bool media_ready(void) { return __atomic_load_n(&media_ok, __ATOMIC_ACQUIRE) != 0; }
 
 bool media_sd_ready(void) { return __atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE); }
-bool media_audio_hw_ready(void) { return codec_ready; }
 
 void media_sd_summary(char *buffer, size_t length)
 {

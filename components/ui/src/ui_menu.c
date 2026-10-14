@@ -9,9 +9,6 @@ static const char *TAG = "box3_menu";
 static const ui_page_t menu_pages[5] = {
     PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_CAMERA, PAGE_PLANS,
 };
-_Static_assert(sizeof(menu_pages) / sizeof(menu_pages[0]) == sizeof(ui_menu_buttons) / sizeof(ui_menu_buttons[0]),
-               "menu_pages must match the button count");
-
 /* One image per button. The art is an iOS-style app tile -- gradient, squircle,
    white Material-like glyph and a baked drop shadow -- composited by
    assets/icons/make_icons.py into 66x66 RGB565A8 blobs and embedded through

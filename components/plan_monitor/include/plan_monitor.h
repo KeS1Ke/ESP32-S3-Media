@@ -70,8 +70,6 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
 
 esp_err_t usage_store_init(void);
 
-bool usage_store_has_key(const char *plan_id);
-
 /* Copy key into out (cap includes NUL). ESP_ERR_NOT_FOUND if missing/empty.
  * On success logs only plan_id + length — never the secret. */
 esp_err_t usage_store_get_key(const char *plan_id, char *out, size_t cap);

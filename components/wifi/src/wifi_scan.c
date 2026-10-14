@@ -12,13 +12,6 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static wifi_ap_t s_res[CONFIG_WIFI_MAX_SCAN];
 static int s_n;
 
-void wifi_scan_reset(void)
-{
-    taskENTER_CRITICAL(&s_mux);
-    s_n = 0;
-    taskEXIT_CRITICAL(&s_mux);
-}
-
 esp_err_t wifi_scan_kick(void)
 {
     wifi_scan_config_t cfg = { .show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE };

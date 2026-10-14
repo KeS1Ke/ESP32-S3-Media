@@ -80,14 +80,14 @@ static void sb_paint(sb_icon_t *ic)
     if (prov) {                                          /* hotspot: blinking accent bars */
         bool on = (ic->blink++ & 1) == 0;
         for (int i = 0; i < 3; i++)
-            lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(on ? UI_ACCENT : UI_DIVIDER), 0);
+            lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(on ? UI_ACCENT : UI_HAIRLINE), 0);
         lv_obj_add_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
         return;
     }
     if (st.state == WIFI_ST_CONNECTED) lit = rssi_bars(st.rssi);
     else if (st.state == WIFI_ST_CONNECTING || st.state == WIFI_ST_SCANNING) lit = 1 + (ic->blink++ % 3);
     for (int i = 0; i < 3; i++) {
-        lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(i < lit ? UI_TEXT : UI_DIVIDER), 0);
+        lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(i < lit ? UI_TEXT : UI_HAIRLINE), 0);
     }
     if (off) lv_obj_clear_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);

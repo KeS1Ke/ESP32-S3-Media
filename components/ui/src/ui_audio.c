@@ -228,9 +228,7 @@ void ui_refresh_media(lv_timer_t *timer)
         } else {
             ui_set_text(ui_gallery_status, info.detail);
         }
-        bool show_sd = false;
-        if (info.mode == MEDIA_VIEW_PICTURE) show_sd = info.count > 0 && info.pixels && info.width > 0 && info.frame_id > 0;
-        else show_sd = info.pixels && info.width > 0 && info.frame_id > 0;
+        const bool show_sd = info.count > 0 && info.pixels && info.width > 0 && info.frame_id > 0;
         if (show_sd && info.frame_id != ui_gallery_shown_frame) {
             ui_bind_rgb565(&ui_gallery_image_dsc, info.pixels, info.width, info.height);
             lv_image_set_src(ui_gallery_image, &ui_gallery_image_dsc);

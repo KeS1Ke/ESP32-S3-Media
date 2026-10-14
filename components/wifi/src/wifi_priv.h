@@ -16,7 +16,6 @@ esp_err_t wifi_store_save(const char *ssid, const char *pass);
 esp_err_t wifi_store_erase(void);
 
 /* wifi_scan.c */
-void      wifi_scan_reset(void);
 esp_err_t wifi_scan_kick(void);
 void      wifi_scan_on_done(void);
 int       wifi_scan_copy(wifi_ap_t *out, int max);

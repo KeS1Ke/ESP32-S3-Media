@@ -5,7 +5,6 @@
 
 #include "esp_camera.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -62,7 +61,6 @@ static const char *TAG = "camera_dvp";
 typedef struct {
     uint16_t *pixels;
     uint32_t seq;
-    int64_t ts_us;
 } cam_slot_t;
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -71,11 +69,6 @@ static cam_slot_t s_slot[2];
 static int s_ready = -1;   /* newest published slot, or -1 */
 static int s_held = -1;    /* slot held by grab(), or -1 */
 static uint32_t s_seq;
-static int s_src_w;
-static int s_src_h;
-static int s_fps_x10;
-static int64_t s_fps_window_us;
-static int s_fps_count;
 
 static TaskHandle_t s_worker;
 static SemaphoreHandle_t s_worker_done;
@@ -123,23 +116,6 @@ static void swap565(uint16_t *dst, const uint8_t *src, size_t pixels)
 {
     for (size_t i = 0; i < pixels; i++) {
         dst[i] = (uint16_t)((src[2 * i] << 8) | src[2 * i + 1]);
-    }
-}
-
-static void note_fps(int64_t now)
-{
-    if (s_fps_window_us == 0) {
-        s_fps_window_us = now;
-    }
-    s_fps_count++;
-    int64_t dt = now - s_fps_window_us;
-    if (dt >= 1000000) {
-        int fps = (int)((int64_t)s_fps_count * 10000000 / dt);
-        portENTER_CRITICAL(&s_lock);
-        s_fps_x10 = fps;
-        portEXIT_CRITICAL(&s_lock);
-        s_fps_window_us = now;
-        s_fps_count = 0;
     }
 }
 
@@ -260,18 +236,13 @@ static void worker_task(void *arg)
         swap565(s_slot[dst].pixels, fb->buf, CAMERA_FB_PIXELS);
         esp_camera_fb_return(fb);
 
-        int64_t now = esp_timer_get_time();
         portENTER_CRITICAL(&s_lock);
         s_slot[dst].seq = ++s_seq;
-        s_slot[dst].ts_us = now;
         s_ready = dst;
-        s_src_w = CAMERA_FRAME_W;
-        s_src_h = CAMERA_FRAME_H;
         if (s_state == CAMERA_STATE_OPENING || s_state == CAMERA_STATE_ERROR) {
             s_state = CAMERA_STATE_STREAMING;
         }
         portEXIT_CRITICAL(&s_lock);
-        note_fps(now);
     }
     esp_camera_deinit();
 
@@ -302,11 +273,6 @@ esp_err_t camera_open(void)
     s_ready = -1;
     s_held = -1;
     s_seq = 0;
-    s_src_w = CAMERA_FRAME_W;
-    s_src_h = CAMERA_FRAME_H;
-    s_fps_x10 = 0;
-    s_fps_window_us = 0;
-    s_fps_count = 0;
     s_stop = false;
     set_state(CAMERA_STATE_OPENING);
 
@@ -349,7 +315,6 @@ void camera_close(void)
     }
     portENTER_CRITICAL(&s_lock);
     s_ready = -1;
-    s_fps_x10 = 0;
     portEXIT_CRITICAL(&s_lock);
     free_slots();
     set_state(CAMERA_STATE_CLOSED);
@@ -359,20 +324,6 @@ void camera_close(void)
 camera_state_t camera_state(void)
 {
     return get_state();
-}
-
-void camera_info(camera_info_t *out)
-{
-    if (!out) {
-        return;
-    }
-    out->backend = "dvp";
-    portENTER_CRITICAL(&s_lock);
-    bool live = s_state == CAMERA_STATE_STREAMING || s_state == CAMERA_STATE_OPENING;
-    out->src_w = live ? s_src_w : 0;
-    out->src_h = live ? s_src_h : 0;
-    out->fps_x10 = s_fps_x10;
-    portEXIT_CRITICAL(&s_lock);
 }
 
 bool camera_grab(camera_frame_t *out, uint32_t last_seq)
@@ -391,7 +342,6 @@ bool camera_grab(camera_frame_t *out, uint32_t last_seq)
     out->width = CAMERA_FRAME_W;
     out->height = CAMERA_FRAME_H;
     out->seq = s_slot[idx].seq;
-    out->ts_us = s_slot[idx].ts_us;
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

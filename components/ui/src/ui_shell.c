@@ -49,7 +49,7 @@ static const char *orientation_name(board_orient_t orientation)
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
-            Home/Settings: K0=back */
+            Home: K0=back */
 #define UI_KEY_LONG_US 400000
 
 static void keys_go_menu(void)
@@ -61,15 +61,6 @@ static void keys_go_menu(void)
 
 static void keys_gallery_zoom(void)
 {
-    const media_view_t mode = media_view_get();
-    if (mode == MEDIA_VIEW_TEXT) {
-        media_view_page(1);
-        return;
-    }
-    if (mode == MEDIA_VIEW_VIDEO) {
-        media_view_play_toggle();
-        return;
-    }
     ui_gallery_zoom = !ui_gallery_zoom;
     ui_gallery_apply_scale();
 }
@@ -92,7 +83,7 @@ static void keys_short(board_key_t key)
     }
 
     if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) {
+    if (ui_page == PAGE_HOME) {
         if (key == BOARD_KEY_K0) keys_go_menu();
         return;
     }
@@ -192,9 +183,9 @@ void ui_keys_tick(void)
             continue;
         }
 
-        /* Gallery / Home / Settings: K0 is immediate back (no long-press). */
+        /* Gallery / Home: K0 is immediate back (no long-press). */
         if ((down & bit) && key == BOARD_KEY_K0 &&
-            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS)) {
+            (ui_page == PAGE_GALLERY || ui_page == PAGE_HOME)) {
             keys_go_menu();
             s_armed &= ~bit;
             s_long_done &= ~bit;
@@ -256,9 +247,6 @@ void ui_show_page(void)
     }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
-    memset(ui_menu_buttons, 0, sizeof(ui_menu_buttons));
-    memset(ui_menu_icons, 0, sizeof(ui_menu_icons));
-    if (ui_page == PAGE_SETTINGS) ui_page = PAGE_HOME;
     media_camera_visible(ui_page == PAGE_CAMERA);
     if (ui_page != PAGE_GALLERY) media_view_halt();
     /* The Audio marquee only runs while its page is on screen; opening it also
@@ -330,7 +318,7 @@ static void apply_pending(void)
 
 static void accel_changed(void)
 {
-    if (ui_page == PAGE_HOME || ui_page == PAGE_SETTINGS) ui_rebuild_requested = true;
+    if (ui_page == PAGE_HOME) ui_rebuild_requested = true;
 }
 
 static void settings_persist_tick(void)
@@ -460,7 +448,7 @@ void ui_start(void)
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
         {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
-        {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
+        {"plans", _binary_icon_plans_rgb565a8_start, _binary_icon_plans_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {
         const size_t bytes = (size_t)(icon_assets[i].end - icon_assets[i].start);

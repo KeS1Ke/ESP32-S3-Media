@@ -508,8 +508,6 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     return true;
 }
 
-bool audio_hw_ok(void) { return ready; }
-
 void audio_hw_set_volume(int percent)
 {
     if (percent < 0) percent = 0;
