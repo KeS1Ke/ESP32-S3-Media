@@ -105,5 +105,5 @@ Plans, opened from the menu, has a single OpenCode Go row. The right side shows 
 - `components/ui/src/ui_plans.c`
 - `components/ui/src/ui_usage.c`
 - `components/ui/src/ui_state.c`
-- `components/ui/src/ui_settings.c` (stub that forwards to Home)
+- `components/ui/src/ui_state.c`: `PAGE_SETTINGS` → `ui_create_home()`
 - `components/ui/src/ui_widgets.c`

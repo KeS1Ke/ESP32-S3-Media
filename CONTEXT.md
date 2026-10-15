@@ -1,6 +1,6 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17，五页 UI（菜单 / Home / Gallery / Audio / Settings）+ 图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。另带一个在 PC 上跑同一套 UI 代码的宿主模拟器。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17，五页 UI（菜单 / Home / Gallery / Audio / Settings）+ 图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史。
 
 ## 术语
 
@@ -20,7 +20,6 @@
 | **`school-*` / `menu-bg-*`** | `school-*` 是 CC BY 3.0 图库占位图（有署名要求）；`menu-bg-*` 是所有者授权纳入的主菜单壁纸（非 CC） |
 | **JP16.BIN / UNIGBK.BIN** | 正文读取卡上字库；Audio 优先使用已核对的固件 JP16，GBK 按列回退。半角曲名仅在笔画放得下时步进 8 px，否则 16 px 防叠字 |
 | **`MEDIA_SRC_MAX`** | 源图尺寸上限（8000）：PNG/JPEG/BMP 超限直接拒绝，不先分配再判断 |
-| **宿主模拟器（box3_sim）** | 在 PC 上跑真机 UI 代码：`simulator/host/*` 换掉板级驱动，`sim_vfs` 假造 SD 卡 |
 | **CD 播放器页** | Audio 页 2026-10-07 的旧观感（唱片 + 传输键 + 滑杆）。2026-10-08 被 v4 精简页取代，2026-10-11 起 `assets/vinyl/*` 与相关 stub 符号已从仓库删除 |
 
 ## 文件角色
@@ -33,20 +32,18 @@
 | `main/` | 入口：初始化 board / media / ui，起 UI 刷新定时器 |
 | `assets/` | 图像素材（`*.rgb565` 经 `EMBED_FILES` 进 flash）与 `LICENSING*.md` |
 | `docs/` | 中文分册 8 份；`docs/en/` 英文对照 8 份；`docs/images/` README 截图 |
-| `simulator/` | 宿主模拟器：源码入库，编译产物与虚拟 SD 卡由 `simulator/.gitignore` 挡住 |
 | `sdcard/` | 卡上目录模板（字库等） |
 | `partitions.csv`、`sdkconfig.defaults` | 分区表（`factory` 4 MB）与默认配置 |
 | `.artifacts/`（**工作区级，不入库**） | 构建/串口日志、探针脚本、评估报告，在仓库之外 |
 
 ## 关键命令
 
-- 环境变量：`IDF_PATH`、`IDF_TOOLS_PATH`、`IDF_PYTHON_ENV_PATH`（先设 `IDF_PYTHON_ENV_PATH` 再跑 `export.ps1`）；模拟器 MSVC 路径可用 `BX3_VCVARS` 覆盖
+- 环境变量：`IDF_PATH`、`IDF_TOOLS_PATH`、`IDF_PYTHON_ENV_PATH`（先设 `IDF_PYTHON_ENV_PATH` 再跑 `export.ps1`）
 - 构建：`idf.py build`
 - 门禁（verify）：`idf.py build` → 期望 `Project build complete`，且应用大小不超过 `factory` 分区；本次构建尺寸见 `STATE.md`
 - 烧录：`esptool --chip esp32s3 -p <PORT> -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0x10000 build/box3_template.bin`
 - 抓启动日志：先 `dtr=False`（否则芯片被按在复位/下载态），再脉冲 `rts` 复位，然后按 115200 读
-- 命令回归（Windows）：`python tests/run_media_command_tests.py`（九组 FIFO 契约 + 七个真实宿主媒体场景；需 MSVC 与工程 LVGL 头文件）
-- 模拟器：`simulator/build_sim.bat`（Windows）/ `simulator/build_sim.sh`（Linux）；素材自检 `python simulator/gen_assets.py --check`
+- 回归：见 `tests/README.md`；FIFO 核心可独立运行，旧 Windows 集成测试依赖已删除的模拟器，当前树不可运行。
 - 素材重生成：`assets/icons/make_icons.py`（`assets/vinyl/make_vinyl.py` 已于 2026-10-11 删除，需要时从 git 历史 `5d12be6` 取回）
 
 ## 决策索引（只留指针，不写摘要）

@@ -60,7 +60,6 @@ Inside the ui component:
 | `ui_camera.c` | Camera |
 | `ui_wifi.c` | Wi-Fi |
 | `ui_plans.c` / `ui_usage.c` | Plans and usage |
-| `ui_settings.c` | Compatibility stub: `ui_create_settings()` calls `ui_create_home()` |
 
 ## Page (feature block) contract
 
@@ -115,7 +114,7 @@ Inside the ui component:
 | 2 | Home | `ui_home.c` |
 | 3 | Gallery (page and view state) | `ui_gallery.c` + `ui_audio.c::ui_refresh_media()` |
 | 4 | Audio (page and audio chain) | `ui_audio.c`, `audio_dec.c`, `audio_out.c` |
-| 5 | Settings (on Home) | the switch and accent in `ui_home.c`; `ui_settings.c` forwards to Home |
+| 5 | Settings (Home) | `ui_home.c`; `PAGE_SETTINGS` → `ui_create_home()` (`ui_state.c`) |
 | 10 | Camera | `components/camera/`, `ui_camera.c`, `capture.c` |
 | 11 | Wi-Fi provisioning | `components/wifi/`, `ui_wifi.c` |
 | 12 | Usage | `components/plan_monitor/`, `ui_plans.c`, `ui_usage.c` |

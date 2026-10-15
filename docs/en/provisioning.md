@@ -66,3 +66,9 @@ lwIP (BSD-3-Clause) and the Nayuki QR Code generator bundled in LVGL `lv_qrcode`
 
 ## 12. Verification status
 On 2026-10-14 the current firmware was flashed on COM11: the phone portal can store an OpenCode Go key, and the hotspot does not close immediately after STA connects. Captive-portal screenshots per OS are still missing.
+
+## Credentials at rest
+
+The default `sdkconfig.defaults` enables neither NVS nor flash encryption, and `partitions.csv` has no NVS key partition. Wi-Fi SSID/password are stored as plaintext in `box3_wifi` (`ssid`/`pass`); the OpenCode Go API key is plaintext in `box3_pm` (`k_opencode_go`). Anyone able to read device flash may extract them. The defaults assume trusted physical custody. Portal tokens, masked UI values and RAM zeroing do not protect stored credentials.
+
+Deployments requiring protection against physical reads must configure ESP-IDF 5.5.5 NVS/flash encryption, key protection, partitions and provisioning, then validate credential migration, reboot reads and upgrade/recovery. This change does not enable encryption, alter partitions or burn eFuses; device-bound obfuscation is not a substitute. Revoke the API key and change the Wi-Fi password after device loss. Forget/Clear logically deletes credentials but does not guarantee erasure of historical flash pages.

@@ -150,8 +150,7 @@ static void refresh_title(void)
     int height = 0;
     int id = 0;
     if (!ui_audio_title_buf || !ui_audio_title_mask ||
-        !media_audio_title_copy(ui_audio_title_buf, UI_TITLE_BUF_W, UI_AUDIO_TITLE_BUF_H, &width, &height, &id)) return;
-    if (id == ui_audio_shown_title) return;
+        !media_audio_title_copy(ui_audio_shown_title, ui_audio_title_buf, UI_TITLE_BUF_W, UI_AUDIO_TITLE_BUF_H, &width, &height, &id)) return;
     if (width < 1 || height < 1 || width > UI_TITLE_BUF_W || height > UI_AUDIO_TITLE_BUF_H) return;
     /* Audio ink is RGB565 0. TITLE_BG and anything else stay transparent. */
     const int pixels = width * height;

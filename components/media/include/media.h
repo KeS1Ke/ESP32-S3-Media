@@ -27,12 +27,13 @@ void media_audio_info(media_audio_info_t *out);
 /* Copy the published track title into a buffer the caller owns. The media task
    keeps drawing that line (a long name scrolls), so binding its buffers directly
    would let the panel fetch pixels that are being overwritten. The copy runs
-   under the same short lock the media task commits under, so the pixels, their
+   under the same lock the media task commits under, so the pixels, their
    box and the id always belong together. Returns false when nothing usable is
-   published or when the published box does not fit the caller's buffer, before
-   touching it. On success *out_w / *out_h / *out_id describe the pixels copied:
+   published, when last_id matches the published id, or when the published box
+   does not fit the caller's buffer, before touching it or the output parameters. Use last_id = -1 to force the first copy.
+   On success *out_w / *out_h / *out_id describe the pixels copied:
    the box the draw used, never a request that has not been rendered yet. */
-bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
+bool media_audio_title_copy(int last_id, uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
 void media_audio_toggle(void);
 void media_audio_next(void);
 void media_audio_prev(void);
