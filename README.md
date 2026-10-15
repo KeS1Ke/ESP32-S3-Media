@@ -82,3 +82,7 @@ Two things are outside that grant and are documented separately in
 ## Offline voice control
 
 Home → Voice control enables four local Mandarin playback commands. Defaults off; see [setup, model flashing and validation limits](docs/en/voice-control.md).
+
+## Phone control over Wi-Fi
+
+Enable Home → Phone control, open the displayed HTTP address on your phone and enter the six-digit code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
