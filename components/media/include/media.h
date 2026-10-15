@@ -34,6 +34,11 @@ void media_audio_info(media_audio_info_t *out);
    On success *out_w / *out_h / *out_id describe the pixels copied:
    the box the draw used, never a request that has not been rendered yet. */
 bool media_audio_title_copy(int last_id, uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
+/* Explicit idempotent actions are evaluated by the media task, not from a
+   potentially stale UI/recognizer state snapshot. Explicit play permits background
+   playback; pause or a physical toggle clears that override. false means not queued. */
+typedef enum { MEDIA_AUDIO_PLAY, MEDIA_AUDIO_PAUSE, MEDIA_AUDIO_NEXT, MEDIA_AUDIO_PREV } media_audio_action_t;
+bool media_audio_control(media_audio_action_t action);
 void media_audio_toggle(void);
 void media_audio_next(void);
 void media_audio_prev(void);
@@ -47,7 +52,7 @@ void media_title_area(int width, int height);
 /* Whether the Audio page is on screen. The media task only advances the marquee
    while it is, and a song that is playing pauses once the page leaves. An
    off-screen title must not keep repainting a buffer nobody reads, and the
-   speaker must not keep going after the user has left. Opening the page
+   speaker pauses on leaving unless explicit voice/remote play enabled background playback. Opening the page
    repaints the title from the start; playback stays paused until K0. */
 void media_audio_visible(bool visible);
 

@@ -8,7 +8,7 @@ This page folds the "device basic information" from the component datasheets und
 
 **In use (part of the boot chain)**: ESP32-S3R8 (U5, bare-die main controller), BY25Q128ES (U6, off-chip flash), ST7789VW with panel TFT024B579-B0, CHSC5432 with touch module TP-024BT462-B0, AW9523BTQR (U12), SC7A20HTR (U11), ES8311 (U9), NS4150B (U10), XHXDZ-2015 speaker, microSD socket J2.
 
-**Not in the boot chain (no code at all in the firmware)**: ES7210 (U8), PT0805/A8 (Q4), SGM3157 (U7), CA-C03 (AE1, used in hardware but has no registers). The ESP32-S3-WROOM-1 module is not used on this board and serves only as a selection reference.
+**Not in the boot chain (no code at all in the firmware)**: PT0805/A8 (Q4), SGM3157 (U7), CA-C03 (AE1, used in hardware but has no registers). The ESP32-S3-WROOM-1 module is not used on this board and serves only as a selection reference. The ES7210 (U8) is now wired in by `components/voice_control`; see below and its own section.
 
 This page has no on-hardware conclusions: everything here is the result of checking datasheets against code. Where it says "derived", "inferred" or "suspicious extraction", do not treat it as a conclusion before re-checking the source or the schematic sheet.
 
@@ -25,7 +25,7 @@ This page has no on-hardware conclusions: everything here is the result of check
 | IO expander | AW9523BTQR, Awinic | 16-way GPIO/LED, handles reset and the individual enables | I²C 0x59 | VCC 2.4~5.5 V; on board VDD_3V3 | `board_io.c`, `audio_out.c` | In use |
 | Accelerometer | SC7A20HTR, Silan | Three-axis accelerometer, determines the gravity vector | I²C 0x19 | VDD 1.71~3.6 V (the 3.3 V domain on board) | `board_accel.c` | In use |
 | codec | ES8311, Everest | Mono codec (DAC playback) | I²C 0x18; I²S slave | DVDD/PVDD 1.6~3.6 V, AVDD 1.7~3.6 V; on board AVDD = VDDA_3V3 (gated by P1_5) | `audio_out.c` | In use |
-| Microphone ADC | ES7210, Everest | Four-channel ADC | I²C 0x40; I²S/TDM | 1.6~3.6 V; on board the analogue supply is shared with VDDA_3V3 | none | Not enabled |
+| Microphone ADC | ES7210, Everest | Four-channel ADC | I²C 0x40; I²S/TDM | 1.6~3.6 V; on board the analogue supply is shared with VDDA_3V3 | none | Wired in (voice_control, off at boot) |
 | Power amplifier | NS4150B, NSIWAY | 3.0 W mono class-D amplifier | No digital interface; CTRL = AW9523 P0_5 | Datasheet figure 3.0~5.0 V; the on-board source is to be verified | `audio_out.c` | In use |
 | Speaker | XHXDZ-2015, Xinghuaxin | 8 Ω / 0.8 W rated speaker | LS+/LS- | Passive | `audio_out.c` (volume) | In use |
 | Analogue switch | SGM3157, SG Micro | Single-channel ADC two-to-one select (not in the audio path) | IN = AW9523 P0_4; COM → GPIO1 | V+ 1.8~5.5 V; on board VDD_3V3 | none | Not enabled |
@@ -186,7 +186,7 @@ This page has no on-hardware conclusions: everything here is the result of check
 #### Sources
 `ES8311.pdf` (page numbers above); `components/media/src/audio_out.c`, `media_internal.h`; `BOX3.txt` p.2, p.7.
 
-### ES7210 (four-channel ADC, not enabled)
+### ES7210 (four-channel ADC, wired in by voice_control)
 #### Basic information
 - Part number ES7210, Everest; package QFN-32 (4×4 mm), temperature range −40~+85 ℃; "High Performance Four Channels Audio ADC" aimed at microphone arrays; SNR 102 dB, THD+N −85 dB, 24 bit. The sample-rate figures disagree: the specification says 8~100 kHz and the UG says 8 to 200 kHz (**differing documents / suspicious extraction**). (ES7210 specification p.1; ES7210 UG p.3)
 #### Bus and address
@@ -199,7 +199,7 @@ This page has no on-hardware conclusions: everything here is the result of check
 - The soft reset is in **register 0x00** (default 0x32): with the reset bit at 1 the device goes into standby, and normal mode requires clearing it to 0, otherwise the device stays locked in reset and cannot be controlled over I²C. Key bits: `MS_MODE` = 0x08 bit0, `SPEED_MODE` = 0x08 bit1, BCLK inversion = 0x08 bit3; format register 0x11 = [7:5] word length (011 = 16 bit), [4] polarity, [1:0] protocol (00 = I2S); PGA gain = bits[3:0] of 0x43~0x46 (0~+37.5 dB, 3 dB/step, the per-step table was not extracted from the figures), bit4 = enable differential input; MICBIAS power-down bits = 0x4B bit6 / 0x4C bit6. (ES7210 UG p.10, p.12, p.13~p.23)
 - UG §5.1 gives an initialisation sequence that can be copied directly (titled "TDMIN-IIS 30DB"), and its self-consistency can be cross-checked against the datasheet: `0x43~0x46 = 0x1A` (differential input + 30 dB) agrees with the title, and `0x11 = 0x60` = 16 bit / I2S agrees with the bit definitions; §5.5 gives the standby sequence. The document is internally inconsistent: §5 describes `M_SCLK_DIV` as "Bit[6:0] of register 0x02", but bit7/bit6 of 0x02 are already taken by `DLL_BYPASS`/`CLKDBL_VALID`, and according to the Register Map it should be Bit[6:0] of 0x03 (**suspicious extraction / document typo**; 0x03 is the more self-consistent reading). (ES7210 UG p.15~p.16 vs p.10, p.31, p.32)
 #### Correspondence with the firmware
-- There is **no ES7210 code at all in the firmware**: searching the firmware sources (`components/`, `main/`) for `ES7210` returns nothing; `README.md`, `README.zh-CN.md` and this document mention it only to record that it is not wired in. The I²S channel only creates the transmit direction (`i2s_new_channel(&channel, &tx, NULL)`), with no recording path. If recording is added later, that 50 ms cold reset must be a shared initialisation precondition for both the ES8311 and the ES7210.
+- The ES7210 code lives in `components/voice_control` and `components/media/src/audio_input.c`: I2S0 now allocates both directions (`i2s_new_channel(&channel, &tx, &rx)`, `audio_out.c:366`), RX stays disabled by default, and the ADC is configured and capture started only when the user switches voice control on. The voice path does not re-run that 50 ms cold reset: `codec_power_cycle()` still runs once during speaker init and the voice module deliberately leaves the shared VDDA rail alone.
 #### Sources
 `C365743_ADC-DAC-专用型_ES7210_规格书_WJ69534` (abbreviated ES7210 specification); `ES7210 user Guide` (abbreviated ES7210 UG); `components/media/src/audio_out.c`; `BOX3.txt` p.2, p.7, p.13.
 

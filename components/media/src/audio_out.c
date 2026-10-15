@@ -1,4 +1,5 @@
 #include "media_internal.h"
+#include "audio_input_internal.h"
 
 #include <string.h>
 
@@ -28,6 +29,7 @@ static i2c_master_dev_handle_t codec;
 static i2c_master_dev_handle_t expander;
 static i2c_master_bus_handle_t i2c_bus;
 static i2s_chan_handle_t tx;
+static i2s_chan_handle_t rx;
 static bool ready;
 static int16_t last_l;
 static int16_t last_r;
@@ -329,6 +331,12 @@ static bool es8311_init_44100(void)
 
 static void i2s_release(void)
 {
+    if (rx) {
+        /* RX has not been published yet on any bring-up failure. */
+        i2s_channel_disable(rx);
+        if (i2s_del_channel(rx) != ESP_OK) return;
+        rx = NULL;
+    }
     if (!tx) return;
     // i2s_del_channel() rejects a running channel, so stop it best-effort first.
     i2s_channel_disable(tx);
@@ -347,15 +355,15 @@ static bool i2s_start(void)
        try to drop it again first: i2s_new_channel() would overwrite the pointer
        and leak the old channel. If it still cannot be deleted, fail the retry
        instead of building a second channel. */
-    if (tx) {
+    if (tx || rx) {
         i2s_release();
-        if (tx) return false;
+        if (tx || rx) return false;
     }
     i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     channel.dma_desc_num = 8;
     channel.dma_frame_num = 512;
     channel.auto_clear = true;
-    if (i2s_new_channel(&channel, &tx, NULL) != ESP_OK) return false;
+    if (i2s_new_channel(&channel, &tx, &rx) != ESP_OK) return false;
     i2s_std_config_t standard = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MEDIA_OUT_HZ),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
@@ -364,7 +372,7 @@ static bool i2s_start(void)
             .bclk = I2S_BCLK,
             .ws = I2S_WS,
             .dout = I2S_DOUT,
-            .din = I2S_GPIO_UNUSED,
+            .din = GPIO_NUM_41,
             .invert_flags = {0},
         },
     };
@@ -373,6 +381,11 @@ static bool i2s_start(void)
         i2s_release();
         return false;
     }
+    if (i2s_channel_init_std_mode(rx, &standard) != ESP_OK) {
+        i2s_release();
+        return false;
+    }
+    /* RX stays disabled until the user enables Voice control. */
     if (i2s_channel_enable(tx) != ESP_OK) {
         i2s_release();
         return false;
@@ -497,6 +510,7 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         }
     }
     ready = true;
+    audio_input_attach(rx);
     /* The sentinel starts counting with the first real feed of the session. */
     dma_model_restart();
     int16_t silence[128] = {0};

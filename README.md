@@ -51,7 +51,7 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). The ES7210 microphone is still not in the firmware. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi and the plan monitor, on top of the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). ES7210 microphone input is available through the opt-in offline voice-control module; it is off by default. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi and the plan monitor, on top of the display, touch, accelerometer, SD card and speaker.
 
 ## Build and flash
 
@@ -78,3 +78,7 @@ Two things are outside that grant and are documented separately in
 - the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, and the
   menu icons come from Apache-2.0 Material Symbols. The Audio page carries no bitmap artwork (v4 page);
   the vinyl disc and transport glyphs of the old CD-player page were deleted on 2026-10-11.
+
+## Offline voice control
+
+Home → Voice control enables four local Mandarin playback commands. Defaults off; see [setup, model flashing and validation limits](docs/en/voice-control.md).

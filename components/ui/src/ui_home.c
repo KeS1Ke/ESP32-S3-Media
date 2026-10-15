@@ -1,4 +1,5 @@
 #include "ui_priv.h"
+#include "voice_control.h"
 
 #include <stdio.h>
 
@@ -7,6 +8,8 @@
 #include "esp_timer.h"
 
 static const char *TAG = "box3_menu";
+static lv_obj_t *voice_switch;
+static lv_obj_t *voice_label;
 
 static const char *orientation_name(void)
 {
@@ -25,6 +28,13 @@ static void home_refresh(lv_timer_t *timer)
     if (ui_page != PAGE_HOME) return;
     for (int i = 0; i < 4; ++i) {
         if (!ui_home_labels[i]) return;
+    }
+    voice_status_t voice;
+    voice_control_status(&voice);
+    if (voice_label) ui_set_text(voice_label, voice_control_state_text(voice.state));
+    if (voice_switch) {
+        if (voice.enabled) lv_obj_add_state(voice_switch, LV_STATE_CHECKED);
+        else lv_obj_remove_state(voice_switch, LV_STATE_CHECKED);
     }
     char text[4][48];
     const uint64_t uptime = (uint64_t)esp_timer_get_time() / 1000000ULL;
@@ -72,6 +82,16 @@ static void style_switch(lv_obj_t *sw)
     lv_obj_set_style_pad_all(sw, -4, LV_PART_KNOB);
 }
 
+static void voice_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+    bool enabled = lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    if (voice_control_enable(enabled) != ESP_OK) {
+        lv_obj_remove_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    }
+    home_refresh(NULL);
+}
+
 static void wifi_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
@@ -85,6 +105,8 @@ void ui_create_home(void)
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
+    voice_switch = NULL;
+    voice_label = NULL;
     ui_page_header("Home");
 
     const int margin = UI_MARGIN;
@@ -199,6 +221,17 @@ void ui_create_home(void)
     lv_obj_t *wifi = ui_button(body, "Wi-Fi >", content_w, 40);
     lv_obj_set_pos(wifi, margin, y);
     lv_obj_add_event_cb(wifi, wifi_event, LV_EVENT_CLICKED, NULL);
+    y += 44;
+
+    lv_obj_t *voice_title = ui_label(body, "Voice control", 14, UI_TEXT);
+    lv_obj_set_pos(voice_title, margin, y);
+    voice_label = ui_label(body, "Mic off", 14, UI_TEXT_MUTED);
+    lv_obj_set_pos(voice_label, margin, y + 18);
+    voice_switch = lv_switch_create(body);
+    lv_obj_set_size(voice_switch, 48, 26);
+    lv_obj_align(voice_switch, LV_ALIGN_TOP_RIGHT, -margin, y + 6);
+    style_switch(voice_switch);
+    lv_obj_add_event_cb(voice_switch, voice_event, LV_EVENT_VALUE_CHANGED, NULL);
     y += 44;
 
     /* 3. Device info at the bottom of the content */
