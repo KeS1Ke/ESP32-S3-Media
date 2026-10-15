@@ -2,15 +2,38 @@
 #include "audio_input_internal.h"
 #include "board.h"
 #include "es7210_adc.h"
+
 #include <string.h>
+
+#include "driver/i2c_master.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* ATK_DNESP32S3B3 V1.0 schematic p.5/p.7: GPIO41 ASDOUT, MK1 on MIC1.
    Use the maintained codec driver; I2C register transactions use the same lock
    as touch/camera. The shared VDDA rail is never toggled by this module. */
+static const char *TAG = "box3_audio_in";
+
 static i2s_chan_handle_t rx;
 static i2c_master_dev_handle_t adc_device;
 static const audio_codec_if_t *adc;
 static bool running;
+
+/* Same bound and same recovery audio_out.c uses for the ES8311 on this bus: one
+   NACK used to abort start/stop outright, and a plain retry would keep tripping
+   over the bus state that caused it. The reset clears a held SDA/SCL or a stuck
+   master FSM, so it runs between attempts with the shared lock released. */
+#define ES_I2C_ATTEMPTS 6
+
+static void bus_recover(void)
+{
+    i2c_master_bus_handle_t bus = board_i2c_bus();
+    if (!bus) return;
+    const esp_err_t err = i2c_master_bus_reset(bus);
+    if (err != ESP_OK) ESP_LOGW(TAG, "I2C bus reset failed (%s)", esp_err_to_name(err));
+    vTaskDelay(pdMS_TO_TICKS(2));
+}
 
 static int read_reg(const audio_codec_ctrl_if_t *ctrl, int reg, int reg_len,
                     void *data, int data_len)
@@ -18,10 +41,14 @@ static int read_reg(const audio_codec_ctrl_if_t *ctrl, int reg, int reg_len,
     (void)ctrl;
     if (!adc_device || reg_len != 1 || data_len != 1) return ESP_CODEC_DEV_INVALID_ARG;
     uint8_t address = (uint8_t)reg;
-    board_i2c_lock();
-    esp_err_t err = i2c_master_transmit_receive(adc_device, &address, 1, data, 1, 50);
-    board_i2c_unlock();
-    return err == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_READ_FAIL;
+    for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
+        board_i2c_lock();
+        const esp_err_t err = i2c_master_transmit_receive(adc_device, &address, 1, data, 1, 50);
+        board_i2c_unlock();
+        if (err == ESP_OK) return ESP_CODEC_DEV_OK;
+        if (attempt < ES_I2C_ATTEMPTS) bus_recover();
+    }
+    return ESP_CODEC_DEV_READ_FAIL;
 }
 
 static int write_reg(const audio_codec_ctrl_if_t *ctrl, int reg, int reg_len,
@@ -30,10 +57,14 @@ static int write_reg(const audio_codec_ctrl_if_t *ctrl, int reg, int reg_len,
     (void)ctrl;
     if (!adc_device || reg_len != 1 || data_len != 1) return ESP_CODEC_DEV_INVALID_ARG;
     uint8_t bytes[2] = {(uint8_t)reg, *(uint8_t *)data};
-    board_i2c_lock();
-    esp_err_t err = i2c_master_transmit(adc_device, bytes, sizeof(bytes), 50);
-    board_i2c_unlock();
-    return err == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_WRITE_FAIL;
+    for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
+        board_i2c_lock();
+        const esp_err_t err = i2c_master_transmit(adc_device, bytes, sizeof(bytes), 50);
+        board_i2c_unlock();
+        if (err == ESP_OK) return ESP_CODEC_DEV_OK;
+        if (attempt < ES_I2C_ATTEMPTS) bus_recover();
+    }
+    return ESP_CODEC_DEV_WRITE_FAIL;
 }
 
 static bool ctrl_open(const audio_codec_ctrl_if_t *ctrl_if)
