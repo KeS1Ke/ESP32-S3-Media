@@ -110,7 +110,10 @@ static esp_err_t pair(httpd_req_t *req)
     int64_t now = esp_timer_get_time();
     const char *code = "403 Forbidden", *error = "{\"error\":\"wrong_pin\"}";
     char response[64];
-    if (!status.enabled || !status.running || status.paired) {
+    /* A zero PIN means no session is ready to pair: enable() clears the PIN and
+       token before the worker has swapped the listener, so an all-zero body must
+       never compare equal to the stored code. */
+    if (!status.enabled || !status.running || status.paired || status.pin[0] == 0) {
         code = "409 Conflict"; error = "{\"error\":\"restart_remote_on_device\"}";
     } else if (locked_until > now) {
         code = "429 Too Many Requests"; error = "{\"error\":\"retry_after_60_seconds\"}";
@@ -277,6 +280,10 @@ esp_err_t remote_control_enable(bool enabled)
     if (enabled != status.enabled) {
         ++generation;
         status.enabled = enabled;
+        /* `running` describes the current session's listener only. Clear it here:
+           the PIN and token are wiped below, but the previous httpd was still up
+           until the worker stops it, and that window must not look authorized. */
+        status.running = false;
         status.paired = false;
         status.error = ESP_OK;
         memset(token, 0, sizeof(token));
