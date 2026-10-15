@@ -4,7 +4,7 @@
 
 Enable **Voice control** on Home and wait for **Listening**. Say the Mandarin commands 播放 (play), 暂停 (pause), 下一首 (next) or 上一首 (previous), without a wake word. The switch defaults off after every boot and is not persisted. Listening continues outside Home until disabled. Recognition runs locally; raw audio is neither uploaded nor saved to the SD card.
 
-Play/pause are explicit, idempotent FIFO commands: repeating pause never resumes playback. Next/previous preserve the physical-key behavior (continue playing if playing, otherwise select a track). Commands are executed by the media task; an accepted request means queued, not completed. Existing Audio-page exit behavior is retained. Missing SD/audio readiness and a full queue do not accumulate commands for later card insertion.
+Play/pause are explicit, idempotent FIFO commands: repeating pause never resumes playback. Next/previous preserve the physical-key behavior (continue playing if playing, otherwise select a track). Commands are executed by the media task; an accepted request means queued, not completed. Explicit voice/remote play permits background playback outside Audio. Explicit pause or a physical-key toggle clears that permission; physical-key playback remains page-bound. Missing SD/audio readiness and a full queue do not accumulate commands for later card insertion.
 
 ## Implementation
 

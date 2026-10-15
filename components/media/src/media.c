@@ -64,6 +64,8 @@ static volatile int volume_percent = 25;
    stores the target value and raises this flag for the media task to apply. */
 static volatile int volume_dirty;
 static int audio_state;
+/* Explicit voice/remote play may continue outside the Audio page. Media-task owned. */
+static bool audio_background;
 static int audio_index;
 static audio_file_t *audio;
 /* A jump (open_audio_index(flush=true)) only arms the drop; audio_slice() consumes it
@@ -522,11 +524,12 @@ static bool open_audio_index(int index, bool flush)
 static void audio_slice(void)
 {
     if (audio_state != 1) return;
-    /* The page owns the speaker. Leaving it is the same pause as K0: the DAC
+    /* Physical-key playback remains page-bound; explicit external play can
+       continue in the background. Leaving the page otherwise pauses the DAC
        stops, the file and position stay, and the next K0 on this page resumes.
        Checked before any pull, so a toggle that lands after the page is already
        gone does not write a slice. */
-    if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
+    if (!audio_background && !__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
         set_audio_state(2);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
@@ -659,6 +662,8 @@ static void take_audio_cmd(int cmd)
         if (!was_playing) snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
     }
+    if (cmd == 4) audio_background = true;
+    else if (cmd == 5 || cmd == 1) audio_background = false;
     if ((cmd == 4 && audio_state == 1) || (cmd == 5 && audio_state != 1)) return;
     if (audio_state == 1) {
         set_audio_state(2);
