@@ -25,3 +25,9 @@ The body is received under the same finite deadline as `/connect`: 5 s cumulativ
 The component depends on mbedtls; there is no separate esp_crt_bundle component.
 
 On 2026-10-14 a board on COM11 stored a key and the usage request returned Rolling / Weekly / Monthly readings. The host simulator is no longer in this tree. Older simulator pass counts below are historical and do not describe the current tree. They were: ESP-IDF 5.5.5 build, test_plan_monitor.py 9 PASS / 0 FAIL, camera harness 12 PASS, Wi-Fi harness 15 PASS / 0 FAIL / 1 SKIP (QR pixels). This documentation update did not re-run those harnesses.
+
+## Credentials at rest
+
+The default `sdkconfig.defaults` enables neither NVS nor flash encryption, and `partitions.csv` has no NVS key partition. Wi-Fi SSID/password are stored as plaintext in `box3_wifi` (`ssid`/`pass`); the OpenCode Go API key is plaintext in `box3_pm` (`k_opencode_go`). Anyone able to read device flash may extract them. The defaults assume trusted physical custody. Portal tokens, masked UI values and RAM zeroing do not protect stored credentials.
+
+Deployments requiring protection against physical reads must configure ESP-IDF 5.5.5 NVS/flash encryption, key protection, partitions and provisioning, then validate credential migration, reboot reads and upgrade/recovery. This change does not enable encryption, alter partitions or burn eFuses; device-bound obfuscation is not a substitute. Revoke the API key and change the Wi-Fi password after device loss. Forget/Clear logically deletes credentials but does not guarantee erasure of historical flash pages.

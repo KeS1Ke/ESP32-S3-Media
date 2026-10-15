@@ -361,10 +361,26 @@ static bool gbk_read(uint8_t high, uint8_t low, uint8_t *glyph)
     return fread(glyph, 1, 32, gbk_font) == 32;
 }
 
+/* Card GBK16 is column-major: two bytes per column, top pixel in the MSB.
+   All text paths use the row-major MSB-left bitmap expected by draw_bits16. */
+static void gbk_columns_to_rows(const uint8_t *src, uint8_t *dst)
+{
+    memset(dst, 0, 32);
+    for (int col = 0; col < 16; ++col) {
+        uint8_t top = src[col * 2];
+        uint8_t bot = src[col * 2 + 1];
+        for (int i = 0; i < 8; ++i) {
+            if (top & (uint8_t)(0x80u >> i)) dst[i * 2 + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7));
+            if (bot & (uint8_t)(0x80u >> i)) dst[(i + 8) * 2 + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7));
+        }
+    }
+}
+
 static bool draw_gbk(uint16_t *dst, int width, int height, int x, int y, uint8_t high, uint8_t low, uint16_t color)
 {
-    uint8_t glyph[32];
-    if (!gbk_read(high, low, glyph)) return false;
+    uint8_t raw[32], glyph[32];
+    if (!gbk_read(high, low, raw)) return false;
+    gbk_columns_to_rows(raw, glyph);
     draw_bits16(dst, width, height, x, y, glyph, color);
     return true;
 }
@@ -624,22 +640,6 @@ struct title_line {
     int width;
     title_cell_t cells[];
 };
-
-/* Card GBK16 is column-major: two bytes per column, top pixel in the MSB.
-   Audio titles store the same row-major MSB-left bitmap draw_bits16 already
-   uses. Gallery draw_gbk() is unchanged. */
-static void gbk_columns_to_rows(const uint8_t *src, uint8_t *dst)
-{
-    memset(dst, 0, 32);
-    for (int col = 0; col < 16; ++col) {
-        uint8_t top = src[col * 2];
-        uint8_t bot = src[col * 2 + 1];
-        for (int i = 0; i < 8; ++i) {
-            if (top & (uint8_t)(0x80u >> i)) dst[i * 2 + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7));
-            if (bot & (uint8_t)(0x80u >> i)) dst[(i + 8) * 2 + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7));
-        }
-    }
-}
 
 static int bitmap_ink_columns(const uint8_t *glyph)
 {

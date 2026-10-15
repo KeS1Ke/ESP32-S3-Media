@@ -1350,7 +1350,7 @@ void media_audio_info(media_audio_info_t *out)
     snprintf(out->detail, sizeof(out->detail), "%s", audio_detail);
 }
 
-bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
+bool media_audio_title_copy(int last_id, uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
 {
     if (!dst || !audio_title[0] || !audio_title[1]) return false;
     /* The media task commits pixels, box and id as one step under title_mux, and
@@ -1362,6 +1362,10 @@ bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *ou
        have mutated the destination with a torn frame before noticing. */
     bool ok = false;
     portENTER_CRITICAL(&title_mux);
+    if (audio_title_id == last_id) {
+        portEXIT_CRITICAL(&title_mux);
+        return false;
+    }
     const int front = audio_title_front;
     const int width = audio_title_front_w;
     const int height = TEXT_TITLE_LINE_H;

@@ -198,14 +198,14 @@ Established code facts (a starting point for troubleshooting):
 
 To be confirmed (only needed if the symptom persists): which page, which script (Chinese / Japanese / English), and what font was expected. The two established causes above — no `GBK16.FON` on the card, and the lookup order "non-ASCII: GBK first, JP16 second" — can each be ruled in or out directly without further information.
 
-### Japanese font direction and size wrong — direction ruled out / "size" holds and was not changed
+### Japanese font direction and size wrong — direction ruled out / size fixed
 
 Symptom: the direction and size of the rendered Japanese bitmap glyphs are wrong.
 
 Established code facts:
 
 - **Direction: settled on hardware (2026-09-27); the current implementation is correct and needs no change.** `draw_bits16()` takes bits with 2 bytes per row, high byte first (`bits = (glyph[row*2] << 8) | glyph[row*2+1]`, then `bits & (0x8000U >> col)`); parsing `JP16.BIN` and comparing against MS Gothic 16px reference glyphs, the **one-sided-stroke** glyphs `引`, `リ`, `レ` and `保` are all correct, confirming the file is high-byte-first (MSB on the left). **Do not change the bit order to `1U << col` (that would mirror every CJK glyph).** To judge bit order you must pick glyphs that are asymmetric left-to-right; a symmetric character such as `日` cannot decide it; and you need a reference font for the comparison, since comparing the two bit orders against each other proves nothing.
-- **Size**: `glyph_width()` returns 16 for any non-ASCII, so **half-width katakana (U+FF61–U+FF9F) is treated as 16 px full-width** where it should be 8 px wide; it comes out too large with too much spacing. Also, JP16 only includes 61 of the 63 half-width katakana (missing `ﾞ` and `ﾟ`, for which the full-width `゛` and `゜` are substituted).
+- **Size: fixed.** The old implementation treated half-width katakana (U+FF61–U+FF9F) as 16 px full-width, so it came out too large with too much spacing; `glyph_width()` now returns 8 for that range (`text_draw.c:401-405`) and both body-text wrapping and the track-title steps follow. JP16 still only includes 61 of the 63 half-width katakana (missing `ﾞ` and `ﾟ`), which `jp_alias()` maps to the full-width `゛` and `゜` (`text_draw.c:390-395`).
 - The 12/8 px steps for track titles are nearest-neighbour downsamples of the 16×16 bitmap glyphs, so dense Chinese characters blur. If "size wrong" means how shrunken track-title characters look, this is the root cause, and the only real fix is to add a separate small-size CJK bitmap glyph set.
 
 To be confirmed (only needed if the symptom persists): "direction" — bit-order mirroring is ruled out; if it still looks wrong on hardware, please provide a screenshot as evidence (look especially at whether it looks like "Japanese kanji drawn with Chinese glyphs" or at differences in how it mixes with ASCII); and whether "size" means inconsistent with ASCII or blurry after shrinking.

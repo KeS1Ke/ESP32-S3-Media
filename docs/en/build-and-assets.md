@@ -83,8 +83,7 @@ script's `TILES` table. The menu draws home, gallery, audio, camera and plans. T
 
 The 56×56 tile sits centred in a 66×66 canvas, and the 5 px left around it is where the drop shadow goes. On the firmware side the button is therefore
 a pure touch area — no background, outline or shadow is drawn, and the tile on screen is itself the button (`ui_menu.c`). To change an icon, replace
-`source/*.png` and run the script again; the edge length is recorded in `UI_ICON_EDGE` in `components/ui/src/ui_priv.h`, and the simulator's
-`simulator/gen_assets.py` reads the same bitmaps, so rebuild both after a change.
+`source/*.png` and run the script again; the edge length is recorded in `UI_ICON_EDGE` in `components/ui/src/ui_priv.h`; rebuild the firmware after a change.
 
 The full attribution and licence text is in [assets/LICENSING.md](../../assets/LICENSING.md).
 
@@ -94,7 +93,7 @@ The full attribution and licence text is in [assets/LICENSING.md](../../assets/L
 
 To bring the CD-player look back, the script and the bitmaps can be recovered from git history: `git show 5d12be6:assets/vinyl/make_vinyl.py`, `git show 5d12be6:assets/vinyl/disc-132.rgb565a8`, and so on.
 
-The simulator does not mirror those bitmaps any more either: `simulator/gen_assets.py` now has 11 `PAIRS` (`jp16_bin` + the two `menu-bg` + the two `school` + the six icons), and the stale generated `simulator/host_assets.c` is not in the repository.
+The host simulator was removed in `8a9f1cb`; its asset generator and build commands are available only in git history.
 
 ## Datasheets
 
