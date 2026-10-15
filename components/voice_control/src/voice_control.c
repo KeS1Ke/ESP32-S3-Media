@@ -55,6 +55,28 @@ static bool dispatch(uint32_t session, int id)
     return accepted;
 }
 
+/* Only the worker touches the ADC. A failed shutdown invalidates every
+   requested session so neither a stale result nor a rapid on/off hides it. */
+static esp_err_t stop_input(void)
+{
+    esp_err_t err = audio_input_stop();
+    if (err != ESP_OK) {
+        xSemaphoreTake(lock, portMAX_DELAY);
+        ++generation;
+        status.enabled = false;
+        status.state = VOICE_ERROR;
+        status.error = err;
+        xSemaphoreGive(lock);
+    }
+    return err;
+}
+
+static void finish_stop(uint32_t session)
+{
+    esp_err_t err = stop_input();
+    if (err == ESP_OK) publish(session, VOICE_OFF, ESP_OK);
+}
+
 static esp_err_t listen(uint32_t session)
 {
     esp_err_t err = ESP_FAIL;
@@ -141,18 +163,8 @@ static esp_err_t listen(uint32_t session)
     if (!current(session)) err = ESP_OK;
 done:
     {
-        esp_err_t stop = audio_input_stop();
-        if (stop != ESP_OK) {
-            err = stop;
-            /* A failed shutdown must never be reported as Mic off, even when
-               the user already changed the requested session during teardown. */
-            xSemaphoreTake(lock, portMAX_DELAY);
-            ++generation;
-            status.enabled = false;
-            status.state = VOICE_ERROR;
-            status.error = stop;
-            xSemaphoreGive(lock);
-        }
+        esp_err_t stop = stop_input();
+        if (stop != ESP_OK) err = stop;
     }
     free(chunk);
     free(input);
@@ -170,9 +182,13 @@ static void voice_worker(void *arg)
         xSemaphoreTake(lock, portMAX_DELAY);
         uint32_t session = generation;
         bool enabled = status.enabled;
-        if (!enabled && status.state != VOICE_ERROR) status.state = VOICE_OFF;
+        bool stopping = status.state == VOICE_STOPPING;
         xSemaphoreGive(lock);
-        if (!enabled) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); continue; }
+        if (!enabled) {
+            if (stopping) finish_stop(session);
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
         publish(session, VOICE_STARTING, ESP_OK);
         esp_err_t err = listen(session);
         publish(session, err == ESP_OK ? VOICE_OFF : VOICE_ERROR, err);
