@@ -51,12 +51,14 @@ typedef struct { bool enabled; voice_state_t state; int last_command; esp_err_t 
 typedef enum { MEDIA_AUDIO_PLAY, MEDIA_AUDIO_PAUSE, MEDIA_AUDIO_NEXT, MEDIA_AUDIO_PREV } media_audio_action_t;
 static voice_status_t status;
 static uint32_t generation;
+static int stop_result, stop_calls;
+static esp_err_t audio_input_stop(void) { assert(!held); ++stop_calls; return stop_result; }
 static int submitted;
 static media_audio_action_t action;
 static bool queue_ok = true;
 static bool media_audio_control(media_audio_action_t value) { assert(held); if (!queue_ok) return false; action=value; ++submitted; return true; }
 '''
-    for name in ['current', 'publish', 'dispatch', 'voice_control_enable', 'voice_control_status']:
+    for name in ['current', 'publish', 'stop_input', 'finish_stop', 'dispatch', 'voice_control_enable', 'voice_control_status']:
         source += '\n' + function('components/voice_control/src/voice_control.c', name)
     return source + r'''
 int main(void) {
@@ -91,6 +93,23 @@ int main(void) {
     assert(voice_control_enable(true) == ESP_OK);
     assert(generation != second && status.error == ESP_OK);
     assert(dispatch(generation, 1));
+    /* A failed shutdown remains an error until an actual retry succeeds. */
+    voice_control_enable(false);
+    stop_result = 123;
+    finish_stop(generation);
+    assert(stop_calls == 1 && status.state == VOICE_ERROR && status.error == 123);
+    voice_control_enable(false);
+    assert(status.state == VOICE_STOPPING);
+    finish_stop(generation);
+    assert(stop_calls == 2 && status.state == VOICE_ERROR);
+    voice_control_enable(false);
+    stop_result = ESP_OK;
+    finish_stop(generation);
+    assert(stop_calls == 3 && status.state == VOICE_OFF && status.error == ESP_OK);
+    uint32_t stopped = generation;
+    voice_control_enable(true);
+    finish_stop(stopped);
+    assert(status.enabled && status.state == VOICE_STARTING);
     worker = 0;
     assert(voice_control_enable(true) == ESP_ERR_INVALID_STATE);
     assert(!held);
