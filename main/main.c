@@ -3,6 +3,7 @@
 #include "media.h"
 #include "settings_store.h"
 #include "ui.h"
+#include "voice_control.h"
 #include "wifi.h"
 #include "plan_monitor.h"
 
@@ -21,5 +22,6 @@ void app_main(void)
        started only shows up in the serial log. */
     media_start(board_i2c_bus(), board_aw9523());
     if (plan_monitor_start() != ESP_OK) ESP_LOGW(TAG, "plan monitor not started");
+    if (voice_control_init() != ESP_OK) ESP_LOGW(TAG, "voice control unavailable");
     ui_start();
 }

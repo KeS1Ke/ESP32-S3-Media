@@ -33,6 +33,10 @@ void media_audio_info(media_audio_info_t *out);
    touching it. On success *out_w / *out_h / *out_id describe the pixels copied:
    the box the draw used, never a request that has not been rendered yet. */
 bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
+/* Explicit idempotent actions are evaluated by the media task, not from a
+   potentially stale UI/recognizer state snapshot. false means not queued. */
+typedef enum { MEDIA_AUDIO_PLAY, MEDIA_AUDIO_PAUSE, MEDIA_AUDIO_NEXT, MEDIA_AUDIO_PREV } media_audio_action_t;
+bool media_audio_control(media_audio_action_t action);
 void media_audio_toggle(void);
 void media_audio_next(void);
 void media_audio_prev(void);

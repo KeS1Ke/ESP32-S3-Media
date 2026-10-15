@@ -659,6 +659,7 @@ static void take_audio_cmd(int cmd)
         if (!was_playing) snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
     }
+    if ((cmd == 4 && audio_state == 1) || (cmd == 5 && audio_state != 1)) return;
     if (audio_state == 1) {
         set_audio_state(2);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
@@ -814,6 +815,8 @@ static void dispatch_one_command(void)
     if (command.kind == MEDIA_COMMAND_AUDIO_TOGGLE) take_audio_cmd(1);
     else if (command.kind == MEDIA_COMMAND_AUDIO_NEXT) take_audio_cmd(2);
     else if (command.kind == MEDIA_COMMAND_AUDIO_PREV) take_audio_cmd(3);
+    else if (command.kind == MEDIA_COMMAND_AUDIO_PLAY) take_audio_cmd(4);
+    else if (command.kind == MEDIA_COMMAND_AUDIO_PAUSE) take_audio_cmd(5);
     else if (command.kind == MEDIA_COMMAND_VIEW_NEXT) view_cmd = 1;
     else if (command.kind == MEDIA_COMMAND_VIEW_PREV) view_cmd = 2;
     else if (command.kind == MEDIA_COMMAND_VIEW_CYCLE) view_cmd = 3;
@@ -1394,20 +1397,20 @@ static void note_command_dropped(uint32_t dropped)
     if (warn) ESP_LOGW(TAG, "command queue full, dropped %u", (unsigned)dropped);
 }
 
-static void submit_command(media_command_kind_t kind, bool stop_if_video)
+static bool submit_command(media_command_kind_t kind, bool stop_if_video)
 {
     bool rejected = false;
     uint32_t dropped = 0;
     media_command_t command;
 
-    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return;
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return false;
     /* Known absent card: do not queue. A later mount must not replay the press. */
-    if (!media_sd_ready()) return;
+    if (!media_sd_ready()) return false;
     portENTER_CRITICAL(&command_mux);
     /* Audio stays legal outside Gallery. View does not. */
     if (kind >= MEDIA_COMMAND_VIEW_NEXT && view_armed == 0) {
         portEXIT_CRITICAL(&command_mux);
-        return;
+        return false;
     }
     command.kind = kind;
     command.argument = 0;
@@ -1420,6 +1423,18 @@ static void submit_command(media_command_kind_t kind, bool stop_if_video)
     }
     portEXIT_CRITICAL(&command_mux);
     if (rejected) note_command_dropped(dropped);
+    return !rejected;
+}
+
+bool media_audio_control(media_audio_action_t action)
+{
+    switch (action) {
+    case MEDIA_AUDIO_PLAY: return submit_command(MEDIA_COMMAND_AUDIO_PLAY, true);
+    case MEDIA_AUDIO_PAUSE: return submit_command(MEDIA_COMMAND_AUDIO_PAUSE, true);
+    case MEDIA_AUDIO_NEXT: return submit_command(MEDIA_COMMAND_AUDIO_NEXT, true);
+    case MEDIA_AUDIO_PREV: return submit_command(MEDIA_COMMAND_AUDIO_PREV, true);
+    }
+    return false;
 }
 
 void media_audio_toggle(void) { submit_command(MEDIA_COMMAND_AUDIO_TOGGLE, true); }

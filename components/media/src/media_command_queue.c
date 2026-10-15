@@ -14,6 +14,8 @@ static bool is_view_command(media_command_kind_t kind)
     case MEDIA_COMMAND_AUDIO_TOGGLE:
     case MEDIA_COMMAND_AUDIO_NEXT:
     case MEDIA_COMMAND_AUDIO_PREV:
+    case MEDIA_COMMAND_AUDIO_PLAY:
+    case MEDIA_COMMAND_AUDIO_PAUSE:
         return false;
     }
     return false;

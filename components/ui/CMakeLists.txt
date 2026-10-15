@@ -2,7 +2,7 @@ idf_component_register(SRCS "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" 
                             "src/ui_gallery.c" "src/ui_audio.c" "src/ui_camera.c" "src/ui_plans.c" "src/ui_usage.c" "src/ui_wifi.c" "src/ui_shell.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
-                       REQUIRES plan_monitor lvgl board media camera wifi settings_store esp_lcd esp_timer esp_psram freertos
+                       REQUIRES voice_control plan_monitor lvgl board media camera wifi settings_store esp_lcd esp_timer esp_psram freertos
                        EMBED_FILES "${CMAKE_SOURCE_DIR}/assets/menu-bg-320x240.rgb565"
                                     "${CMAKE_SOURCE_DIR}/assets/menu-bg-240x320.rgb565"
                                     "${CMAKE_SOURCE_DIR}/assets/school-320x240.rgb565"
