@@ -29,3 +29,7 @@ cc -std=c17 -Wall -Wextra -Werror -Icomponents/media/src tests/test_media_comman
 ## 离线语音模块（不依赖 ESP-IDF）
 
 运行 `python3 tests/run_voice_tests.py`，需要 Python 3 和 C17 编译器（默认 `cc`，可用 `CC` 指定）。覆盖重采样/抗混叠、识别结果门限、模型目录校验、FIFO、实际媒体处理函数及会话边界。临时产物自动清理。没有运行模型推理或真实麦克风，也不替代 ESP 编译与真机验收。
+
+## 手机 Wi-Fi 控制（不依赖 ESP-IDF）
+
+运行 `python3 tests/run_remote_tests.py`，需要 Python 3、C17 编译器与 Node.js。覆盖命令协议、实际 HTTP 守卫/配对/提交函数的宿主桩，以及网页 JavaScript 的 DOM/fetch 桩；不包含真实浏览器排版或 ESP 网络栈测试。

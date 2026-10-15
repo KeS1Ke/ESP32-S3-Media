@@ -1,5 +1,6 @@
 #include "ui_priv.h"
 #include "voice_control.h"
+#include "remote_control.h"
 
 #include <stdio.h>
 
@@ -10,6 +11,8 @@
 static const char *TAG = "box3_menu";
 static lv_obj_t *voice_switch;
 static lv_obj_t *voice_label;
+static lv_obj_t *remote_switch;
+static lv_obj_t *remote_label;
 
 static const char *orientation_name(void)
 {
@@ -35,6 +38,22 @@ static void home_refresh(lv_timer_t *timer)
     if (voice_switch) {
         if (voice.enabled) lv_obj_add_state(voice_switch, LV_STATE_CHECKED);
         else lv_obj_remove_state(voice_switch, LV_STATE_CHECKED);
+    }
+    remote_status_t remote;
+    remote_control_status(&remote);
+    if (remote_label) {
+        char detail[112];
+        if (remote.error != ESP_OK) snprintf(detail, sizeof(detail), "Phone control error");
+        else if (!remote.enabled) snprintf(detail, sizeof(detail), "%s", remote.running ? "Stopping..." : "Remote off");
+        else if (!remote.running) snprintf(detail, sizeof(detail), "Starting...");
+        else if (!remote.address[0]) snprintf(detail, sizeof(detail), "Connect Wi-Fi or start setup hotspot");
+        else snprintf(detail, sizeof(detail), "%s\n%s%s", remote.address,
+                      remote.paired ? "Paired" : "Code: ", remote.paired ? "" : remote.pin);
+        ui_set_text(remote_label, detail);
+    }
+    if (remote_switch) {
+        if (remote.enabled) lv_obj_add_state(remote_switch, LV_STATE_CHECKED);
+        else lv_obj_remove_state(remote_switch, LV_STATE_CHECKED);
     }
     char text[4][48];
     const uint64_t uptime = (uint64_t)esp_timer_get_time() / 1000000ULL;
@@ -92,6 +111,15 @@ static void voice_event(lv_event_t *event)
     home_refresh(NULL);
 }
 
+static void remote_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+    bool enabled = lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    if (remote_control_enable(enabled) != ESP_OK)
+        lv_obj_remove_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    home_refresh(NULL);
+}
+
 static void wifi_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
@@ -107,6 +135,8 @@ void ui_create_home(void)
     }
     voice_switch = NULL;
     voice_label = NULL;
+    remote_switch = NULL;
+    remote_label = NULL;
     ui_page_header("Home");
 
     const int margin = UI_MARGIN;
@@ -233,6 +263,19 @@ void ui_create_home(void)
     style_switch(voice_switch);
     lv_obj_add_event_cb(voice_switch, voice_event, LV_EVENT_VALUE_CHANGED, NULL);
     y += 44;
+
+    lv_obj_t *remote_title = ui_label(body, "Phone control", 14, UI_TEXT);
+    lv_obj_set_pos(remote_title, margin, y + 4);
+    remote_switch = lv_switch_create(body);
+    lv_obj_set_size(remote_switch, 48, 26);
+    lv_obj_align(remote_switch, LV_ALIGN_TOP_RIGHT, -margin, y);
+    style_switch(remote_switch);
+    lv_obj_add_event_cb(remote_switch, remote_event, LV_EVENT_VALUE_CHANGED, NULL);
+    remote_label = ui_label(body, "Remote off", 14, UI_TEXT_MUTED);
+    lv_obj_set_width(remote_label, content_w);
+    lv_label_set_long_mode(remote_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(remote_label, margin, y + 30);
+    y += 94;
 
     /* 3. Device info at the bottom of the content */
     {
