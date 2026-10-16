@@ -217,6 +217,24 @@ static esp_err_t start_server(void)
     return ESP_OK;
 }
 
+/* Publish credentials only for a fully started, still-requested listener. */
+static void server_ready(uint32_t session, esp_err_t err, const char *new_token, const char *pin)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (generation == session && status.enabled) {
+        status.running = err == ESP_OK;
+        status.error = err;
+        if (err == ESP_OK) {
+            memcpy(token, new_token, sizeof(token));
+            memcpy(status.pin, pin, sizeof(status.pin));
+            status.paired = false;
+            bad_pins = 0;
+            locked_until = 0;
+        } else status.enabled = false;
+    }
+    xSemaphoreGive(lock);
+}
+
 static void remote_worker(void *arg)
 {
     (void)arg;
@@ -236,22 +254,12 @@ static void remote_worker(void *arg)
         if (enabled && !server) {
             uint8_t random[16];
             esp_fill_random(random, sizeof(random));
-            xSemaphoreTake(lock, portMAX_DELAY);
-            for (int i = 0; i < 16; ++i) snprintf(token + i * 2, 3, "%02x", random[i]);
-            snprintf(status.pin, sizeof(status.pin), "%06lu", (unsigned long)(esp_random() % 1000000));
-            status.paired = false;
-            bad_pins = 0;
-            locked_until = 0;
-            xSemaphoreGive(lock);
+            char new_token[33], pin[7];
+            for (int i = 0; i < 16; ++i) snprintf(new_token + i * 2, 3, "%02x", random[i]);
+            snprintf(pin, sizeof(pin), "%06lu", (unsigned long)(esp_random() % 1000000));
             esp_err_t err = start_server();
             active_generation = session;
-            xSemaphoreTake(lock, portMAX_DELAY);
-            status.running = err == ESP_OK;
-            if (generation == session && err != ESP_OK) {
-                status.error = err;
-                status.enabled = false;
-            }
-            xSemaphoreGive(lock);
+            server_ready(session, err, new_token, pin);
             /* Recheck a switch change that raced startup, without sleeping. */
             continue;
         }
@@ -277,6 +285,7 @@ esp_err_t remote_control_enable(bool enabled)
     if (enabled != status.enabled) {
         ++generation;
         status.enabled = enabled;
+        status.running = false; /* Revoke the old listener before worker teardown. */
         status.paired = false;
         status.error = ESP_OK;
         memset(token, 0, sizeof(token));

@@ -48,7 +48,7 @@ static void media_audio_set_volume(int v){assert(held);volume=v;}
 static int voice_control_enable(bool v){assert(held);voice=v;return ESP_OK;}
 static int media_camera_capture(void){assert(held);++captures;return accept?ESP_OK:1;}
 '''
-    for name in ['host_allowed','reply','authorized','body_read','pair','command','remote_control_enable']:
+    for name in ['host_allowed','reply','authorized','body_read','pair','command','server_ready','remote_control_enable']:
         source += '\n'+function('components/remote_control/src/remote_control.c',name)
     return source+r'''
 static httpd_req_t request(const char *body){return (httpd_req_t){.host="192.168.43.123:8080",.body=body,.content_len=strlen(body)};}
@@ -79,6 +79,15 @@ int main(void){
     r=request("play");r.auth="Bearer 0123456789abcdef0123456789abcdee";command(&r);assert(!strcmp(r.code,"401 Unauthorized"));
     assert(remote_control_enable(false)==ESP_OK);assert(!status.enabled&&!status.paired&&!token[0]&&!status.pin[0]);
     r=request("play");r.auth=auth;command(&r);assert(!strcmp(r.code,"401 Unauthorized")&&actions==1);
+    uint32_t stale=generation;
+    remote_control_enable(true);
+    assert(!status.running);
+    r=request("000000");r.body="\0\0\0\0\0\0";pair(&r);
+    assert(!strcmp(r.code,"409 Conflict")&&!status.paired);
+    server_ready(stale,ESP_OK,"0123456789abcdef0123456789abcdef","123456");
+    assert(!status.running&&!token[0]);
+    server_ready(generation,ESP_OK,"0123456789abcdef0123456789abcdef","123456");
+    r=request("123456");pair(&r);assert(status.running&&status.paired);
     assert(!held);
     puts("PASS actual HTTP handlers: Host/Origin, AP+STA, pairing/lockout, bearer, allowlist, busy, timeout, revoke on off");
 }
