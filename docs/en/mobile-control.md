@@ -38,3 +38,9 @@ Use a trusted local network: HTTP is unencrypted and a network observer can stea
 **No ESP compilation was performed, as requested. No hardware, real-phone layout/browser or hotspot connectivity tests were performed.** Host stubs do not validate lwIP/RTOS scheduling. Hardware acceptance must cover Android/iOS hotspots, router/AP modes, IP changes, pairing races, disable during requests and combined voice/camera/Wi-Fi memory usage.
 
 This PR is stacked on the offline voice PR. Merge voice first, then retarget the website PR to main. It adds no partition beyond the voice model partition and uses that feature's dependency/flashing requirements.
+
+## Concurrent voice startup
+
+Both feature workers are now allocated on demand and retire after cleanup; the idle task reclaims their stacks. A shared guard serializes voice/HTTP startup and temporarily holds 32 KiB internal RAM. Remote startup requires at least 56 KiB internal free space and a 32 KiB largest block; voice has higher requirements. Admission failures display Low memory without disabling the other feature. Home shows internal/PSRAM free space separately.
+
+No failure trace was available, so the reported return to the menu remains unconfirmed as reset versus navigation. Boot reset reason, startup heap/block/stack logs and key navigation logs support the next hardware investigation. The guard does not serialize other components or guarantee opaque library allocations. No ESP compilation or real simultaneous-start test was performed.

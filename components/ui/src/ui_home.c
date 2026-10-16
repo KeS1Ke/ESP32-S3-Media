@@ -43,10 +43,11 @@ static void home_refresh(lv_timer_t *timer)
     remote_control_status(&remote);
     if (remote_label) {
         char detail[112];
-        if (remote.error != ESP_OK) snprintf(detail, sizeof(detail), "Phone control error");
+        if (remote.error == ESP_ERR_NO_MEM) snprintf(detail, sizeof(detail), "Low memory - close other features");
+        else if (remote.error != ESP_OK) snprintf(detail, sizeof(detail), "Phone control error");
         else if (!remote.enabled) snprintf(detail, sizeof(detail), "%s", remote.running ? "Stopping..." : "Remote off");
         else if (!remote.running) snprintf(detail, sizeof(detail), "Starting...");
-        else if (!remote.address[0]) snprintf(detail, sizeof(detail), "Connect Wi-Fi or start setup hotspot");
+        else if (!remote.address[0]) snprintf(detail, sizeof(detail), "Connect Wi-Fi on device");
         else snprintf(detail, sizeof(detail), "%s\n%s%s", remote.address,
                       remote.paired ? "Paired" : "Code: ", remote.paired ? "" : remote.pin);
         ui_set_text(remote_label, detail);
@@ -63,8 +64,9 @@ static void home_refresh(lv_timer_t *timer)
     snprintf(text[1], sizeof(text[1]), "%s", board_accel_ready() ? "Online" : "Offline");
     snprintf(text[2], sizeof(text[2]), "%llu m %llu s",
              (unsigned long long)(uptime / 60), (unsigned long long)(uptime % 60));
-    snprintf(text[3], sizeof(text[3]), "SD %s / %u KB", summary,
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) / 1024));
+    snprintf(text[3], sizeof(text[3]), "SD %.12s I:%uK P:%uK", summary,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024));
     for (int i = 0; i < 4; ++i) {
         ui_set_text(ui_home_labels[i], text[i]);
     }
