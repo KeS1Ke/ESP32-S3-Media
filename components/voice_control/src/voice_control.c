@@ -2,6 +2,7 @@
 #include "voice_pcm.h"
 #include "voice_policy.h"
 #include "voice_model.h"
+#include "resource_guard.h"
 #include "esp_partition.h"
 #include "audio_input.h"
 #include "media.h"
@@ -91,6 +92,9 @@ static esp_err_t listen(uint32_t session)
         esp_partition_munmap(mapping);
         return ESP_ERR_INVALID_SIZE;
     }
+    err = resource_guard_begin(RESOURCE_VOICE);
+    if (err != ESP_OK) { esp_partition_munmap(mapping); return err; }
+    bool admission = true;
     err = ESP_FAIL;
     srmodel_list_t *models = srmodel_load(mapped);
     const esp_mn_iface_t *mn = NULL;
@@ -98,13 +102,15 @@ static esp_err_t listen(uint32_t session)
     int16_t *input = NULL, *chunk = NULL;
     bool commands = false;
     if (!models) goto done;
-    char *name = esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_CHINESE);
+    resource_guard_log("voice directory loaded");
+    char *name = esp_srmodel_filter(models, "mn6_cn", NULL);
     if (!name) { err = ESP_ERR_NOT_FOUND; goto done; }
     mn = esp_mn_handle_from_name(name);
     if (!mn) goto done;
     if (!current(session)) { err = ESP_OK; goto done; }
     model = mn->create(name, 3000);
     if (!model) { err = ESP_ERR_NO_MEM; goto done; }
+    resource_guard_log("voice model created");
     if (mn->get_samp_rate(model) != 16000) goto done;
     int count = mn->get_samp_chunksize(model);
     if (count <= 0 || count > 4096) goto done;
@@ -116,13 +122,18 @@ static esp_err_t listen(uint32_t session)
         if (esp_mn_commands_add(i + 1, phrases[i]) != ESP_OK) goto done;
     }
     if (esp_mn_commands_update() != NULL) goto done;
+    resource_guard_log("voice commands ready");
     mn->set_det_threshold(model, VOICE_MIN_PROBABILITY);
-    input = heap_caps_malloc(512 * 2 * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    /* i2s_channel_read copies from its internal DMA ring; this destination does
+       not need DMA/internal capabilities. Keep scarce internal RAM for drivers. */
+    input = heap_caps_malloc(512 * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     chunk = heap_caps_malloc((size_t)count * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!input || !chunk) { err = ESP_ERR_NO_MEM; goto done; }
     if (!current(session)) { err = ESP_OK; goto done; }
     err = audio_input_start();
     if (err != ESP_OK) goto done;
+    resource_guard_end();
+    admission = false;
     publish(session, VOICE_LISTENING, ESP_OK);
     voice_pcm_t resampler = {0};
     int used = 0, failures = 0;
@@ -172,7 +183,18 @@ done:
     if (model) mn->destroy(model);
     if (models) esp_srmodel_deinit(models);
     esp_partition_munmap(mapping);
+    if (admission) resource_guard_end();
+    resource_guard_log("voice model released");
     return err;
+}
+
+static bool retire_if_idle(void)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool idle = !status.enabled && status.state != VOICE_STOPPING;
+    if (idle) worker = NULL;
+    xSemaphoreGive(lock);
+    return idle;
 }
 
 static void voice_worker(void *arg)
@@ -186,7 +208,11 @@ static void voice_worker(void *arg)
         xSemaphoreGive(lock);
         if (!enabled) {
             if (stopping) finish_stop(session);
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            if (retire_if_idle()) {
+                resource_guard_log("voice worker retiring");
+                vTaskDelete(NULL); /* Idle task reclaims the dynamically allocated stack. */
+                return;
+            }
             continue;
         }
         publish(session, VOICE_STARTING, ESP_OK);
@@ -197,21 +223,16 @@ static void voice_worker(void *arg)
 
 esp_err_t voice_control_init(void)
 {
-    if (worker) return ESP_OK;
+    if (lock) return ESP_OK;
+    esp_err_t err = resource_guard_init();
+    if (err != ESP_OK) return err;
     lock = xSemaphoreCreateMutex();
-    if (!lock) return ESP_ERR_NO_MEM;
-    if (xTaskCreate(voice_worker, "voice", 8192, NULL, 4, &worker) != pdPASS) {
-        vSemaphoreDelete(lock);
-        lock = NULL;
-        worker = NULL;
-        return ESP_ERR_NO_MEM;
-    }
-    return ESP_OK;
+    return lock ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t voice_control_enable(bool enabled)
 {
-    if (!worker) return ESP_ERR_INVALID_STATE;
+    if (!lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(lock, portMAX_DELAY);
     if (status.enabled != enabled || status.state == VOICE_ERROR) {
         ++generation;
@@ -220,9 +241,19 @@ esp_err_t voice_control_enable(bool enabled)
         status.last_command = 0;
         status.error = ESP_OK;
     }
+    esp_err_t err = ESP_OK;
+    if (!worker && (status.enabled || status.state == VOICE_STOPPING)) {
+        if (xTaskCreate(voice_worker, "voice", 8192, NULL, 4, &worker) != pdPASS) {
+            worker = NULL;
+            status.enabled = false;
+            status.state = VOICE_ERROR;
+            status.error = err = ESP_ERR_NO_MEM;
+        }
+    }
+    /* Notify under lock: an idle worker cannot retire between lookup/notify. */
+    if (worker) xTaskNotifyGive(worker);
     xSemaphoreGive(lock);
-    xTaskNotifyGive(worker);
-    return ESP_OK;
+    return err;
 }
 
 void voice_control_status(voice_status_t *out)
