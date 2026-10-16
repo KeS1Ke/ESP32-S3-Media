@@ -38,7 +38,9 @@ esp_err_t wifi_prov_start(void);                /* 开 APSTA + DNS + HTTP；已�
 esp_err_t wifi_prov_stop(void);
 /* 轮换配网会话 token，不改动已开热点/AP 密码/已连客户端；AP 未开时等价于
    wifi_prov_start()。Set key 用它满足「重新开热点后旧 token 失效」的契约：
-   普通 wifi_prov_start() 的「已开则续时」语义保持不变。 */
+   普通 wifi_prov_start() 的「已开则续时」语义保持不变。会话仍在时还会让它
+   重新可见（屏幕回到配网页、倒计时与失败提交计数重开），因为配网成功后
+   热点会继续开到密钥提交窗口结束，而屏幕在那段时间已离开配网页。 */
 esp_err_t wifi_prov_new_session(void);
 void      wifi_prov_get_status(wifi_prov_status_t *out);
 

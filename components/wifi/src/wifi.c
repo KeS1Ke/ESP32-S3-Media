@@ -399,6 +399,11 @@ esp_err_t wifi_forget(void)
     esp_err_t err = wifi_store_erase();
     if (s_started) {
         esp_wifi_disconnect();
+        /* Drop the driver's RAM copy too: with WIFI_STORAGE_RAM it is the only
+           other place the forgotten SSID/password live, and nothing may decide
+           to reconnect with it after this call. */
+        wifi_config_t empty = { 0 };
+        esp_wifi_set_config(WIFI_IF_STA, &empty);
         st_set(WIFI_ST_IDLE, "", 0, 0);
     }
     unlock();

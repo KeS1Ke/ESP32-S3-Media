@@ -273,14 +273,21 @@ static void page_tick(lv_timer_t *t)
     page_refresh();
 }
 
+/* What the current view's button means: the provisioning view offers Stop, the
+   normal view's "Set up ..." asks for a session to be shown. PROV_NEW_SESSION
+   starts one when none is up and reopens one that is still alive but hidden
+   (a hotspot outlives a successful connect while the provisioning view is
+   gone); a plain PROV_START would only extend that hidden session's countdown
+   and nothing would appear on screen. */
 static void do_setup_toggle(void)
 {
-    wifi_prov_status_t ps;
-    wifi_prov_get_status(&ps);
-    bool active = prov_active(ps.state);
-    memset(&ps, 0, sizeof(ps));
-    if (active) { ESP_LOGI(TAG, "Provisioning: stop"); wifi_request(WIFI_CMD_PROV_STOP); }
-    else { ESP_LOGI(TAG, "Provisioning: start"); if (wifi_request(WIFI_CMD_PROV_START) != ESP_OK) ESP_LOGW(TAG, "wifi_prov_start failed"); }
+    if (s_prov_shown) {
+        ESP_LOGI(TAG, "Provisioning: stop");
+        wifi_request(WIFI_CMD_PROV_STOP);
+    } else {
+        ESP_LOGI(TAG, "Provisioning: start");
+        if (wifi_request(WIFI_CMD_PROV_NEW_SESSION) != ESP_OK) ESP_LOGW(TAG, "wifi_prov_request failed");
+    }
     page_refresh();
 }
 
@@ -288,6 +295,7 @@ static void do_forget(void)
 {
     ESP_LOGI(TAG, "Forget network");
     wifi_request(WIFI_CMD_FORGET);
+    if (s_hint) ui_set_text(s_hint, "");       /* "Wi-Fi saved..." no longer applies */
     page_refresh();
 }
 

@@ -41,7 +41,7 @@
 - 环境变量：`IDF_PATH`、`IDF_TOOLS_PATH`、`IDF_PYTHON_ENV_PATH`（先设 `IDF_PYTHON_ENV_PATH` 再跑 `export.ps1`）
 - 构建：`idf.py build`
 - 门禁（verify）：`idf.py build` → 期望 `Project build complete`，且应用大小不超过 `factory` 分区；本次构建尺寸见 `STATE.md`
-- 烧录：`esptool --chip esp32s3 -p <PORT> -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0x10000 build/box3_template.bin`
+- 完整烧录：`idf.py -p <PORT> flash`；必须包含 `build/flash_args` 中的引导程序、分区表、应用及 `0x410000` 的语音模型。复用整合配置时加 `-D SDKCONFIG=build/sdkconfig.integration`。
 - 抓启动日志：先 `dtr=False`（否则芯片被按在复位/下载态），再脉冲 `rts` 复位，然后按 115200 读
 - 回归：见 `tests/README.md`；FIFO 核心可独立运行，旧 Windows 集成测试依赖已删除的模拟器，当前树不可运行。
 - 素材重生成：`assets/icons/make_icons.py`（`assets/vinyl/make_vinyl.py` 已于 2026-10-11 删除，需要时从 git 历史 `5d12be6` 取回）

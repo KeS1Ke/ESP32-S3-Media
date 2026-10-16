@@ -56,7 +56,7 @@ At the end of the build a size check is printed, for example `<0x……> bytes .
 
 ## Flashing
 
-Flash all three segments together (recommended, so that the bootloader / partition table and the application cannot end up mismatched):
+Flash all four segments together, including the speech model, so the bootloader, partition table, application and model match:
 
 ```powershell
 python -m esptool --chip esp32s3 -p COM11 -b 460800 `
@@ -64,7 +64,8 @@ python -m esptool --chip esp32s3 -p COM11 -b 460800 `
   write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m `
   0x0   build\bootloader\bootloader.bin `
   0x8000 build\partition_table\partition-table.bin `
-  0x10000 build\box3_template.bin
+  0x10000 build\box3_template.bin `
+  0x410000 build\srmodels\srmodels.bin
 ```
 
 From inside the `build` directory you can also use the argument file IDF generates — equivalent, and shorter:
@@ -95,7 +96,8 @@ When only code under `components/` has changed and the partition table is untouc
 python -m esptool --chip esp32s3 -p COM11 -b 460800 `
   --before default_reset --after hard_reset `
   write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m `
-  0x10000 build\box3_template.bin
+  0x10000 build\box3_template.bin `
+  0x410000 build\srmodels\srmodels.bin
 ```
 
 ## When the board will not connect

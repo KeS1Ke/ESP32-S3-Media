@@ -502,7 +502,7 @@ void ui_start(void)
         const uint8_t *start;
         const uint8_t *end;
     } icon_assets[] = {
-        {"home", _binary_icon_home_rgb565a8_start, _binary_icon_home_rgb565a8_end},
+        {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
         {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},

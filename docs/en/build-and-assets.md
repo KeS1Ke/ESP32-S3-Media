@@ -98,3 +98,7 @@ The host simulator was removed in `8a9f1cb`; its asset generator and build comma
 ## Datasheets
 
 The PDFs for the board connections, display, touch, accelerometer, codec and amplifier live in the local workspace's `instruction/`, and are reference material that is not committed with this repository. The sampling parameters for the display orientation can also be compared against ALIENTEK's [SC7A20H example](https://wiki.alientek.com/docs/Boards/IoT/DNESP32S3B3/example-idf/sc7a20h/).
+
+## esp-sr paths containing spaces
+
+esp-sr 2.0.1 emits raw `-L <path>` link items. The project root `CMakeLists.txt` converts these to CMake link directories after component registration, so paths containing spaces are quoted correctly. Do not patch `managed_components`; reinstalling the dependency retains this project-side fix.
