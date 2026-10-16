@@ -6,10 +6,14 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-#define LOCK() portENTER_CRITICAL(&s_mux)
-#define UNLOCK() portEXIT_CRITICAL(&s_mux)
-#define DELAY() vTaskDelay(pdMS_TO_TICKS(20))
+#include "freertos/semphr.h"
+#include "freertos/timers.h"
+static SemaphoreHandle_t s_lock;
+static TaskHandle_t s_worker;
+static TimerHandle_t s_timer;
+#define LOCK() xSemaphoreTake(s_lock, portMAX_DELAY)
+#define UNLOCK() xSemaphoreGive(s_lock)
+static void plan_task(void *arg);
 #define USAGE_REFRESH_MS (15u * 60u * 1000u)
 
 enum { CMD_NONE, CMD_REFRESH, CMD_SET, CMD_CLEAR };
@@ -22,7 +26,9 @@ static TickType_t s_next_refresh;
 
 static void arm_usage_refresh(void)
 {
+    LOCK();
     s_next_refresh = xTaskGetTickCount() + pdMS_TO_TICKS(USAGE_REFRESH_MS);
+    UNLOCK();
 }
 
 void plan_monitor_info(plan_monitor_info_t *out)
@@ -38,6 +44,9 @@ static esp_err_t request(int command, const char *key, size_t length)
     LOCK();
     /* Refresh never replaces an in-flight key change or an existing refresh. */
     if (command == CMD_REFRESH && s_info.busy) { UNLOCK(); return ESP_ERR_INVALID_STATE; }
+    if (!s_worker && xTaskCreate(plan_task, "plan_monitor", 16384, NULL, 4, &s_worker) != pdPASS) {
+        s_worker = NULL; UNLOCK(); return ESP_ERR_NO_MEM;
+    }
     plan_monitor_secure_zero(s_key, sizeof(s_key));
     if (key) memcpy(s_key, key, length);
     s_command = command;
@@ -139,23 +148,13 @@ static void plan_task(void *arg)
         plan_monitor_info_t info = s_info;
         UNLOCK();
         if (command == CMD_NONE) {
-            /* Periodic usage pull: every 15 minutes once a key is stored and
-             * STA is up. While Wi-Fi is still connecting, check again shortly
-             * so the first sample is not deferred for a full period. */
-            TickType_t now = xTaskGetTickCount();
-            if ((int32_t)(now - s_next_refresh) >= 0) {
-                plan_monitor_info_t cur;
-                plan_monitor_info(&cur);
-                wifi_status_t wifi;
-                wifi_get_status(&wifi);
-                if (cur.has_key && !cur.busy && wifi.state == WIFI_ST_CONNECTED) {
-                    arm_usage_refresh();
-                    (void)request(CMD_REFRESH, NULL, 0);
-                } else {
-                    s_next_refresh = now + pdMS_TO_TICKS(1000);
-                }
-            }
-            DELAY();
+            /* Recheck under the same mutex used by request(): never drop a
+               key change arriving as the worker prepares to retire. */
+            LOCK();
+            bool idle = s_command == CMD_NONE;
+            if (idle) s_worker = NULL;
+            UNLOCK();
+            if (idle) { vTaskDelete(NULL); return; }
             continue;
         }
 
@@ -214,7 +213,7 @@ static void plan_task(void *arg)
          * that long or the screen stays Offline after one dead family. */
         if (command == CMD_SET || command == CMD_REFRESH) {
             if (info.result == OPENCODE_GO_OK) arm_usage_refresh();
-            else s_next_refresh = xTaskGetTickCount() + pdMS_TO_TICKS(30000);
+            else { LOCK(); s_next_refresh = xTaskGetTickCount() + pdMS_TO_TICKS(30000); UNLOCK(); }
         }
         plan_monitor_secure_zero(key, sizeof(key));
 
@@ -231,6 +230,21 @@ static void plan_task(void *arg)
     }
 }
 
+/* A small shared timer keeps background monitoring alive without retaining a
+   16 KiB TLS worker stack between requests. No network/NVS work runs here. */
+static void refresh_timer(TimerHandle_t timer)
+{
+    (void)timer;
+    TickType_t now = xTaskGetTickCount();
+    LOCK();
+    bool due = s_info.has_key && !s_info.busy && (int32_t)(now - s_next_refresh) >= 0;
+    UNLOCK();
+    if (!due) return;
+    wifi_status_t wifi;
+    wifi_get_status(&wifi);
+    if (wifi.state == WIFI_ST_CONNECTED) (void)request(CMD_REFRESH, NULL, 0);
+}
+
 esp_err_t plan_monitor_start(void)
 {
     if (s_ready) return ESP_OK;
@@ -243,9 +257,17 @@ esp_err_t plan_monitor_start(void)
     s_info.has_snapshot = s_info.has_key && usage_store_load_cache(PLAN_ID_OPENCODE_GO, &s_info.snapshot,
                                                 &s_info.fetched_unix) == ESP_OK;
     s_info.result = s_info.has_key ? OPENCODE_GO_HTTP : OPENCODE_GO_NO_KEY;
-    /* HTTPS (mbedtls) plus the key buffer does not fit in 8 KB. */
-    if (xTaskCreate(plan_task, "plan_monitor", 16384, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) return ESP_ERR_NO_MEM;
+    s_timer = xTimerCreate("usage_schedule", pdMS_TO_TICKS(1000), pdTRUE, NULL, refresh_timer);
+    if (!s_timer) { vSemaphoreDelete(s_lock); s_lock = NULL; return ESP_ERR_NO_MEM; }
     s_ready = true;
+    if (xTimerStart(s_timer, 0) != pdPASS) {
+        s_ready = false;
+        xTimerDelete(s_timer, portMAX_DELAY); s_timer = NULL;
+        vSemaphoreDelete(s_lock); s_lock = NULL;
+        return ESP_ERR_NO_MEM;
+    }
     wifi_plan_key_register(portal_key);
     return ESP_OK;
 }

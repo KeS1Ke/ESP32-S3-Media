@@ -3,10 +3,12 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-#define LOCK() portENTER_CRITICAL(&s_mux)
-#define UNLOCK() portEXIT_CRITICAL(&s_mux)
-#define DELAY() vTaskDelay(pdMS_TO_TICKS(20))
+#include "freertos/semphr.h"
+static SemaphoreHandle_t s_lock;
+static TaskHandle_t s_worker;
+#define LOCK() xSemaphoreTake(s_lock, portMAX_DELAY)
+#define UNLOCK() xSemaphoreGive(s_lock)
+static void control_task(void *arg);
 
 typedef struct { wifi_command_t command; char ssid[33], pass[65]; } request_t;
 static request_t s_queue[8];
@@ -21,6 +23,9 @@ static esp_err_t enqueue(const request_t *request)
     if (!s_ready) return ESP_ERR_INVALID_STATE;
     LOCK();
     if (s_count == 8) { UNLOCK(); return ESP_ERR_NO_MEM; }
+    if (!s_worker && xTaskCreate(control_task, "wifi_control", 6144, NULL, 4, &s_worker) != pdPASS) {
+        s_worker = NULL; UNLOCK(); return ESP_ERR_NO_MEM;
+    }
     s_queue[s_write] = *request;
     s_write = (s_write + 1) % 8;
     s_count++;
@@ -67,6 +72,7 @@ static void control_task(void *arg)
             wifi_secure_zero(&s_queue[s_read], sizeof(request));
             s_read = (s_read + 1) % 8; s_count--;
         }
+        if (!have) s_worker = NULL;
         UNLOCK();
         if (have) {
             esp_err_t err = ESP_ERR_INVALID_ARG;
@@ -87,15 +93,15 @@ static void control_task(void *arg)
             s_last_command = request.command; s_last_error = err; ++s_done;
             UNLOCK();
             wifi_secure_zero(&request, sizeof(request));
-        } else DELAY();
+        } else { vTaskDelete(NULL); return; }
     }
 }
 
 esp_err_t wifi_control_start(void)
 {
     if (s_ready) return ESP_OK;
-    if (xTaskCreate(control_task, "wifi_control", 6144, NULL, 4, NULL) != pdPASS)
-        return ESP_ERR_NO_MEM;
+    s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) return ESP_ERR_NO_MEM;
     s_ready = true;
     return ESP_OK;
 }

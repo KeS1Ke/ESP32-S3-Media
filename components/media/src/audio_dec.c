@@ -55,9 +55,9 @@ struct mp3_stream {
    mid-track: a resumed song first played up to a buffer of video frames, the
    music bytes already buffered were dropped, and bytes_consumed mixed the two
    streams into a wrong bitrate and total time. Each side now owns one. */
-static mp3_stream_t shared_mp3;
+/* Music decoder storage belongs to its open audio_file, including pause/resume. */
 /* Video audio track stream: never touched by music playback, see above. */
-static mp3_stream_t video_mp3;
+static mp3_stream_t *video_mp3;
 
 struct audio_file {
     int kind;
@@ -122,7 +122,15 @@ static int sanitize_hz(int hz)
 
 /* Separate instance for the video audio track, so a video reset or decode can
    never flush buffered music or its byte counter (H-2). */
-mp3_stream_t *mp3_stream_video(void) { return &video_mp3; }
+mp3_stream_t *mp3_stream_video(void)
+{
+    if (!video_mp3) video_mp3 = heap_caps_calloc(1, sizeof(*video_mp3), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return video_mp3;
+}
+void mp3_stream_video_release(void)
+{
+    heap_caps_free(video_mp3); video_mp3 = NULL;
+}
 
 /* Bytes currently held for the decoder. */
 int mp3_stream_buffered(mp3_stream_t *stream) { return stream ? stream->length : 0; }
@@ -330,7 +338,8 @@ audio_file_t *audio_file_open(const char *path)
     }
     if (same_ext(ext, "mp3")) {
         file->kind = 2;
-        file->mp3 = &shared_mp3;
+        file->mp3 = heap_caps_calloc(1, sizeof(*file->mp3), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!file->mp3) { audio_file_close(file); return NULL; }
         mp3_stream_reset(file->mp3);
         long size = -1;
         if (fseek(file->fp, 0, SEEK_END) == 0) size = ftell(file->fp);
@@ -376,6 +385,7 @@ void audio_file_close(audio_file_t *file)
     if (!file) return;
     if (file->fp) fclose(file->fp);
     if (file->flac) drflac_close(file->flac);
+    heap_caps_free(file->mp3);
     heap_caps_free(file);
 }
 

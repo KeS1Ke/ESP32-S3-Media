@@ -332,6 +332,7 @@ bool video_play_file(const char *path, video_target_t *target)
         if (fseek(fp, next, SEEK_SET) != 0) break;
     }
     fclose(fp);
+    mp3_stream_video_release();
     if (!played && target->info[0] == 0) snprintf(target->info, target->info_len, "No video stream");
     ESP_LOGI(TAG, "Video finished: %s", target->info);
     return played;

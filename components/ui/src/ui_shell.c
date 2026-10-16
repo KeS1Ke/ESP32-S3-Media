@@ -312,7 +312,7 @@ void ui_show_page(void)
     /* The clean below destroys the image objects, so whatever frame was on
        screen is gone and the media task may reuse that buffer at once. Entering
        the Gallery rebinds on the first refresh. */
-    media_view_bound(-1);
+    /* Release the Gallery lease only after its LVGL image has been destroyed. */
     ui_gallery_delete_prompt = false;
     ui_gallery_delete_note_us = 0;
     ui_gallery_image = NULL;
@@ -323,6 +323,24 @@ void ui_show_page(void)
     ui_audio_total_label = ui_audio_status_label = NULL;
     ui_audio_progress = NULL;
     lv_obj_clean(lv_screen_active());
+    lv_image_cache_drop(&ui_gallery_image_dsc);
+    media_view_bound(-1);
+    if (ui_page != PAGE_CAMERA) ui_camera_release_resources();
+    if (ui_page != PAGE_AUDIO) {
+        lv_image_cache_drop(&ui_audio_title_dsc);
+        heap_caps_free(ui_audio_title_buf); ui_audio_title_buf = NULL;
+        heap_caps_free(ui_audio_title_mask); ui_audio_title_mask = NULL;
+    } else {
+        if (!ui_audio_title_buf) ui_audio_title_buf = heap_caps_malloc(
+            (size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!ui_audio_title_mask) ui_audio_title_mask = heap_caps_malloc(
+            (size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!ui_audio_title_buf || !ui_audio_title_mask) {
+            heap_caps_free(ui_audio_title_buf); ui_audio_title_buf = NULL;
+            heap_caps_free(ui_audio_title_mask); ui_audio_title_mask = NULL;
+            ESP_LOGW(TAG, "Audio title buffers unavailable; playback remains usable");
+        }
+    }
     ui_root = lv_screen_active();
     lv_obj_clear_flag(ui_root, LV_OBJ_FLAG_SCROLLABLE);
     if (ui_page == PAGE_MENU) {
@@ -547,19 +565,6 @@ void ui_start(void)
     esp_timer_handle_t tick_timer;
     ESP_ERROR_CHECK(esp_timer_create(&tick_args, &tick_timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick_timer, 2000));
-
-    /* LVGL scans a title out over a whole refresh period while the media task may
-       redraw its own title buffers underneath, so the UI binds this copy instead
-       (media_audio_title_copy()). Sized for the largest title the media task
-       publishes; see UI_TITLE_BUF_W in ui_priv.h. A failed allocation only leaves
-       Audio titles empty. */
-    ui_audio_title_buf =
-        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    ui_audio_title_mask =
-        heap_caps_malloc((size_t)UI_TITLE_BUF_W * UI_AUDIO_TITLE_BUF_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!ui_audio_title_buf || !ui_audio_title_mask) {
-        ESP_LOGW(TAG, "audio title copy not allocated: titles stay empty");
-    }
 
     ui_show_page();
     lv_timer_create(ui_refresh_media, UI_MEDIA_REFRESH_MS, NULL);
