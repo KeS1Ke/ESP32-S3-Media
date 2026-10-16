@@ -1,6 +1,6 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17，五页 UI（菜单 / Home / Gallery / Audio / Settings）+ 图片·MJPEG·音频·txt 播放 + 四向转屏。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。图标主菜单五格（Setting / Gallery / Audio / Camera / Plans），Setting 内含配网入口（Wi-Fi 页）与显示项，另有 Usage 内页；功能包括图片·MJPEG·音频·txt 播放、四向转屏、离线语音、手机控制与用量页。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。启动链 9 步（`main/main.c`）：`resource_guard_boot_report` → `board_init` → `settings_store_init` → `wifi_init` → `media_start` → `plan_monitor_start` → `voice_control_init` → `remote_control_init` → `ui_start`；除启动链本身，每步失败只告警不中断。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史；当前分支与验证状态见 `STATE.md`。
 
 ## 术语
 
@@ -26,22 +26,23 @@
 
 | 路径 | 角色（整表 ≤10 行） |
 |---|---|
-| `components/board/` | 板级驱动：I²C0 + AW9523、ST7789、CHSC5432 触摸、SC7A20H 加速度、实体键 `board_keys.c` |
+| `components/board/`、`components/camera/` | 板级驱动（I²C0 + AW9523、ST7789、CHSC5432、SC7A20H、实体键 `board_keys.c`）与 GC0308 DVP 摄像头 |
 | `components/media/` | 媒体层：SD 扫描、图片（PNG/JPEG/BMP）、MJPEG、音频（MP3/FLAC/WAV + ES8311）、txt 绘制、字库 |
-| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Home、Gallery、Audio、Settings、状态与键表 |
-| `main/` | 入口：初始化 board / media / ui，起 UI 刷新定时器 |
-| `assets/` | 图像素材（`*.rgb565` 经 `EMBED_FILES` 进 flash）与 `LICENSING*.md` |
-| `docs/` | 中文分册 8 份；`docs/en/` 英文对照 8 份；`docs/images/` README 截图 |
-| `sdcard/` | 卡上目录模板（字库等） |
-| `partitions.csv`、`sdkconfig.defaults` | 分区表（`factory` 4 MB）与默认配置 |
+| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Gallery、Audio、Camera、Plans/Usage、Wi-Fi、Setting |
+| `components/wifi/`、`components/plan_monitor/`、`components/settings_store/` | 配网热点与门户、OpenCode 用量页、NVS 设置持久化 |
+| `components/voice_control/`、`components/remote_control/`、`components/resource_guard/` | 离线语音（#10）、手机控制（#11）、资源准入与回收（#12） |
+| `main/` | 入口：9 步启动链，每步失败只告警不中断 |
+| `assets/`、`docs/`、`sdcard/` | 图像素材（`*.rgb565` 经 `EMBED_FILES` 进 flash）与 `LICENSING*.md`；中文分册 + `docs/en/` 对照；卡上目录模板 |
+| `partitions.csv`、`sdkconfig.defaults` | 分区表（`factory` 4 MB + `model` 6 MiB @ `0x410000`）与默认配置 |
+| 根 `CMakeLists.txt` + 各组件 `CMakeLists.txt` | 组件注册、逐文件 `SRCS`/`REQUIRES`/`EMBED_FILES`；根文件在组件注册后修正 esp-sr 2.0.1 未加引号的 `-L` 链接项（工作区路径含空格时必需，`managed_components` 保持上游原版） |
 | `.artifacts/`（**工作区级，不入库**） | 构建/串口日志、探针脚本、评估报告，在仓库之外 |
 
 ## 关键命令
 
-- 环境变量：`IDF_PATH`、`IDF_TOOLS_PATH`、`IDF_PYTHON_ENV_PATH`（先设 `IDF_PYTHON_ENV_PATH` 再跑 `export.ps1`）
-- 构建：`idf.py build`
-- 门禁（verify）：`idf.py build` → 期望 `Project build complete`，且应用大小不超过 `factory` 分区；本次构建尺寸见 `STATE.md`
-- 完整烧录：`idf.py -p <PORT> flash`；必须包含 `build/flash_args` 中的引导程序、分区表、应用及 `0x410000` 的语音模型。复用整合配置时加 `-D SDKCONFIG=build/sdkconfig.integration`。
+- 环境变量：`IDF_PATH`、`IDF_TOOLS_PATH`、`IDF_PYTHON_ENV_PATH`（先设 `IDF_PYTHON_ENV_PATH` 指向本机 IDF 的 Python 3.11 环境，再跑 `export.ps1`）
+- 构建：`idf.py build`；`build/` 已配置过时最快的等价命令是 `ninja -C build`（受限文件沙箱下 `idf.py` 会因 asyncio 命名管道被拒，`ninja` 不受影响）。整合分支加 `-D SDKCONFIG=build/sdkconfig.integration`。
+- 门禁（verify）：构建退出码 0、应用大小不超过 `factory` 分区且 `check_sizes.py` 报有余量；本次尺寸见 `STATE.md`
+- 完整烧录：`idf.py -p <PORT> flash`，或等价的 `cd build && python -m esptool --chip esp32s3 -p <PORT> -b 460800 --before default_reset --after hard_reset write_flash @flash_args`；必须包含 `build/flash_args` 里的引导程序、分区表、应用及 `0x410000` 的语音模型
 - 抓启动日志：先 `dtr=False`（否则芯片被按在复位/下载态），再脉冲 `rts` 复位，然后按 115200 读
 - 回归：见 `tests/README.md`；FIFO 核心可独立运行，旧 Windows 集成测试依赖已删除的模拟器，当前树不可运行。
 - 素材重生成：`assets/icons/make_icons.py`（`assets/vinyl/make_vinyl.py` 已于 2026-10-11 删除，需要时从 git 历史 `5d12be6` 取回）
