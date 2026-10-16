@@ -22,3 +22,7 @@ FIFO 核心不依赖平台，可另用 C17 编译器编译两个源文件运行�
 ## 手机 Wi-Fi 控制（不依赖 ESP-IDF）
 
 运行 `python3 tests/run_remote_tests.py`，需要 Python 3、C17 编译器与 Node.js。覆盖命令协议、实际 HTTP 守卫/配对/提交函数的宿主桩，以及网页 JavaScript 的 DOM/fetch 桩；不包含真实浏览器排版或 ESP 网络栈测试。
+
+## 设备端 Wi-Fi 配网（不依赖 ESP-IDF）
+
+运行 `python3 tests/run_wifi_tests.py`，需要 Python 3 与 C17 编译器。测试生产队列、凭据副本与清理、输入边界、扫描状态/失败/重连中止、连接成功后保存和保存错误。没有进行 ESP 编译、触摸屏或真实 Wi-Fi 测试。

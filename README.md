@@ -44,7 +44,7 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
 | 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans and Wi-Fi |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
-| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | SoftAP captive portal, credentials and session |
+| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | On-device scan/password keyboard; Plans API-key QR portal |
 | 2 | [Usage](docs/en/usage.md) · [中文](docs/用量.md) | OpenCode Go key and the Rolling / Weekly / Monthly windows |
 | 2 | [Camera](docs/en/camera.md) · [中文](docs/摄像头.md) | GC0308 preview and still capture |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |

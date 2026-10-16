@@ -8,7 +8,7 @@ The ESP32 serves a responsive phone dashboard locally, with no app installation,
 
 Keep the ESP32 connected to your phone's hotspot. Enable **Home → Phone control** on the device and open the exact address shown, including `http://` and `:8080`, in that phone's browser. The IP is dynamic; do not copy a fixed example subnet.
 
-A hotspot host can usually reach its clients, but some Android/iOS implementations or isolation settings block this. Successful Internet access by the ESP32 does not prove local browser reachability. Check the displayed IP, HTTP/port, hotspot state and VPN/proxy settings. If blocked, join both devices to a router that permits local clients, or join the ESP32's provisioning AP and use `http://192.168.4.1:8080`. Existing provisioning timeouts still apply; it is not a permanent remote AP. When AP and STA are both up, the display prefers the STA address; an AP-connected phone may use the AP address manually.
+A hotspot host can usually reach its clients, but some Android/iOS implementations or isolation settings block this. Successful Internet access by the ESP32 does not prove local browser reachability. Check the displayed IP, HTTP/port, hotspot state and VPN/proxy settings. If blocked, join both devices to a router that permits local clients. Wi-Fi credentials are entered on the device screen (Home → Wi-Fi → Scan → select → keyboard). The temporary Plans hotspot is reserved for API-key entry, not a permanent remote-control network.
 
 ## Pairing and controls
 
@@ -20,7 +20,7 @@ For capture, open Camera on the device and insert an SD card. Photos stay in `/s
 
 ## Transport and access
 
-`components/remote_control` embeds the buildless page and serves it on port 8080 (HTTP control port 32769), separate from provisioning ports 80/32768. Lifecycle runs outside LVGL. It allows three client sockets, one-second send/receive timeouts and a bounded body reader.
+`components/remote_control` embeds the buildless page and serves it on port 8080 (HTTP control port 32769), separate from key-portal ports 80/32768. Lifecycle runs outside LVGL. It allows three client sockets, one-second send/receive timeouts and a bounded body reader.
 
 - `GET /`: static page, valid local numeric Host required.
 - `POST /api/pair`: plain-text six-digit code; returns a 128-bit hex bearer token. Five wrong codes lock attempts for 60 seconds. One pairing per enabled session.

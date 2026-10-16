@@ -1,4 +1,4 @@
-# Wi-Fi HAL (wifi.h v2, frozen): STA + SoftAP captive-portal provisioning.
+# Wi-Fi HAL: on-device STA setup + explicit Plans API-key hotspot.
 set(WIFI_EMBED "")
 set(WIFI_DEFS "")
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/web/portal.html")

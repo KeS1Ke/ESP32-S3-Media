@@ -26,19 +26,33 @@ static int cmp_rssi(const void *a, const void *b)
 void wifi_scan_on_done(void)
 {
     uint16_t n = 0;
-    esp_wifi_scan_get_ap_num(&n);
+    esp_err_t err = esp_wifi_scan_get_ap_num(&n);
+    if (err != ESP_OK) { esp_wifi_clear_ap_list(); wifi_priv_scan_finished(err); return; }
     wifi_ap_record_t *rec = n ? calloc(n, sizeof(*rec)) : NULL;
-    if (n && !rec) { esp_wifi_clear_ap_list(); wifi_priv_scan_finished(); return; }
-    if (rec && esp_wifi_scan_get_ap_records(&n, rec) != ESP_OK) n = 0;  /* frees driver list */
+    if (n && !rec) { esp_wifi_clear_ap_list(); wifi_priv_scan_finished(ESP_ERR_NO_MEM); return; }
+    if (rec) err = esp_wifi_scan_get_ap_records(&n, rec);
+    if (err != ESP_OK) { free(rec); esp_wifi_clear_ap_list(); wifi_priv_scan_finished(err); return; }
 
     wifi_ap_t tmp[CONFIG_WIFI_MAX_SCAN];
     int m = 0;
     for (int i = 0; i < n; i++) {
         const char *ss = (const char *)rec[i].ssid;
         if (!ss[0]) continue;
+        /* The on-device form supports open and WPA personal networks only. */
+        switch (rec[i].authmode) {
+        case WIFI_AUTH_OPEN: case WIFI_AUTH_WPA_PSK: case WIFI_AUTH_WPA2_PSK:
+        case WIFI_AUTH_WPA_WPA2_PSK: case WIFI_AUTH_WPA3_PSK: case WIFI_AUTH_WPA2_WPA3_PSK: break;
+        default: continue;
+        }
         int j;
         for (j = 0; j < m; j++) if (!strcmp(tmp[j].ssid, ss)) break;
-        if (j < m) { if (rec[i].rssi > tmp[j].rssi) tmp[j].rssi = rec[i].rssi; continue; }
+        if (j < m) {
+            if (rec[i].rssi > tmp[j].rssi) {
+                tmp[j].rssi = rec[i].rssi;
+                tmp[j].secure = rec[i].authmode != WIFI_AUTH_OPEN;
+            }
+            continue;
+        }
         if (m == CONFIG_WIFI_MAX_SCAN) {         /* replace weakest if stronger */
             int w = 0;
             for (j = 1; j < m; j++) if (tmp[j].rssi < tmp[w].rssi) w = j;
@@ -56,7 +70,7 @@ void wifi_scan_on_done(void)
     s_n = m;
     taskEXIT_CRITICAL(&s_mux);
     ESP_LOGI(TAG, "scan done: %d APs", m);
-    wifi_priv_scan_finished();
+    wifi_priv_scan_finished(ESP_OK);
 }
 
 int wifi_scan_copy(wifi_ap_t *out, int max)

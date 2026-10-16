@@ -1,6 +1,7 @@
 """Host-only regressions. Requires Python 3 and a C17 compiler; no ESP-IDF."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
@@ -10,8 +11,11 @@ CC = os.environ.get('CC', 'cc')
 
 def function(path, name):
     source = (ROOT / path).read_text()
-    pos = source.index(name + '(')
-    start = source.rfind('\n', 0, pos) + 1
+    match = re.search(r'^([A-Za-z_][\w *]*\b)' + re.escape(name) + r'\(', source, re.M)
+    if not match:
+        raise ValueError('Function definition not found: ' + name)
+    start = match.start()
+    pos = match.end() - 1
     brace = source.index('{', pos)
     depth, end = 1, brace + 1
     while depth:

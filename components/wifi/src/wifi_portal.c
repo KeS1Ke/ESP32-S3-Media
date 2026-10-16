@@ -191,53 +191,9 @@ static body_rx_t recv_body(httpd_req_t *req, char *body, size_t cap, size_t *got
 
 static esp_err_t h_connect(httpd_req_t *req)
 {
-    if (!host_ok(req)) return send_status(req, "403 Forbidden", "bad host");
-    if (req->content_len == 0)
-        return send_status(req, "400 Bad Request", "empty body");
-    if (req->content_len > BODY_MAX)
-        return send_status(req, "413 Payload Too Large", "body too large");
-    char body[BODY_MAX + 1];
-    size_t got = 0;
-    body_rx_t rx = recv_body(req, body, sizeof(body), &got);
-    if (rx == BODY_GONE) {
-        /* Peer gone: no response to send. Returning ESP_OK lets
-         * httpd_req_delete() purge the rest and then close the socket. */
-        ESP_LOGW(TAG, "POST /connect: read failed after %u/%u body bytes",
-                 (unsigned)got, (unsigned)req->content_len);
-        return ESP_OK;
-    }
-    if (rx != BODY_OK) {
-        ESP_LOGW(TAG, "POST /connect: body timeout (%u/%u bytes, budget %d ms)",
-                 (unsigned)got, (unsigned)req->content_len, BODY_BUDGET_MS);
-        return send_status(req, "408 Request Timeout", "body timeout");
-    }
-    body[got] = '\0';
-
-    char tok[WIFI_PROV_TOKEN_LEN + 2], ssid[WIFI_SSID_MAX + 1], pass[WIFI_PASS_MAX + 1];
-    int tl = wifi_form_get(body, got, "token", tok, sizeof(tok));
-    int sl = wifi_form_get(body, got, "ssid", ssid, sizeof(ssid));
-    int pl = wifi_form_get(body, got, "pass", pass, sizeof(pass));
-    wifi_secure_zero(body, sizeof(body));
-    esp_err_t ret;
-    if (tl < 0 || !wifi_prov_check_token(tok)) {
-        ESP_LOGW(TAG, "POST /connect: bad token");
-        wifi_prov_note_bad_submit();
-        ret = send_status(req, "403 Forbidden", "bad token");
-    } else if (sl <= 0 || pl == -1 || pl == -2 || (pl > 0 && (pl < 8 || pl > 63))) {
-        ret = send_status(req, "400 Bad Request", "invalid ssid/pass");
-    } else {
-        if (pl < 0) pass[0] = '\0';                     /* missing -> open network */
-        esp_err_t e = wifi_prov_submit(ssid, pass);
-        if (e == ESP_ERR_INVALID_STATE) ret = send_status(req, "409 Conflict", "busy");
-        else {
-            httpd_resp_set_status(req, "202 Accepted");
-            httpd_resp_set_type(req, "application/json");
-            ret = httpd_resp_sendstr(req, "{\"state\":\"connecting\"}");
-        }
-    }
-    wifi_secure_zero(pass, sizeof(pass));
-    wifi_secure_zero(tok, sizeof(tok));
-    return ret;
+    httpd_resp_set_hdr(req, "Connection", "close");
+    send_status(req, "410 Gone", "Configure Wi-Fi on the device screen");
+    return ESP_FAIL; /* Close without reusing an unread legacy request body. */
 }
 
 static esp_err_t h_plan_key(httpd_req_t *req)
