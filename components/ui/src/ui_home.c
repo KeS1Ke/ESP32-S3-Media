@@ -34,7 +34,7 @@ static void home_refresh(lv_timer_t *timer)
     }
     voice_status_t voice;
     voice_control_status(&voice);
-    if (voice_label) ui_set_text(voice_label, voice_control_state_text(voice.state));
+    if (voice_label) ui_set_text(voice_label, voice.error == ESP_ERR_NO_MEM ? "Low memory - close other features" : voice_control_state_text(voice.state));
     if (voice_switch) {
         if (voice.enabled) lv_obj_add_state(voice_switch, LV_STATE_CHECKED);
         else lv_obj_remove_state(voice_switch, LV_STATE_CHECKED);
