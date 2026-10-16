@@ -40,12 +40,19 @@ def lifecycle_source():
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_ERR_INVALID_STATE 1
+#define ESP_ERR_NO_MEM 2
+#define pdPASS 1
 #define portMAX_DELAY 0
 static int held;
-static int lock = 1, worker = 1;
+static int lock = 1;
+static void *worker = (void *)1;
 static void xSemaphoreTake(int handle, int timeout) { (void)handle; (void)timeout; assert(!held); held = 1; }
 static void xSemaphoreGive(int handle) { (void)handle; assert(held); held = 0; }
-static void xTaskNotifyGive(int handle) { (void)handle; }
+static void xTaskNotifyGive(void *handle) { (void)handle; assert(held); }
+static bool create_ok = true;
+static void voice_worker(void *arg) { (void)arg; }
+static int xTaskCreate(void (*fn)(void *), const char *name, int size, void *arg, int priority, void **handle)
+{ (void)fn; (void)name; (void)size; (void)arg; (void)priority; assert(held); if (!create_ok) return 0; *handle=(void *)1; return pdPASS; }
 typedef enum { VOICE_OFF, VOICE_STARTING, VOICE_LISTENING, VOICE_STOPPING, VOICE_ERROR } voice_state_t;
 typedef struct { bool enabled; voice_state_t state; int last_command; esp_err_t error; } voice_status_t;
 typedef enum { MEDIA_AUDIO_PLAY, MEDIA_AUDIO_PAUSE, MEDIA_AUDIO_NEXT, MEDIA_AUDIO_PREV } media_audio_action_t;
@@ -58,7 +65,7 @@ static media_audio_action_t action;
 static bool queue_ok = true;
 static bool media_audio_control(media_audio_action_t value) { assert(held); if (!queue_ok) return false; action=value; ++submitted; return true; }
 '''
-    for name in ['current', 'publish', 'stop_input', 'finish_stop', 'dispatch', 'voice_control_enable', 'voice_control_status']:
+    for name in ['current', 'publish', 'stop_input', 'finish_stop', 'dispatch', 'retire_if_idle', 'voice_control_enable', 'voice_control_status']:
         source += '\n' + function('components/voice_control/src/voice_control.c', name)
     return source + r'''
 int main(void) {
@@ -110,7 +117,16 @@ int main(void) {
     voice_control_enable(true);
     finish_stop(stopped);
     assert(status.enabled && status.state == VOICE_STARTING);
-    worker = 0;
+    assert(!retire_if_idle());
+    voice_control_enable(false);finish_stop(generation);
+    assert(retire_if_idle() && worker == 0);
+    create_ok = false;
+    assert(voice_control_enable(true) == ESP_ERR_NO_MEM);
+    assert(!status.enabled && status.state == VOICE_ERROR && !worker);
+    create_ok = true;
+    assert(voice_control_enable(true) == ESP_OK && worker && status.enabled);
+    assert(!retire_if_idle()); /* An on request racing idle teardown is retained. */
+    lock = 0;
     assert(voice_control_enable(true) == ESP_ERR_INVALID_STATE);
     assert(!held);
     puts("PASS lifecycle: default off, allowlist, full queue, off/on generation, stale results, retry");

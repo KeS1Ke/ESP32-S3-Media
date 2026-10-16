@@ -1,5 +1,6 @@
 #include "board.h"
 #include "esp_log.h"
+#include "resource_guard.h"
 #include "media.h"
 #include "settings_store.h"
 #include "ui.h"
@@ -13,6 +14,7 @@ static const char *TAG = "box3_menu";
 void app_main(void)
 {
     ESP_LOGI(TAG, "Starting BOX3 LVGL 9 orientation-aware menu (320x240 initial)");
+    resource_guard_boot_report();
     board_init();
     /* NVS first: settings_store and wifi share the default partition; both
        init paths are idempotent. */

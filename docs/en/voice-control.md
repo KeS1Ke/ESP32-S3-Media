@@ -29,3 +29,9 @@ The next normal ESP-IDF 5.5.5 build resolves the pinned additions and updates `d
 **ESP compilation was not performed at the user's request. No firmware was flashed and microphone/recognition quality was not tested on hardware.** Host stubs do not validate hardware or RTOS scheduling. Check repeated enable/disable, play from pause, all four commands, missing card/model, UI rotation/page changes, Wi-Fi/camera coexistence, actual sample rate/channel, long-running memory and ADC standby.
 
 This first version targets near-field commands without AEC or a wake word. Loud playback, noise and similar speech in music can cause misses or false commands. Confidence/cooldown are not speaker authentication. A future AEC path needs a time-aligned speaker reference.
+
+## Concurrent startup and diagnostics
+
+The voice worker is now created on demand and exits after stop/error so the RTOS idle task can reclaim its 8 KiB stack. Model/buffers remain session-owned; the 2 KiB input copy now uses PSRAM while I2S DMA stays internal. A shared resource guard serializes voice/HTTP startup, checks internal/PSRAM free space and largest blocks, and holds a temporary 32 KiB internal reserve until startup finishes or fails. Conservative thresholds are defined in `resource_policy.h`; they are admission estimates, not guarantees about opaque ESP-SR allocations or other components. Home reports low memory instead of claiming successful startup.
+
+The reported return to the menu has no serial trace yet, so its cause remains unconfirmed. Boot logs now identify reset reason; stage logs include internal/PSRAM free/largest blocks and the current task's minimum free stack. Capture startup through failure to distinguish reset from UI navigation. No ESP compilation or hardware validation was performed.
