@@ -23,8 +23,9 @@ esp_err_t settings_store_init(void)
         ESP_LOGE(TAG, "nvs init failed: %s", esp_err_to_name(err));
         return err;
     }
-    s_ready = true;
-    return settings_control_start();
+    err = settings_control_start();
+    s_ready = err == ESP_OK;
+    return err;
 }
 
 esp_err_t settings_store_load(settings_t *out)

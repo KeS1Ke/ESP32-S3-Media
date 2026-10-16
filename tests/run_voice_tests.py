@@ -11,12 +11,12 @@ CC = os.environ.get('CC', 'cc')
 
 def function(path, name):
     source = (ROOT / path).read_text()
-    match = re.search(r'^([A-Za-z_][\w *]*\b)' + re.escape(name) + r'\(', source, re.M)
+    match = re.search(r'^([A-Za-z_][\w *]*\b)' + re.escape(name) + r'\([^;{}]*\)\s*\{', source, re.M)
     if not match:
         raise ValueError('Function definition not found: ' + name)
     start = match.start()
     pos = match.end() - 1
-    brace = source.index('{', pos)
+    brace = match.end() - 1
     depth, end = 1, brace + 1
     while depth:
         depth += (source[end] == '{') - (source[end] == '}')

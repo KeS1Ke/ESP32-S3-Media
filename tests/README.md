@@ -27,3 +27,7 @@ FIFO 核心不依赖平台，可另用 C17 编译器编译两个源文件运行�
 
 运行 `python3 tests/run_wifi_tests.py`，需要 Python 3 与 C17 编译器。测试生产队列、凭据副本与清理、输入边界、扫描状态/失败/重连中止、连接成功后保存和保存错误。没有进行 ESP 编译、触摸屏或真实 Wi-Fi 测试。
 资源保护：`python3 tests/run_resource_tests.py` 测试主机桩下的余量边界、碎片化、预留分配失败、释放和重试。语音生命周期测试增加按需任务创建失败与退出/重开。
+
+## 跨模块资源生命周期
+
+`python3 tests/run_lifecycle_tests.py`：Gallery 分配失败/页面与消费者引用/退出重开、Camera 关闭超时后重试、设置按需工作任务、套餐按需 HTTPS 与后台刷新。详见 [资源生命周期](../docs/资源生命周期.md)。主机桩不代替真实 LCD/RTOS/驱动验证。

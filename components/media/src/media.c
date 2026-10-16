@@ -430,6 +430,7 @@ static void tick_audio_title(void)
         audio_title_seen = false;
         return;
     }
+    if (!audio_title[0] || !audio_title[1]) return;
     const int64_t now = esp_timer_get_time();
     /* Every reason the flag is raised -- a new track, a new box, the page opening
        -- restarts the line, so the first character is always readable before it
@@ -884,6 +885,90 @@ static void forget_frames(void)
     prefetch_failed_index = -1;
 }
 
+/* The media task is the sole allocator. The UI owns a published Gallery
+   frame until it explicitly releases its lease after deleting the image. */
+static void release_gallery_if_idle(void)
+{
+    uint16_t *old[3] = {0};
+    portENTER_CRITICAL(&command_mux);
+    bool idle = !__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) &&
+                !__atomic_load_n(&video_active, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&ui_bound_frame, __ATOMIC_ACQUIRE) < 0;
+    if (idle) {
+        portENTER_CRITICAL(&frame_mux);
+        old[0] = frames[0]; old[1] = frames[1]; old[2] = prefetch_buf;
+        frames[0] = frames[1] = prefetch_buf = NULL;
+        frame_w = frame_h = 0;
+        portEXIT_CRITICAL(&frame_mux);
+    }
+    portEXIT_CRITICAL(&command_mux);
+    if (!idle) return;
+    for (int i = 0; i < 3; ++i) heap_caps_free(old[i]);
+    if (old[0] || old[1] || old[2]) {
+        forget_frames(); decoded_serial = -1;
+        image_release_resources();
+        text_release_resources();
+    }
+}
+
+static void prepare_gallery_resources(void)
+{
+    static int64_t retry_after;
+    if (!__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) || frames[0]) return;
+    int64_t now = esp_timer_get_time();
+    if (now < retry_after) return;
+    const size_t bytes = MEDIA_MAX_W * MEDIA_MAX_H * sizeof(uint16_t);
+    uint16_t *first = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint16_t *second = first ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    if (!first || !second) {
+        heap_caps_free(first); heap_caps_free(second);
+        snprintf(view_detail, sizeof(view_detail), "Gallery low memory - retry");
+        retry_after = now + 2000000;
+        return;
+    }
+    portENTER_CRITICAL(&frame_mux);
+    frames[0] = first; frames[1] = second;
+    portEXIT_CRITICAL(&frame_mux);
+    /* Prefetch is optional; a missing cache must not disable the Gallery. */
+    prefetch_buf = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    retry_after = 0;
+    forget_frames(); decoded_serial = -1;
+}
+
+static void update_title_resources(void)
+{
+    if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
+        portENTER_CRITICAL(&title_mux);
+        uint16_t *first = audio_title[0], *second = audio_title[1];
+        audio_title[0] = audio_title[1] = NULL;
+        audio_title_front_w = 0;
+        portEXIT_CRITICAL(&title_mux);
+        heap_caps_free(first); heap_caps_free(second);
+        if (audio_title_line) {
+            text_title_free(audio_title_line); audio_title_line = NULL;
+            audio_title_source[0] = 0;
+        }
+        if ((first || second) && !__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE)) text_release_resources();
+        return;
+    }
+    if (audio_title[0]) return;
+    static int64_t retry_after;
+    int64_t now = esp_timer_get_time();
+    if (now < retry_after) return;
+    size_t bytes = (size_t)TITLE_MAX_W * TITLE_MAX_H * 2;
+    uint16_t *first = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint16_t *second = first ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    if (!first || !second) {
+        heap_caps_free(first); heap_caps_free(second); retry_after = now + 2000000; return;
+    }
+    portENTER_CRITICAL(&title_mux);
+    audio_title[0] = first; audio_title[1] = second;
+    audio_title_front_w = 0;
+    portEXIT_CRITICAL(&title_mux);
+    retry_after = 0;
+    __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
+}
+
 static void publish_frame(int back, int out_w, int out_h)
 {
     portENTER_CRITICAL(&frame_mux);
@@ -897,6 +982,7 @@ static void publish_frame(int back, int out_w, int out_h)
 
 static void show_view(void)
 {
+    if (!frames[0] || !frames[1]) return;
     if (!__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) || __atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) return;
     int serial = __atomic_load_n(&box_serial, __ATOMIC_ACQUIRE);
     if (serial == decoded_serial) return;
@@ -1129,7 +1215,10 @@ static void media_task(void *arg)
     if (codec_ready) audio_hw_set_volume(volume_percent);
     else snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
     while (true) {
+        release_gallery_if_idle();
         media_camera_control_poll(sd_ready);
+        prepare_gallery_resources();
+        update_title_resources();
         /* Kept above the SD branch: a width retune must still take effect while
            the card is missing, which is when the title is on screen most. */
         tick_audio_title();
@@ -1258,17 +1347,8 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     media_camera_control_init();
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    frames[0] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    frames[1] = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    /* One viewport per buffer, at the widest box the UI can ask for and the one
-       line height the title draws at: a marquee step re-renders inside these, so
-       nothing is ever reallocated and the UI is never handed a moving stride. */
-    audio_title[0] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    audio_title[1] = heap_caps_malloc((size_t)TITLE_MAX_W * TITLE_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    /* Third frame for the picture fetched ahead; sized like the other two so any
-       box the UI can ask for fits. */
-    prefetch_buf = heap_caps_malloc(MEDIA_MAX_W * MEDIA_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!catalog || !frames[0] || !frames[1] || !prefetch_buf || !audio_title[0] || !audio_title[1]) {
+    /* Page-owned image/title buffers are allocated on first use by media_task. */
+    if (!catalog) {
         ESP_LOGE(TAG, "Media buffers were not allocated");
         /* Leave media_ok clear and publish a detail the UI already surfaces:
            Home's SD card (via media_sd_summary) and Audio/Gallery detail lines.
@@ -1360,7 +1440,7 @@ void media_audio_info(media_audio_info_t *out)
 
 bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
 {
-    if (!dst || !audio_title[0] || !audio_title[1]) return false;
+    if (!dst) return false;
     /* The media task commits pixels, box and id as one step under title_mux, and
        this copies them under the same lock: a marquee repaint cannot start
        overwriting the buffer between the geometry read and the memcpy, and a copy
@@ -1373,7 +1453,7 @@ bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *ou
     const int front = audio_title_front;
     const int width = audio_title_front_w;
     const int height = TEXT_TITLE_LINE_H;
-    if ((front == 0 || front == 1) && width >= 1 && height >= 1 && width <= dst_cap_w && height <= dst_cap_h) {
+    if (audio_title[0] && audio_title[1] && (front == 0 || front == 1) && width >= 1 && height >= 1 && width <= dst_cap_w && height <= dst_cap_h) {
         memcpy(dst, audio_title[front], (size_t)width * (size_t)height * sizeof(uint16_t));
         if (out_w) *out_w = width;
         if (out_h) *out_h = height;

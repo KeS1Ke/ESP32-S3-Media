@@ -296,7 +296,7 @@ void camera_close(void)
     if (s_worker && xSemaphoreTake(s_worker_done, pdMS_TO_TICKS(CAMERA_CLOSE_WAIT_MS)) != pdTRUE) {
         /* Worker stuck in the driver; leave its buffers alone, open() refuses until it exits. */
         ESP_LOGE(TAG, "close: worker did not stop in %d ms", CAMERA_CLOSE_WAIT_MS);
-        set_state(CAMERA_STATE_CLOSED);
+        set_state(CAMERA_STATE_ERROR);
         return;
     }
     /* Prevent new grabs and wait for a current short pixel copy to release.

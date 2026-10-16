@@ -21,7 +21,13 @@ typedef int esp_err_t;
 #define LOCK() ((void)0)
 #define UNLOCK() ((void)0)
 static jmp_buf finished;
-#define DELAY() longjmp(finished, 1)
+#define pdPASS 1
+static void *s_worker;
+static bool create_ok=true;
+static void control_task(void *arg);
+static int xTaskCreate(void (*fn)(void *),const char *name,int size,void *arg,int priority,void **handle)
+{(void)fn;(void)name;(void)size;(void)arg;(void)priority;if(!create_ok)return 0;*handle=(void *)1;return pdPASS;}
+static void vTaskDelete(void *task){(void)task;longjmp(finished,1);}
 '''
     header = (ROOT/'components/wifi/include/wifi.h').read_text()
     a=header.index('typedef enum { WIFI_CMD_ENABLE'); b=header.index('wifi_command_t;',a)+len('wifi_command_t;')
@@ -47,6 +53,8 @@ static void drain(void){if(!setjmp(finished))control_task(NULL);}
 int main(void){
     assert(wifi_request(WIFI_CMD_SCAN)==ESP_ERR_INVALID_STATE);
     s_ready=true;
+    create_ok=false;assert(wifi_request(WIFI_CMD_SCAN)==ESP_ERR_NO_MEM&&s_count==0&&!s_worker);
+    create_ok=true;
     assert(wifi_request(WIFI_CMD_CONNECT)==ESP_ERR_INVALID_ARG);
     assert(wifi_request_connect("","")==ESP_ERR_INVALID_ARG);
     assert(wifi_request_connect("test","short")==ESP_ERR_INVALID_ARG);
@@ -66,7 +74,7 @@ int main(void){
     uint32_t seq;wifi_command_t command;esp_err_t error;
     wifi_request_status(&seq,&command,&error);
     assert(seq==10&&command==WIFI_CMD_SCAN&&error==123);
-    assert(calls==10&&s_count==0);
+    assert(calls==10&&s_count==0&&!s_worker);
     puts("PASS Wi-Fi queue: validation, copied credentials, wiping, FIFO capacity, async errors");
 }
 '''

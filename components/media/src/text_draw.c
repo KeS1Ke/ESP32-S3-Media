@@ -1101,3 +1101,16 @@ bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int 
     snprintf(info, info_len, "Text %d/%d", page + 1, page_count);
     return true;
 }
+
+/* Media task only. Prepared audio title lines own their glyph copies. */
+void text_release_resources(void)
+{
+    free(cached_text); cached_text = NULL;
+    cached_path[0] = 0; cached_len = 0; line_count = 0;
+    jp_clear(); jp_fail_us = 0;
+    if (gbk_font) fclose(gbk_font);
+    if (unicode_map) fclose(unicode_map);
+    gbk_font = unicode_map = NULL; gbk_pairs = 0;
+    gbk_fail_us = unigbk_fail_us = 0;
+    gbk_missing_logged = unigbk_missing_logged = false;
+}

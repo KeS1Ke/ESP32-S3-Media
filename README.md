@@ -86,3 +86,5 @@ Home → Voice control enables four local Mandarin playback commands. Defaults o
 ## Phone control over Wi-Fi
 
 Enable Home → Phone control, open the displayed HTTP address on your phone and enter the six-digit code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
+
+See the [resource lifecycle and ownership matrix (Chinese)](docs/资源生命周期.md) for on-demand allocation, cleanup, and shared services that remain active.

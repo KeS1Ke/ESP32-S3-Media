@@ -170,3 +170,5 @@ void ui_create_plans(void);
 void ui_create_usage(void);
 extern const uint8_t _binary_icon_plans_rgb565a8_start[];
 extern const uint8_t _binary_icon_plans_rgb565a8_end[];
+
+void ui_camera_release_resources(void);
