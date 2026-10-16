@@ -296,9 +296,9 @@ typedef struct {
     bool abort;
 } jpeg_job_t;
 
+static uint8_t *pool;
 static uint8_t *jpeg_pool(void)
 {
-    static uint8_t *pool;
     if (!pool) pool = heap_caps_malloc(32 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!pool) pool = heap_caps_malloc(32 * 1024, MALLOC_CAP_8BIT);
     return pool;
@@ -733,4 +733,18 @@ bool image_decode_file(const char *path, uint16_t *dst, int box_w, int box_h, in
         ESP_LOGI(TAG, "Picture %s: %s -> %dx%d, %ld bytes, %d ms", path, info, *out_w, *out_h, file_len, elapsed_ms);
     }
     return ok;
+}
+
+void image_release_resources(void)
+{
+    heap_caps_free(acc_rgb); acc_rgb = NULL;
+    heap_caps_free(acc_cnt); acc_cnt = NULL;
+    heap_caps_free(acc_row); acc_row = NULL;
+    heap_caps_free(map_x); map_x = NULL;
+    heap_caps_free(map_y); map_y = NULL;
+    heap_caps_free(pool); pool = NULL;
+    acc_cap_w = acc_cap_h = acc_w = acc_h = 0;
+    map_x_cap = map_y_cap = 0;
+    acc_on = acc_row_on = false;
+    acc_row_y = -1;
 }

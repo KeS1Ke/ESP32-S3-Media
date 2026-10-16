@@ -27,12 +27,18 @@ void media_audio_info(media_audio_info_t *out);
 /* Copy the published track title into a buffer the caller owns. The media task
    keeps drawing that line (a long name scrolls), so binding its buffers directly
    would let the panel fetch pixels that are being overwritten. The copy runs
-   under the same short lock the media task commits under, so the pixels, their
+   under the same lock the media task commits under, so the pixels, their
    box and the id always belong together. Returns false when nothing usable is
-   published or when the published box does not fit the caller's buffer, before
-   touching it. On success *out_w / *out_h / *out_id describe the pixels copied:
+   published, when last_id matches the published id, or when the published box
+   does not fit the caller's buffer, before touching it or the output parameters. Use last_id = -1 to force the first copy.
+   On success *out_w / *out_h / *out_id describe the pixels copied:
    the box the draw used, never a request that has not been rendered yet. */
-bool media_audio_title_copy(uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
+bool media_audio_title_copy(int last_id, uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id);
+/* Explicit idempotent actions are evaluated by the media task, not from a
+   potentially stale UI/recognizer state snapshot. Explicit play permits background
+   playback; pause or a physical toggle clears that override. false means not queued. */
+typedef enum { MEDIA_AUDIO_PLAY, MEDIA_AUDIO_PAUSE, MEDIA_AUDIO_NEXT, MEDIA_AUDIO_PREV } media_audio_action_t;
+bool media_audio_control(media_audio_action_t action);
 void media_audio_toggle(void);
 void media_audio_next(void);
 void media_audio_prev(void);
@@ -46,7 +52,7 @@ void media_title_area(int width, int height);
 /* Whether the Audio page is on screen. The media task only advances the marquee
    while it is, and a song that is playing pauses once the page leaves. An
    off-screen title must not keep repainting a buffer nobody reads, and the
-   speaker must not keep going after the user has left. Opening the page
+   speaker pauses on leaving unless explicit voice/remote play enabled background playback. Opening the page
    repaints the title from the start; playback stays paused until K0. */
 void media_audio_visible(bool visible);
 

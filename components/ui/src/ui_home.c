@@ -1,4 +1,6 @@
 #include "ui_priv.h"
+#include "voice_control.h"
+#include "remote_control.h"
 
 #include <stdio.h>
 
@@ -7,36 +9,52 @@
 #include "esp_timer.h"
 
 static const char *TAG = "box3_menu";
-
-static const char *orientation_name(void)
-{
-    switch (ui_orientation) {
-    case BOARD_ORIENT_LANDSCAPE: return "Landscape";
-    case BOARD_ORIENT_PORTRAIT: return "Portrait";
-    case BOARD_ORIENT_LANDSCAPE_INV: return "Landscape 180";
-    case BOARD_ORIENT_PORTRAIT_INV: return "Portrait 180";
-    }
-    return "Unknown";
-}
+static lv_obj_t *voice_switch;
+static lv_obj_t *voice_label;
+static lv_obj_t *remote_switch;
+static lv_obj_t *remote_label;
 
 static void home_refresh(lv_timer_t *timer)
 {
     (void)timer;
     if (ui_page != PAGE_HOME) return;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (!ui_home_labels[i]) return;
     }
-    char text[4][48];
+    voice_status_t voice;
+    voice_control_status(&voice);
+    if (voice_label) ui_set_text(voice_label, voice.error == ESP_ERR_NO_MEM ? "Low memory - close other features" : voice_control_state_text(voice.state));
+    if (voice_switch) {
+        if (voice.enabled) lv_obj_add_state(voice_switch, LV_STATE_CHECKED);
+        else lv_obj_remove_state(voice_switch, LV_STATE_CHECKED);
+    }
+    remote_status_t remote;
+    remote_control_status(&remote);
+    if (remote_label) {
+        char detail[112];
+        if (remote.error == ESP_ERR_NO_MEM) snprintf(detail, sizeof(detail), "Low memory - close other features");
+        else if (remote.error != ESP_OK) snprintf(detail, sizeof(detail), "Phone control error");
+        else if (!remote.enabled) snprintf(detail, sizeof(detail), "%s", remote.running ? "Stopping..." : "Remote off");
+        else if (!remote.running) snprintf(detail, sizeof(detail), "Starting...");
+        else if (!remote.address[0]) snprintf(detail, sizeof(detail), "Connect Wi-Fi on device");
+        else snprintf(detail, sizeof(detail), "%s\n%s%s", remote.address,
+                      remote.paired ? "Paired" : "Code: ", remote.paired ? "" : remote.pin);
+        ui_set_text(remote_label, detail);
+    }
+    if (remote_switch) {
+        if (remote.enabled) lv_obj_add_state(remote_switch, LV_STATE_CHECKED);
+        else lv_obj_remove_state(remote_switch, LV_STATE_CHECKED);
+    }
+    char text[3][48];
     const uint64_t uptime = (uint64_t)esp_timer_get_time() / 1000000ULL;
     char summary[24];
     media_sd_summary(summary, sizeof(summary));
-    snprintf(text[0], sizeof(text[0]), "%s", orientation_name());
-    snprintf(text[1], sizeof(text[1]), "%s", board_accel_ready() ? "Online" : "Offline");
-    snprintf(text[2], sizeof(text[2]), "%llu m %llu s",
+    snprintf(text[0], sizeof(text[0]), "%s", board_accel_ready() ? "Online" : "Offline");
+    snprintf(text[1], sizeof(text[1]), "%llu m %llu s",
              (unsigned long long)(uptime / 60), (unsigned long long)(uptime % 60));
-    snprintf(text[3], sizeof(text[3]), "SD %s / %u KB", summary,
+    snprintf(text[2], sizeof(text[2]), "SD %s / %u KB", summary,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) / 1024));
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         ui_set_text(ui_home_labels[i], text[i]);
     }
 }
@@ -72,6 +90,25 @@ static void style_switch(lv_obj_t *sw)
     lv_obj_set_style_pad_all(sw, -4, LV_PART_KNOB);
 }
 
+static void voice_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+    bool enabled = lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    if (voice_control_enable(enabled) != ESP_OK) {
+        lv_obj_remove_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    }
+    home_refresh(NULL);
+}
+
+static void remote_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+    bool enabled = lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    if (remote_control_enable(enabled) != ESP_OK)
+        lv_obj_remove_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    home_refresh(NULL);
+}
+
 static void wifi_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
@@ -85,7 +122,11 @@ void ui_create_home(void)
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
-    ui_page_header("Home");
+    voice_switch = NULL;
+    voice_label = NULL;
+    remote_switch = NULL;
+    remote_label = NULL;
+    ui_page_header("Setting");
 
     const int margin = UI_MARGIN;
     const int content_w = ui_screen_w - 2 * margin;
@@ -94,7 +135,6 @@ void ui_create_home(void)
 
     /* Compact metrics so portrait (320) fits without clipping; landscape may
        scroll a few pixels. Content lives in a scroller below the header. */
-    const int hero_h = portrait ? 48 : 40;
     const int stat_h = portrait ? 30 : 24;
     const int set_h = portrait ? 36 : 30;
     const int gap = portrait ? 6 : 4;
@@ -114,21 +154,10 @@ void ui_create_home(void)
 
     int y = 4;
 
-    /* 1. Status: Display hero + Sensor / Uptime / Storage */
-    lv_obj_t *hero = ui_card(body, content_w, hero_h);
-    lv_obj_set_pos(hero, margin, y);
-    lv_obj_set_style_pad_all(hero, portrait ? 8 : 6, 0);
-
-    ui_home_titles[0] = ui_label(hero, "Display", 14, UI_TEXT_MUTED);
-    lv_obj_align(ui_home_titles[0], LV_ALIGN_TOP_LEFT, 0, 0);
-    ui_home_labels[0] = ui_label(hero, "...", 30, UI_TEXT);
-    lv_obj_align(ui_home_labels[0], LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    ui_entrance(hero, 40);
-    y += hero_h + gap;
-
+    /* 1. Status: Sensor / Uptime / Storage */
     const char *placeholders[3] = {"Sensor", "Uptime", "Storage"};
     for (int i = 0; i < 3; ++i) {
-        const int idx = i + 1;
+        const int idx = i;
         const int row_y = y + i * stat_h;
 
         if (i > 0) {
@@ -200,6 +229,30 @@ void ui_create_home(void)
     lv_obj_set_pos(wifi, margin, y);
     lv_obj_add_event_cb(wifi, wifi_event, LV_EVENT_CLICKED, NULL);
     y += 44;
+
+    lv_obj_t *voice_title = ui_label(body, "Voice control", 14, UI_TEXT);
+    lv_obj_set_pos(voice_title, margin, y);
+    voice_label = ui_label(body, "Mic off", 14, UI_TEXT_MUTED);
+    lv_obj_set_pos(voice_label, margin, y + 18);
+    voice_switch = lv_switch_create(body);
+    lv_obj_set_size(voice_switch, 48, 26);
+    lv_obj_align(voice_switch, LV_ALIGN_TOP_RIGHT, -margin, y + 6);
+    style_switch(voice_switch);
+    lv_obj_add_event_cb(voice_switch, voice_event, LV_EVENT_VALUE_CHANGED, NULL);
+    y += 44;
+
+    lv_obj_t *remote_title = ui_label(body, "Phone control", 14, UI_TEXT);
+    lv_obj_set_pos(remote_title, margin, y + 4);
+    remote_switch = lv_switch_create(body);
+    lv_obj_set_size(remote_switch, 48, 26);
+    lv_obj_align(remote_switch, LV_ALIGN_TOP_RIGHT, -margin, y);
+    style_switch(remote_switch);
+    lv_obj_add_event_cb(remote_switch, remote_event, LV_EVENT_VALUE_CHANGED, NULL);
+    remote_label = ui_label(body, "Remote off", 14, UI_TEXT_MUTED);
+    lv_obj_set_width(remote_label, content_w);
+    lv_label_set_long_mode(remote_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(remote_label, margin, y + 30);
+    y += 94;
 
     /* 3. Device info at the bottom of the content */
     {

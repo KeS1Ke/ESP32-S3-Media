@@ -9,9 +9,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-/* grab/release/info are provided by components/camera. The GNU weak fallbacks that
-   used to live here shadowed those implementations at archive-link time, so they are
-   gone. */
+/* grab/release/info are provided by components/camera. A host backend existed
+   in the removed simulator. The GNU weak fallbacks that used to
+   live here shadowed those implementations at archive-link time, so they are gone. */
 
 static const char *TAG = "box3_camera";
 
@@ -474,4 +474,19 @@ void ui_create_camera(void)
 
     ui_camera_timer = lv_timer_create(camera_tick, UI_CAMERA_REFRESH_MS, NULL);
     ESP_LOGI(TAG, "Camera page (preview %d ms; keys owned by shell)", UI_CAMERA_REFRESH_MS);
+}
+
+/* Called by the LVGL shell after its image widgets have been deleted. */
+void ui_camera_release_resources(void)
+{
+    lv_image_cache_drop(&s_preview_dsc);
+    lv_image_cache_drop(&s_review_dsc);
+    free(s_frame_copy); s_frame_copy = NULL;
+    free(s_xform_buf); s_xform_buf = NULL; s_xform_cap = 0;
+    free(s_review_buf); s_review_buf = NULL;
+    s_review_w = s_review_h = 0;
+    s_have_held = s_review_on = false;
+    memset(&s_held, 0, sizeof(s_held));
+    memset(&s_preview_dsc, 0, sizeof(s_preview_dsc));
+    memset(&s_review_dsc, 0, sizeof(s_review_dsc));
 }

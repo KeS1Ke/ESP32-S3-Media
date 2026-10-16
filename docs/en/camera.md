@@ -4,7 +4,7 @@
 
 [Back to overview](../../README.md) · [UI](ui.md) · [Board](board.md)
 
-> **Status (2026-10-12):** branch `feat/camera` has the HAL (`components/camera`, DVP + GC0308), the preview page `ui_camera.c` and capture-to-SD `capture.c`; **not yet accepted on real hardware** — pending checks are listed at the end. Design source: `/workspace/ESP32-BOX3-camera-gc0308-rework.md` beside the tree.
+> **Code status (2026-10-15):** main includes the HAL (`components/camera`, DVP + GC0308), preview page `ui_camera.c` and capture-to-SD `capture.c`. The host simulator has been removed. This audit fix has not been tested on hardware; pending checks are listed below.
 
 ## Hardware
 
@@ -63,6 +63,7 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 
 - `camera_capture_still()` returns a **320×240 RGB565** copy (`is_jpeg = false`).
 - The media task encodes it to JPEG with esp32-camera's `fmt2jpg` at **quality 80** and saves `/sdcard/DCIM/IMG_NNNN.JPG`; `NNNN` is the highest existing number + 1. Saving is asynchronous on the media task and never blocks the LVGL thread.
+- The removed host simulator used the same flow with `stb_image_write.h` (RGB565 → RGB888 → JPEG, quality 80).
 - Gallery's Pics mode treats `DCIM` as a second picture root alongside `PICTURE`.
 
 ## HAL notes
@@ -70,6 +71,7 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 - The public header `components/camera/include/camera.h` is frozen: 320×240 little-endian RGB565 preview, double-buffered, `camera_grab` / `camera_release` must pair. A GC0308 capture returns an RGB565 copy (`is_jpeg=false`), which the upper layer encodes to JPEG. When picking the next `IMG_NNNN` number, old `.bmp` files in DCIM are counted too so new photos never collide with earlier BMP numbers (intentional).
 - DVP backend `camera_dvp.c`: `camera_info()` reports `backend = "dvp"`. esp32-camera delivers big-endian RGB565; the HAL byte-swaps every pixel before handing it to the UI.
 - Kconfig: DVP (GC0308) by default; `NONE` always reports no device.
+- The host simulator was removed in `8a9f1cb`; the `BX3_CAM` backends exist only in git history.
 
 ## Pending checks on real hardware
 

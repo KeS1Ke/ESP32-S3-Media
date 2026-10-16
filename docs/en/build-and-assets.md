@@ -83,7 +83,7 @@ script's `TILES` table. The menu draws home, gallery, audio, camera and plans. T
 
 The 56×56 tile sits centred in a 66×66 canvas, and the 5 px left around it is where the drop shadow goes. On the firmware side the button is therefore
 a pure touch area — no background, outline or shadow is drawn, and the tile on screen is itself the button (`ui_menu.c`). To change an icon, replace
-`source/*.png` and run the script again; the edge length is recorded in `UI_ICON_EDGE` in `components/ui/src/ui_priv.h`.
+`source/*.png` and run the script again; the edge length is recorded in `UI_ICON_EDGE` in `components/ui/src/ui_priv.h`; rebuild the firmware after a change.
 
 The full attribution and licence text is in [assets/LICENSING.md](../../assets/LICENSING.md).
 
@@ -93,6 +93,12 @@ The full attribution and licence text is in [assets/LICENSING.md](../../assets/L
 
 To bring the CD-player look back, the script and the bitmaps can be recovered from git history: `git show 5d12be6:assets/vinyl/make_vinyl.py`, `git show 5d12be6:assets/vinyl/disc-132.rgb565a8`, and so on.
 
+The host simulator was removed in `8a9f1cb`; its asset generator and build commands are available only in git history.
+
 ## Datasheets
 
 The PDFs for the board connections, display, touch, accelerometer, codec and amplifier live in the local workspace's `instruction/`, and are reference material that is not committed with this repository. The sampling parameters for the display orientation can also be compared against ALIENTEK's [SC7A20H example](https://wiki.alientek.com/docs/Boards/IoT/DNESP32S3B3/example-idf/sc7a20h/).
+
+## esp-sr paths containing spaces
+
+esp-sr 2.0.1 emits raw `-L <path>` link items. The project root `CMakeLists.txt` converts these to CMake link directories after component registration, so paths containing spaces are quoted correctly. Do not patch `managed_components`; reinstalling the dependency retains this project-side fix.

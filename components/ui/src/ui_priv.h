@@ -83,8 +83,8 @@ extern int ui_gallery_shown_frame;
 extern int ui_audio_shown_title;
 extern lv_timer_t *ui_home_timer;
 extern lv_timer_t *ui_camera_timer;
-extern lv_obj_t *ui_home_labels[4];
-extern lv_obj_t *ui_home_titles[4];
+extern lv_obj_t *ui_home_labels[3];
+extern lv_obj_t *ui_home_titles[3];
 extern lv_obj_t *ui_settings_auto_switch;
 extern void ui_button_set_text(lv_obj_t *button, const char *text);
 extern bool ui_rebuild_requested;
@@ -107,8 +107,8 @@ extern const uint8_t _binary_school_240x320_rgb565_end[];
 #define UI_ICON_EDGE 66
 #define UI_ICON_BYTES (UI_ICON_EDGE * UI_ICON_EDGE * 3)
 
-extern const uint8_t _binary_icon_home_rgb565a8_start[];
-extern const uint8_t _binary_icon_home_rgb565a8_end[];
+extern const uint8_t _binary_icon_settings_rgb565a8_start[];
+extern const uint8_t _binary_icon_settings_rgb565a8_end[];
 extern const uint8_t _binary_icon_gallery_rgb565a8_start[];
 extern const uint8_t _binary_icon_gallery_rgb565a8_end[];
 extern const uint8_t _binary_icon_audio_rgb565a8_start[];
@@ -170,3 +170,5 @@ void ui_create_plans(void);
 void ui_create_usage(void);
 extern const uint8_t _binary_icon_plans_rgb565a8_start[];
 extern const uint8_t _binary_icon_plans_rgb565a8_end[];
+
+void ui_camera_release_resources(void);

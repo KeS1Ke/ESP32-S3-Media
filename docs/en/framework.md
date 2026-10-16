@@ -8,7 +8,7 @@ This page is for anyone adding something to the firmware: the layering, module o
 
 ## Boot chain and tasks
 
-`main/main.c` runs six steps in a fixed order. A failure in `settings_store_init`, `wifi_init` or `plan_monitor_start` only logs a warning and does not stop the later steps.
+`main/main.c` runs seven steps in a fixed order. A failure in `settings_store_init`, `wifi_init` or `plan_monitor_start` only logs a warning and does not stop the later steps.
 
 ```mermaid
 flowchart LR
@@ -17,30 +17,33 @@ flowchart LR
   set --> wifi["wifi_init()"]
   wifi --> media["media_start()"]
   media --> plan["plan_monitor_start()"]
-  plan --> ui["ui_start()"]
+  plan --> voice["voice_control_init()"]
+  voice --> ui["ui_start()"]
 ```
 
 | Task / execution unit | Priority | Stack | Responsibility |
 | --- | --- | --- | --- |
-| main_task | — | — | Runs the six steps above, then returns |
+| main_task | — | — | Runs the seven steps above, then returns |
 | media | 4 | 32 KB | SD, directory, decode, PCM output; consumes one FIFO command per pass |
 | lvgl | 5 | 10 KB | LVGL rendering, touch, rotation, page rebuilds |
 | audio_out | 6 | 3072 B | Pulls from the 64 KB PCM ring to feed the I2S DMA; created by the media task during codec init (`audio_out.c:79`/`:448`) |
+| voice | 4 | 8 KB | After the switch is on: loads the model, captures, resamples and runs MultiNet6 recognition; the UI only requests the switch (`voice_control.c`) |
 | esp_timer | 22 | — | Periodic callbacks such as the LVGL tick (2 ms) |
 
-The layering is one-way: ui uses board, media, camera, wifi, plan_monitor and settings_store only through their public headers. board does not know the layers above it; media does not know LVGL widgets; ui never touches I2C/SPI/SD files.
+The layering is one-way: ui uses board, media, camera, wifi, plan_monitor, settings_store and voice_control only through their public headers. board does not know the layers above it; media does not know LVGL widgets; ui never touches I2C/SPI/SD files.
 
 ## Module ownership
 
 | Path | Role | Public header |
 | --- | --- | --- |
-| `main/main.c` | The six boot steps | — |
+| `main/main.c` | The seven boot steps | — |
 | `components/board` | Platform: I2C, AW9523, ST7789, touch, accelerometer | `include/board.h` |
 | `components/media` | SD, image/video/text decode, audio, still capture | `include/media.h` |
 | `components/camera` | GC0308 preview and capture HAL | `include/camera.h` |
 | `components/wifi` | STA and SoftAP web provisioning | `include/wifi.h` |
 | `components/plan_monitor` | OpenCode Go usage and API key | `include/plan_monitor.h` |
 | `components/settings_store` | NVS for auto-rotate and accent | `include/settings_store.h` |
+| `components/voice_control` | Offline Mandarin voice control: model load, capture, recognition, command enqueue | `include/voice_control.h` |
 | `components/ui` | Main menu, feature pages, shared widgets | `include/ui.h` (`ui_start()`, `ui_keys_tick()`) |
 | `components/ui/src/ui_priv.h` | Component-internal contract: page enum, widget pointers, shared widgets | Component-internal |
 | `assets/` | Two menu wallpapers, two campus illustrations, and the menu icons (the menu draws home/gallery/audio/camera/plans; replacements must be the same size) | — |
@@ -60,7 +63,6 @@ Inside the ui component:
 | `ui_camera.c` | Camera |
 | `ui_wifi.c` | Wi-Fi |
 | `ui_plans.c` / `ui_usage.c` | Plans and usage |
-| `ui_settings.c` | Compatibility stub: `ui_create_settings()` calls `ui_create_home()` |
 
 ## Page (feature block) contract
 
@@ -115,7 +117,7 @@ Inside the ui component:
 | 2 | Home | `ui_home.c` |
 | 3 | Gallery (page and view state) | `ui_gallery.c` + `ui_audio.c::ui_refresh_media()` |
 | 4 | Audio (page and audio chain) | `ui_audio.c`, `audio_dec.c`, `audio_out.c` |
-| 5 | Settings (on Home) | the switch and accent in `ui_home.c`; `ui_settings.c` forwards to Home |
+| 5 | Settings (Home) | `ui_home.c`; `PAGE_SETTINGS` → `ui_create_home()` (`ui_state.c`) |
 | 10 | Camera | `components/camera/`, `ui_camera.c`, `capture.c` |
 | 11 | Wi-Fi provisioning | `components/wifi/`, `ui_wifi.c` |
 | 12 | Usage | `components/plan_monitor/`, `ui_plans.c`, `ui_usage.c` |

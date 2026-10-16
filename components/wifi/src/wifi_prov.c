@@ -94,14 +94,16 @@ static void fail_attempt(const char *why)
     set_state(WIFI_PROV_FAILED);
     if (++s_bad >= MAX_BAD_SUBMITS) {
         ESP_LOGW(TAG, "too many failed submissions, closing AP");
-        s_stop_as = WIFI_PROV_FAILED;
+        /* The final state must mean "hotspot closed": FAILED means "AP still
+           open for retry" to the UI and to GET /status. */
+        s_stop_as = WIFI_PROV_OFF;
         s_stop_req = true;
     }
 }
 
 void wifi_prov_note_bad_submit(void)
 {
-    if (++s_bad >= MAX_BAD_SUBMITS) { s_stop_as = WIFI_PROV_FAILED; s_stop_req = true; }
+    if (++s_bad >= MAX_BAD_SUBMITS) { s_stop_as = WIFI_PROV_OFF; s_stop_req = true; }
 }
 
 esp_err_t wifi_prov_submit(const char *ssid, const char *pass)
@@ -318,7 +320,10 @@ esp_err_t wifi_prov_start(void)
 /* Rotate the session token without touching the AP, its password or its
  * connected clients: same AP, new token, countdown restarted. With no AP up
  * there is nothing to rotate, so this is a normal new session. Called from the
- * wifi worker (WIFI_CMD_PROV_NEW_SESSION), never from the UI thread. */
+ * wifi worker (WIFI_CMD_PROV_NEW_SESSION), never from the UI thread. The
+ * session is also made visible again: a session that already succeeded (DONE)
+ * stops being a provisioning view on the screen while its hotspot stays up for
+ * the API-key window, and only this call can bring the credentials back. */
 esp_err_t wifi_prov_new_session(void)
 {
     if (!s_lock) {
@@ -339,9 +344,13 @@ esp_err_t wifi_prov_new_session(void)
     memcpy(s_token, token, sizeof(s_token));
     taskEXIT_CRITICAL(&s_mux);
     wifi_secure_zero(token, sizeof(token));
+    s_bad = 0;                                  /* the new session gets a fresh submit budget */
+    s_stop_req = false;                         /* and must not inherit a pending close */
     s_deadline_ms = now_ms() + CONFIG_WIFI_PROV_TIMEOUT_S * 1000LL;
     taskENTER_CRITICAL(&s_mux);
     s_st.seconds_left = CONFIG_WIFI_PROV_TIMEOUT_S;
+    if (s_st.state != WIFI_PROV_CONNECTING)     /* don't disturb an in-flight connect */
+        s_st.state = s_st.clients ? WIFI_PROV_CLIENT : WIFI_PROV_WAITING;
     taskEXIT_CRITICAL(&s_mux);
     xSemaphoreGive(s_lock);
     wifi_priv_bump_seq();

@@ -5,7 +5,7 @@
 static const char *TAG = "box3_menu";
 
 /* Explicit index -> page table, so the click handlers and the button layout
-   cannot drift apart. Order: Home, Gallery, Audio, Camera, Plans. */
+   cannot drift apart. Order: Setting, Gallery, Audio, Camera, Plans. */
 static const ui_page_t menu_pages[5] = {
     PAGE_HOME, PAGE_GALLERY, PAGE_AUDIO, PAGE_CAMERA, PAGE_PLANS,
 };
@@ -16,7 +16,7 @@ static const ui_page_t menu_pages[5] = {
    itself transparent. The descriptors are static because lv_image_set_src()
    keeps the pointer. */
 static const uint8_t *const menu_icon_blobs[5] = {
-    _binary_icon_home_rgb565a8_start,
+    _binary_icon_settings_rgb565a8_start,
     _binary_icon_gallery_rgb565a8_start,
     _binary_icon_audio_rgb565a8_start,
     _binary_icon_camera_rgb565a8_start,

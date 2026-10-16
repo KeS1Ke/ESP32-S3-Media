@@ -44,14 +44,14 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
 | 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans and Wi-Fi |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
-| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | SoftAP captive portal, credentials and session |
+| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | On-device scan/password keyboard; Plans API-key QR portal |
 | 2 | [Usage](docs/en/usage.md) · [中文](docs/用量.md) | OpenCode Go key and the Rolling / Weekly / Monthly windows |
 | 2 | [Camera](docs/en/camera.md) · [中文](docs/摄像头.md) | GC0308 preview and still capture |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). The ES7210 microphone is still not in the firmware. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi and the plan monitor, on top of the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). ES7210 microphone input is available through the opt-in offline voice-control module; it is off by default. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi and the plan monitor, on top of the display, touch, accelerometer, SD card and speaker.
 
 ## Build and flash
 
@@ -78,3 +78,13 @@ Two things are outside that grant and are documented separately in
 - the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, and the
   menu icons come from Apache-2.0 Material Symbols. The Audio page carries no bitmap artwork (v4 page);
   the vinyl disc and transport glyphs of the old CD-player page were deleted on 2026-10-11.
+
+## Offline voice control
+
+Home → Voice control enables four local Mandarin playback commands. Defaults off; see [setup, model flashing and validation limits](docs/en/voice-control.md).
+
+## Phone control over Wi-Fi
+
+Enable Home → Phone control, open the displayed HTTP address on your phone and enter the six-digit code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
+
+See the [resource lifecycle and ownership matrix (Chinese)](docs/资源生命周期.md) for on-demand allocation, cleanup, and shared services that remain active.

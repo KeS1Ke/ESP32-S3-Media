@@ -1,4 +1,5 @@
 #include "media_internal.h"
+#include "audio_input_internal.h"
 
 #include <string.h>
 
@@ -23,11 +24,16 @@ static const char *TAG = "box3_audio";
 /* Same bounds the decoder side clamps to; used here as defence in depth. */
 #define AUDIO_MIN_HZ 8000
 #define AUDIO_MAX_HZ 96000
+/* TX and RX both allocate internal DMA RAM. Four descriptors per direction
+   keep the full-duplex pair within the former TX-only memory budget. */
+#define AUDIO_DMA_DESC_NUM 4
+#define AUDIO_DMA_FRAME_NUM 512
 
 static i2c_master_dev_handle_t codec;
 static i2c_master_dev_handle_t expander;
 static i2c_master_bus_handle_t i2c_bus;
 static i2s_chan_handle_t tx;
+static i2s_chan_handle_t rx;
 static bool ready;
 static int16_t last_l;
 static int16_t last_r;
@@ -84,12 +90,12 @@ static uint8_t *pcm_ring_storage;
 static TaskHandle_t out_task;
 static void audio_out_task(void *arg);
 /* False while playback is paused or stopped: the output task stops consuming, the
-   DMA ring drains (~93 ms) and the speaker goes quiet, while the PCM ring keeps its
+   DMA ring drains (~46 ms) and the speaker goes quiet, while the PCM ring keeps its
    contents so resuming continues exactly where it left off. */
 static volatile bool out_active;
 
 /* --- Starvation sentinel ----------------------------------------------------------
-   The DMA ring (8 x 512 frames, ~93 ms) is the last buffer before the DAC and the only
+   The DMA ring (4 x 512 frames, ~46 ms) is the last buffer before the DAC and the only
    place a late feed is audible as such: auto_clear zeroes every buffer the driver
    retires while nothing has been written. Modelling that ring as a queue -- drained by
    wall time, refilled by what dma_feed actually wrote -- gives the one number that
@@ -97,7 +103,7 @@ static volatile bool out_active;
    pause, a flush or a jump simply restarts the model. A healthy path never reaches the
    warning below; it means the output stage lost the margin the PCM ring bought it, and
    the numbers say how badly. */
-#define DMA_RING_MS (8 * 512 * 1000 / MEDIA_OUT_HZ)
+#define DMA_RING_MS (AUDIO_DMA_DESC_NUM * AUDIO_DMA_FRAME_NUM * 1000 / MEDIA_OUT_HZ)
 static int64_t dma_last_us; /* 0 while the model is not running */
 static int32_t dma_queued_ms;
 
@@ -329,6 +335,12 @@ static bool es8311_init_44100(void)
 
 static void i2s_release(void)
 {
+    if (rx) {
+        /* RX has not been published yet on any bring-up failure. */
+        i2s_channel_disable(rx);
+        if (i2s_del_channel(rx) != ESP_OK) return;
+        rx = NULL;
+    }
     if (!tx) return;
     // i2s_del_channel() rejects a running channel, so stop it best-effort first.
     i2s_channel_disable(tx);
@@ -347,15 +359,15 @@ static bool i2s_start(void)
        try to drop it again first: i2s_new_channel() would overwrite the pointer
        and leak the old channel. If it still cannot be deleted, fail the retry
        instead of building a second channel. */
-    if (tx) {
+    if (tx || rx) {
         i2s_release();
-        if (tx) return false;
+        if (tx || rx) return false;
     }
     i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    channel.dma_desc_num = 8;
-    channel.dma_frame_num = 512;
+    channel.dma_desc_num = AUDIO_DMA_DESC_NUM;
+    channel.dma_frame_num = AUDIO_DMA_FRAME_NUM;
     channel.auto_clear = true;
-    if (i2s_new_channel(&channel, &tx, NULL) != ESP_OK) return false;
+    if (i2s_new_channel(&channel, &tx, &rx) != ESP_OK) return false;
     i2s_std_config_t standard = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MEDIA_OUT_HZ),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
@@ -364,7 +376,7 @@ static bool i2s_start(void)
             .bclk = I2S_BCLK,
             .ws = I2S_WS,
             .dout = I2S_DOUT,
-            .din = I2S_GPIO_UNUSED,
+            .din = GPIO_NUM_41,
             .invert_flags = {0},
         },
     };
@@ -373,6 +385,11 @@ static bool i2s_start(void)
         i2s_release();
         return false;
     }
+    if (i2s_channel_init_std_mode(rx, &standard) != ESP_OK) {
+        i2s_release();
+        return false;
+    }
+    /* RX stays disabled until the user enables Voice control. */
     if (i2s_channel_enable(tx) != ESP_OK) {
         i2s_release();
         return false;
@@ -497,6 +514,7 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         }
     }
     ready = true;
+    audio_input_attach(rx);
     /* The sentinel starts counting with the first real feed of the session. */
     dma_model_restart();
     int16_t silence[128] = {0};
@@ -533,7 +551,7 @@ void audio_hw_reset_stream(void)
 void audio_hw_flush_output(void)
 {
     if (pcm_ring) xStreamBufferReset(pcm_ring);
-    /* The DMA ring still holds up to 93 ms of the stream being dropped; without this
+    /* The DMA ring still holds up to 46 ms of the stream being dropped; without this
        that drain would read as starvation once feeding resumes. */
     dma_model_restart();
 }

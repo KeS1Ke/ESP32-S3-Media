@@ -47,7 +47,7 @@ TILES = {
     # Plans: teal/indigo subscriptions tile (Material-style stack + monitor).
     "plans": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x58, 0x56, 0xD6), "glyph": 0.62},
 }
-ICONS = tuple(TILES)
+ICONS = ("settings", "gallery", "audio", "camera", "plans")
 BLOB_BYTES = ICON_EDGE * ICON_EDGE * 3
 
 

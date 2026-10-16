@@ -19,7 +19,9 @@ static int64_t s_last_refresh_us;
 
 static const char *win_title[3] = {"Rolling (5h)", "Weekly", "Monthly"};
 
-/* Usage storage lives in components/plan_monitor/src/usage_store.c (NVS). */
+/* usage_store_* come from components/plan_monitor/src/usage_store.c (NVS). The
+ * host simulator that used to provide a second implementation was removed from
+ * the repository in 8a9f1cb; this file now only ever links the device one. */
 
 static usage_window_t *win_at(usage_snapshot_t *s, int i)
 {

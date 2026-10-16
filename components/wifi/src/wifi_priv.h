@@ -21,7 +21,7 @@ void      wifi_scan_on_done(void);
 int       wifi_scan_copy(wifi_ap_t *out, int max);
 
 /* wifi.c internals */
-void      wifi_priv_scan_finished(void);
+void      wifi_priv_scan_finished(esp_err_t error);
 void      wifi_priv_bump_seq(void);
 uint8_t   wifi_priv_last_reason(void);
 esp_err_t wifi_priv_save_target(void);       /* persist the current STA target to NVS */

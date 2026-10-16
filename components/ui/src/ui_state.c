@@ -26,7 +26,7 @@ int ui_gallery_shown_frame = -1;
 int ui_audio_shown_title = -1;
 lv_timer_t *ui_home_timer;
 lv_timer_t *ui_camera_timer;
-lv_obj_t *ui_home_labels[4];
+lv_obj_t *ui_home_labels[3];
 bool ui_rebuild_requested;
 
 void ui_create_for_page(ui_page_t page)
@@ -46,4 +46,4 @@ void ui_create_for_page(ui_page_t page)
 }
 
 lv_obj_t *ui_settings_auto_switch;
-lv_obj_t *ui_home_titles[4];
+lv_obj_t *ui_home_titles[3];

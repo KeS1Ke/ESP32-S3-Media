@@ -1,0 +1,54 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+class Element {
+ constructor(){this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.events={};this.dataset={};this.classList={toggle:()=>{}};}
+ setAttribute(k,v){this.attrs[k]=v}
+ addEventListener(k,v){this.events[k]=v}
+}
+const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
+const buttons=['play','pause','next','previous','capture'].map(cmd=>{const e=new Element();e.dataset.cmd=cmd;return e});
+const storage=new Map(),requests=[],responses=[];
+const ctx=vm.createContext({console,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,querySelectorAll:()=>buttons,hidden:false,activeElement:null,addEventListener:()=>{}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data}}});
+vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
+const evaluate=s=>vm.runInContext(s,ctx);
+const sample={state:2,track:2,tracks:5,position_ms:63000,duration_ms:180000,volume:35,sd_ready:true,voice_enabled:false,voice_state:0,voice_error:0,last_command:0,camera_ready:false,capture_busy:false,capture_count:0,capture_seq:0,capture_error:0};
+const response=(status,data)=>responses.push({status,data});
+(async()=>{
+ assert.equal(get('dashboard').hidden,true);assert.equal(get('controls').disabled,true);
+ get('pin').value='123';await get('pairForm').events.submit({preventDefault(){}});assert.equal(requests.length,0);
+ const token='0123456789abcdef0123456789abcdef';
+ get('pin').value='123456';response(200,{token});response(200,sample);
+ await get('pairForm').events.submit({preventDefault(){}});
+ assert.equal(requests[0].path,'/api/pair');assert.equal(requests[0].options.body,'123456');
+ assert.equal(get('dashboard').hidden,false);assert.equal(get('controls').disabled,false);
+ assert.equal(get('elapsed').textContent,'1:03');assert.equal(get('volumeValue').textContent,'35%');
+ assert.equal(get('captureButton').disabled,true);assert.equal(get('voiceSwitch').attrs['aria-checked'],'false');
+ response(202,{accepted:true});response(200,{...sample,state:1,track:3});await evaluate("send('next')");
+ assert.equal(requests.at(-2).options.headers.Authorization,'Bearer '+token);
+ assert.equal(requests.at(-2).options.body,'next');assert.equal(get('track').textContent,'曲目 03 / 05');
+ response(409,{error:'not_ready_or_busy'});response(200,sample);await evaluate("send('capture')");
+ assert.match(get('notice').textContent,/暂不可用/);
+ responses.push(new Error('offline'));await evaluate('poll()');assert.equal(get('controls').disabled,true);
+ const before=requests.length;await evaluate("send('next')");assert.equal(requests.length,before);
+ response(200,{...sample,voice_enabled:true,voice_state:2,camera_ready:true});await evaluate('poll()');
+ assert.equal(get('controls').disabled,false);assert.equal(get('voiceState').textContent,'正在聆听');assert.equal(get('captureButton').disabled,false);
+ response(200,{...sample,camera_ready:true,capture_seq:1,capture_count:1});await evaluate('poll()');assert.match(get('notice').textContent,/照片已保存/);
+ response(200,{...sample,capture_seq:2,capture_error:1});await evaluate('poll()');assert.match(get('notice').textContent,/保存失败/);
+ response(401,{error:'pair_required'});await evaluate('poll()');assert.equal(get('dashboard').hidden,true);assert.equal(storage.size,0);
+ // A status request completed after local logout must not re-enable controls.
+ evaluate("saveToken('"+token+"');pairedView()");let complete;
+ responses.push(()=>new Promise(resolve=>{complete=resolve}));const pending=evaluate('poll()');
+ get('disconnect').events.click();complete({ok:true,status:200,json:async()=>sample});await pending;
+ assert.equal(get('controls').disabled,true);assert.equal(get('dashboard').hidden,true);assert.equal(evaluate('online'),false);
+ // A late command failure must not revoke a newly paired session.
+ evaluate("saveToken('"+token+"');pairedView();connection(true)");
+ responses.push(()=>new Promise(resolve=>{complete=resolve}));const sending=evaluate("send('next')");
+ get('disconnect').events.click();
+ const replacement='abcdef0123456789abcdef0123456789';
+ evaluate("saveToken('"+replacement+"');pairedView();connection(true)");
+ complete({ok:false,status:401,json:async()=>({error:'pair_required'})});await sending;
+ assert.equal(evaluate('token'),replacement);assert.equal(evaluate('online'),true);
+ assert.equal(get('controls').disabled,false);
+ assert.equal(responses.length,0);
+ console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses');
+})().catch(e=>{console.error(e);process.exitCode=1});

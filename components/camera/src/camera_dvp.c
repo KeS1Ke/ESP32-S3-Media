@@ -177,6 +177,16 @@ static esp_err_t sensor_init(void)
     return ESP_OK;
 }
 
+/* Bound failed capture retries, including drivers that return immediately.
+   Saturate the counter and keep polling slowly in ERROR so a good frame recovers. */
+static void frame_failed(int *bad)
+{
+    if (*bad < 10) ++*bad;
+    if (*bad >= 10 && !s_stop) set_state(CAMERA_STATE_ERROR);
+    TickType_t delay = pdMS_TO_TICKS(*bad >= 10 ? 100 : 20);
+    vTaskDelay(delay ? delay : 1);
+}
+
 static void worker_task(void *arg)
 {
     (void)arg;
@@ -200,19 +210,18 @@ static void worker_task(void *arg)
     while (!s_stop) {
         camera_fb_t *fb = esp_camera_fb_get();
         if (!fb) {
-            if (++bad >= 10 && !s_stop) {
-                set_state(CAMERA_STATE_ERROR);
-            }
+            frame_failed(&bad);
             continue;
         }
-        bad = 0;
         if (fb->format != PIXFORMAT_RGB565 || fb->width != CAMERA_FRAME_W ||
             fb->height != CAMERA_FRAME_H || fb->len < CAMERA_FB_BYTES) {
             ESP_LOGW(TAG, "unexpected frame %ux%u fmt=%d len=%u", (unsigned)fb->width,
                      (unsigned)fb->height, (int)fb->format, (unsigned)fb->len);
             esp_camera_fb_return(fb);
+            frame_failed(&bad);
             continue;
         }
+        bad = 0;
 
         /* Pick a slot that is neither held by the UI nor the newest published. */
         int dst = -1;
@@ -296,7 +305,7 @@ void camera_close(void)
     if (s_worker && xSemaphoreTake(s_worker_done, pdMS_TO_TICKS(CAMERA_CLOSE_WAIT_MS)) != pdTRUE) {
         /* Worker stuck in the driver; leave its buffers alone, open() refuses until it exits. */
         ESP_LOGE(TAG, "close: worker did not stop in %d ms", CAMERA_CLOSE_WAIT_MS);
-        set_state(CAMERA_STATE_CLOSED);
+        set_state(CAMERA_STATE_ERROR);
         return;
     }
     /* Prevent new grabs and wait for a current short pixel copy to release.

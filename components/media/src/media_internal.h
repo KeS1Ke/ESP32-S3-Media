@@ -113,3 +113,9 @@ bool video_play_file(const char *path, video_target_t *target);
 
 bool media_should_yield(void);
 void media_idle_slice(void);
+
+/* Owning media task only, outside active decode/render calls. */
+void image_release_resources(void);
+void text_release_resources(void);
+
+void mp3_stream_video_release(void);
