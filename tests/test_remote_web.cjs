@@ -40,6 +40,15 @@ const response=(status,data)=>responses.push({status,data});
  responses.push(()=>new Promise(resolve=>{complete=resolve}));const pending=evaluate('poll()');
  get('disconnect').events.click();complete({ok:true,status:200,json:async()=>sample});await pending;
  assert.equal(get('controls').disabled,true);assert.equal(get('dashboard').hidden,true);assert.equal(evaluate('online'),false);
+ // A late command failure must not revoke a newly paired session.
+ evaluate("saveToken('"+token+"');pairedView();connection(true)");
+ responses.push(()=>new Promise(resolve=>{complete=resolve}));const sending=evaluate("send('next')");
+ get('disconnect').events.click();
+ const replacement='abcdef0123456789abcdef0123456789';
+ evaluate("saveToken('"+replacement+"');pairedView();connection(true)");
+ complete({ok:false,status:401,json:async()=>({error:'pair_required'})});await sending;
+ assert.equal(evaluate('token'),replacement);assert.equal(evaluate('online'),true);
+ assert.equal(get('controls').disabled,false);
  assert.equal(responses.length,0);
  console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses');
 })().catch(e=>{console.error(e);process.exitCode=1});

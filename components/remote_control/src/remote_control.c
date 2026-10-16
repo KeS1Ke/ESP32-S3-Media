@@ -1,5 +1,6 @@
 #include "remote_control.h"
 #include "remote_protocol.h"
+#include "resource_guard.h"
 #include "media.h"
 #include "voice_control.h"
 #include "esp_http_server.h"
@@ -220,6 +221,33 @@ static esp_err_t start_server(void)
     return ESP_OK;
 }
 
+/* Publish credentials only for a fully started, still-requested listener. */
+static void server_ready(uint32_t session, esp_err_t err, const char *new_token, const char *pin)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (generation == session && status.enabled) {
+        status.running = err == ESP_OK;
+        status.error = err;
+        if (err == ESP_OK) {
+            memcpy(token, new_token, sizeof(token));
+            memcpy(status.pin, pin, sizeof(status.pin));
+            status.paired = false;
+            bad_pins = 0;
+            locked_until = 0;
+        } else status.enabled = false;
+    }
+    xSemaphoreGive(lock);
+}
+
+static bool retire_if_idle(void)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool idle = !status.enabled && !server;
+    if (idle) worker = NULL;
+    xSemaphoreGive(lock);
+    return idle;
+}
+
 static void remote_worker(void *arg)
 {
     (void)arg;
@@ -239,24 +267,23 @@ static void remote_worker(void *arg)
         if (enabled && !server) {
             uint8_t random[16];
             esp_fill_random(random, sizeof(random));
-            xSemaphoreTake(lock, portMAX_DELAY);
-            for (int i = 0; i < 16; ++i) snprintf(token + i * 2, 3, "%02x", random[i]);
-            snprintf(status.pin, sizeof(status.pin), "%06lu", (unsigned long)(esp_random() % 1000000));
-            status.paired = false;
-            bad_pins = 0;
-            locked_until = 0;
-            xSemaphoreGive(lock);
-            esp_err_t err = start_server();
-            active_generation = session;
-            xSemaphoreTake(lock, portMAX_DELAY);
-            status.running = err == ESP_OK;
-            if (generation == session && err != ESP_OK) {
-                status.error = err;
-                status.enabled = false;
+            char new_token[33], pin[7];
+            for (int i = 0; i < 16; ++i) snprintf(new_token + i * 2, 3, "%02x", random[i]);
+            snprintf(pin, sizeof(pin), "%06lu", (unsigned long)(esp_random() % 1000000));
+            esp_err_t err = resource_guard_begin(RESOURCE_REMOTE);
+            if (err == ESP_OK) {
+                err = start_server();
+                resource_guard_end();
             }
-            xSemaphoreGive(lock);
+            active_generation = session;
+            server_ready(session, err, new_token, pin);
             /* Recheck a switch change that raced startup, without sleeping. */
             continue;
+        }
+        if (retire_if_idle()) {
+            resource_guard_log("remote worker retiring");
+            vTaskDelete(NULL);
+            return;
         }
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
@@ -264,18 +291,16 @@ static void remote_worker(void *arg)
 
 esp_err_t remote_control_init(void)
 {
-    if (worker) return ESP_OK;
+    if (lock) return ESP_OK;
+    esp_err_t err = resource_guard_init();
+    if (err != ESP_OK) return err;
     lock = xSemaphoreCreateMutex();
-    if (!lock) return ESP_ERR_NO_MEM;
-    if (xTaskCreate(remote_worker, "remote_ctl", 3072, NULL, 3, &worker) != pdPASS) {
-        worker = NULL; vSemaphoreDelete(lock); lock = NULL; return ESP_ERR_NO_MEM;
-    }
-    return ESP_OK;
+    return lock ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t remote_control_enable(bool enabled)
 {
-    if (!worker) return ESP_ERR_INVALID_STATE;
+    if (!lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(lock, portMAX_DELAY);
     if (enabled != status.enabled) {
         ++generation;
@@ -289,9 +314,17 @@ esp_err_t remote_control_enable(bool enabled)
         memset(token, 0, sizeof(token));
         memset(status.pin, 0, sizeof(status.pin));
     }
+    esp_err_t err = ESP_OK;
+    if (status.enabled && !worker) {
+        if (xTaskCreate(remote_worker, "remote_ctl", 3072, NULL, 3, &worker) != pdPASS) {
+            worker = NULL;
+            status.enabled = false;
+            status.error = err = ESP_ERR_NO_MEM;
+        }
+    }
+    if (worker) xTaskNotifyGive(worker);
     xSemaphoreGive(lock);
-    xTaskNotifyGive(worker);
-    return ESP_OK;
+    return err;
 }
 
 void remote_control_status(remote_status_t *out)

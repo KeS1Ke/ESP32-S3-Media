@@ -44,7 +44,7 @@ flowchart LR
 | 二级 | [显示与旋转](docs/显示与旋转.md) · [English](docs/en/display-and-rotation.md) | ST7789、触摸映射、重力方向 |
 | 二级 | [界面](docs/界面.md) · [English](docs/en/ui.md) | 主菜单和各功能页的布局与操作，含 Camera、Plans、Wi-Fi |
 | 二级 | [媒体](docs/媒体.md) · [English](docs/en/media.md) | SD 目录、图片、文本、视频、音乐、字库（含历史缺陷复核） |
-| 二级 | [配网](docs/配网.md) · [English](docs/en/provisioning.md) | SoftAP 强制门户、凭据与会话 |
+| 二级 | [配网](docs/配网.md) · [English](docs/en/provisioning.md) | 设备端扫描与密码键盘；套餐 API Key 扫码网页 |
 | 二级 | [用量](docs/用量.md) · [English](docs/en/usage.md) | OpenCode Go 密钥与 Rolling / Weekly / Monthly |
 | 二级 | [摄像头](docs/摄像头.md) · [English](docs/en/camera.md) | GC0308 预览与拍照 |
 | 二级 | [器件](docs/器件.md) · [English](docs/en/components.md) | 各器件手册摘要：型号、总线与地址、寄存器与时序要点、与固件对应、手册缺口 |

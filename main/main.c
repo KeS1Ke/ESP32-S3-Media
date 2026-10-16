@@ -19,7 +19,7 @@ void app_main(void)
     /* NVS first: settings_store and wifi share the default partition; both
        init paths are idempotent. */
     if (settings_store_init() != ESP_OK) ESP_LOGW(TAG, "settings will not persist");
-    /* Auto-starts the SoftAP portal when NVS has no credentials. */
+    /* No saved credentials: wait for on-device Wi-Fi setup in STA mode. */
     if (wifi_init() != ESP_OK) ESP_LOGW(TAG, "wifi_init failed");
     /* Neither of these can report failure to the caller: a task that never
        started only shows up in the serial log. */

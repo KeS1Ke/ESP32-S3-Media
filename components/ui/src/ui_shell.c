@@ -63,6 +63,7 @@ static int64_t ui_gallery_delete_note_us;
 static void keys_go_menu(void)
 {
     if (ui_page == PAGE_MENU) return;
+    ESP_LOGI(TAG, "Navigation: physical key -> menu from page %d", (int)ui_page);
     ui_page = PAGE_MENU;
     ui_rebuild_requested = true;
 }

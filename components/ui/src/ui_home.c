@@ -32,10 +32,11 @@ static void home_refresh(lv_timer_t *timer)
     remote_control_status(&remote);
     if (remote_label) {
         char detail[112];
-        if (remote.error != ESP_OK) snprintf(detail, sizeof(detail), "Phone control error");
+        if (remote.error == ESP_ERR_NO_MEM) snprintf(detail, sizeof(detail), "Low memory - close other features");
+        else if (remote.error != ESP_OK) snprintf(detail, sizeof(detail), "Phone control error");
         else if (!remote.enabled) snprintf(detail, sizeof(detail), "%s", remote.running ? "Stopping..." : "Remote off");
         else if (!remote.running) snprintf(detail, sizeof(detail), "Starting...");
-        else if (!remote.address[0]) snprintf(detail, sizeof(detail), "Connect Wi-Fi or start setup hotspot");
+        else if (!remote.address[0]) snprintf(detail, sizeof(detail), "Connect Wi-Fi on device");
         else snprintf(detail, sizeof(detail), "%s\n%s%s", remote.address,
                       remote.paired ? "Paired" : "Code: ", remote.paired ? "" : remote.pin);
         ui_set_text(remote_label, detail);
