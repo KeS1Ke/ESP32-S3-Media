@@ -3,6 +3,7 @@
 #include "remote_control.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -13,6 +14,9 @@ static lv_obj_t *voice_switch;
 static lv_obj_t *voice_label;
 static lv_obj_t *remote_switch;
 static lv_obj_t *remote_label;
+static lv_obj_t *remote_qr;
+static bool remote_scan_mode;
+static char remote_qr_address[48];
 
 static void home_refresh(lv_timer_t *timer)
 {
@@ -44,6 +48,22 @@ static void home_refresh(lv_timer_t *timer)
     if (remote_switch) {
         if (remote.enabled) lv_obj_add_state(remote_switch, LV_STATE_CHECKED);
         else lv_obj_remove_state(remote_switch, LV_STATE_CHECKED);
+    }
+    if (remote_qr) {
+        const bool ready = remote.enabled && remote.running &&
+                           remote.error == ESP_OK && remote.address[0];
+        if (!ready) {
+            lv_obj_add_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
+            remote_qr_address[0] = 0;
+        } else if (strcmp(remote_qr_address, remote.address)) {
+            if (lv_qrcode_update(remote_qr, remote.address, strlen(remote.address)) == LV_RESULT_OK) {
+                snprintf(remote_qr_address, sizeof(remote_qr_address), "%s", remote.address);
+                lv_obj_remove_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
+                ui_set_text(remote_label, "QR unavailable - use address mode");
+            }
+        }
     }
     char text[3][48];
     const uint64_t uptime = (uint64_t)esp_timer_get_time() / 1000000ULL;
@@ -116,6 +136,13 @@ static void wifi_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
+static void remote_scan_event(lv_event_t *event)
+{
+    (void)event;
+    remote_scan_mode = !remote_scan_mode;
+    ui_rebuild_requested = true;
+}
+
 void ui_create_home(void)
 {
     if (ui_home_timer) {
@@ -126,6 +153,8 @@ void ui_create_home(void)
     voice_label = NULL;
     remote_switch = NULL;
     remote_label = NULL;
+    remote_qr = NULL;
+    remote_qr_address[0] = 0;
     ui_page_header("Setting");
 
     const int margin = UI_MARGIN;
@@ -254,6 +283,33 @@ void ui_create_home(void)
     lv_obj_set_pos(remote_label, margin, y + 30);
     y += 94;
 
+    lv_obj_t *scan = ui_button(body, remote_scan_mode ? "Address mode" : "Scan QR", content_w, 32);
+    lv_obj_set_pos(scan, margin, y);
+    lv_obj_add_event_cb(scan, remote_scan_event, LV_EVENT_CLICKED, NULL);
+    y += 38;
+    if (remote_scan_mode) {
+        lv_obj_t *hint = ui_label(body, "Same Wi-Fi: scan, then enter code", 14, UI_TEXT_MUTED);
+        lv_obj_set_width(hint, content_w);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+        lv_obj_set_pos(hint, margin, y);
+        y += 36;
+        lv_obj_t *qr_panel = lv_obj_create(body);
+        lv_obj_remove_style_all(qr_panel);
+        lv_obj_set_size(qr_panel, 176, 176);
+        lv_obj_set_pos(qr_panel, (ui_screen_w - 176) / 2, y);
+        lv_obj_set_style_bg_color(qr_panel, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(qr_panel, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(qr_panel, LV_OBJ_FLAG_SCROLLABLE);
+        remote_qr = lv_qrcode_create(qr_panel);
+        lv_qrcode_set_size(remote_qr, 128);
+        lv_qrcode_set_dark_color(remote_qr, lv_color_black());
+        lv_qrcode_set_light_color(remote_qr, lv_color_white());
+        /* Four modules of quiet zone even for the shortest device URL. */
+        lv_obj_set_pos(remote_qr, 24, 24);
+        lv_obj_add_flag(qr_panel, LV_OBJ_FLAG_HIDDEN);
+        y += 184;
+    }
+
     /* 3. Device info at the bottom of the content */
     {
         lv_obj_t *rule = ui_hairline(body, content_w);
@@ -278,6 +334,8 @@ void ui_create_home(void)
     ui_entrance(device, 160);
 
     home_refresh(NULL);
+    if (remote_qr && !lv_obj_has_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN))
+        lv_obj_scroll_to_view(lv_obj_get_parent(remote_qr), LV_ANIM_OFF);
     ui_home_timer = lv_timer_create(home_refresh, 1000, NULL);
     if (!ui_home_timer) ESP_LOGW(TAG, "home refresh timer not created");
 }

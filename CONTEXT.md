@@ -1,13 +1,15 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。图标主菜单五格（Setting / Gallery / Audio / Camera / Plans），Setting 内含配网入口（Wi-Fi 页）与显示项，另有 Usage 内页；功能包括图片·MJPEG·音频·txt 播放、四向转屏、离线语音、手机控制与用量页。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量。启动链 9 步（`main/main.c`）：`resource_guard_boot_report` → `board_init` → `settings_store_init` → `wifi_init` → `media_start` → `plan_monitor_start` → `voice_control_init` → `remote_control_init` → `ui_start`；除启动链本身，每步失败只告警不中断。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史；当前分支与验证状态见 `STATE.md`。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。图标主菜单六格（Setting / Gallery / Video / Audio / Camera / Plans），Setting 内含配网入口（Wi-Fi 页）与显示项，另有 Usage 内页；功能包括图片·MJPEG·音频·txt 播放、**AVI 视频播放（Video 页：选片/出声/暂停）**、四向转屏、离线语音、手机控制与用量页。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量；Video 用 K0 播放/暂停、K1/K2 选片（选中即播），返回靠左上角触摸键。启动链 9 步（`main/main.c`）：`resource_guard_boot_report` → `board_init` → `settings_store_init` → `wifi_init` → `media_start` → `plan_monitor_start` → `voice_control_init` → `remote_control_init` → `ui_start`；除启动链本身，每步失败只告警不中断。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史；当前分支与验证状态见 `STATE.md`。
 
 ## 术语
+
+页面退出与服务关闭是两种操作：离开 Audio 暂停播放并释放曲名资源，离开 Setting 不关闭已启用的 Wi-Fi、语音或手机服务。手机/语音显式播放会请求打开 Audio；左上角返回按页面父子层级逐层退出。
 
 | 术语 | 定义（每条 ≤2 行，不写实现细节） |
 |---|---|
 | **画面框 / box** | Gallery 里媒体可用的绘制区域。v4 起为整屏（`ui_screen_w/h`）；旧版曾左右各留 12 px |
-| **视图三模式** | `MEDIA_VIEW_PICTURE / VIDEO / TEXT`（屏上 Pics / Video / Text）。开机固定 Pics，没有模式切换入口，Video/Text 当前不可达（见 `docs/adr/0001`） |
+| **视图三模式** | `MEDIA_VIEW_PICTURE / VIDEO / TEXT`。Gallery 进页显式声明 Pics，Video 由独立 Video 页声明并起播；TEXT 仍不可达（入口缺失见 `docs/adr/0001`） |
 | **媒体就绪标志** | `media_ok`：区分"卡上没内容"与"媒体任务启动失败"，避免页面永远空白。`media_ready()` 已于 2026-10-11 删除，UI 读 `media_sd_summary()` / 各页 detail 字符串 |
 | **预取（prefetch）** | Gallery 提前解码下一张，翻页不等解码；离开页面时主动放弃 |
 | **帧绑定 / `frame_id`** | UI 只在媒体任务发布新帧后才重绑图，避免读到半张图 |
@@ -28,7 +30,7 @@
 |---|---|
 | `components/board/`、`components/camera/` | 板级驱动（I²C0 + AW9523、ST7789、CHSC5432、SC7A20H、实体键 `board_keys.c`）与 GC0308 DVP 摄像头 |
 | `components/media/` | 媒体层：SD 扫描、图片（PNG/JPEG/BMP）、MJPEG、音频（MP3/FLAC/WAV + ES8311）、txt 绘制、字库 |
-| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Gallery、Audio、Camera、Plans/Usage、Wi-Fi、Setting |
+| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Gallery、Video（`ui_video.c`）、Audio、Camera、Plans/Usage、Wi-Fi、Setting |
 | `components/wifi/`、`components/plan_monitor/`、`components/settings_store/` | 配网热点与门户、OpenCode 用量页、NVS 设置持久化 |
 | `components/voice_control/`、`components/remote_control/`、`components/resource_guard/` | 离线语音（#10）、手机控制（#11）、资源准入与回收（#12） |
 | `main/` | 入口：9 步启动链，每步失败只告警不中断 |
@@ -44,10 +46,12 @@
 - 门禁（verify）：构建退出码 0、应用大小不超过 `factory` 分区且 `check_sizes.py` 报有余量；本次尺寸见 `STATE.md`
 - 完整烧录：`idf.py -p <PORT> flash`，或等价的 `cd build && python -m esptool --chip esp32s3 -p <PORT> -b 460800 --before default_reset --after hard_reset write_flash @flash_args`；必须包含 `build/flash_args` 里的引导程序、分区表、应用及 `0x410000` 的语音模型
 - 抓启动日志：先 `dtr=False`（否则芯片被按在复位/下载态），再脉冲 `rts` 复位，然后按 115200 读
-- 回归：见 `tests/README.md`；FIFO 核心可独立运行；依赖已删除模拟器的旧 Windows 集成测试已于 2026-10-14 从树中移除。
+- 回归：见 `tests/README.md`；FIFO 核心可独立运行，旧 Windows 集成测试依赖已删除的模拟器，当前树不可运行。
 - 素材重生成：`assets/icons/make_icons.py`（`assets/vinyl/make_vinyl.py` 已于 2026-10-11 删除，需要时从 git 历史 `5d12be6` 取回）
 
 ## 决策索引（只留指针，不写摘要）
+
+- `docs/adr/0002-paired-phone-subscription-configuration.md` — 订阅配置统一归入已配对的手机控制
 
 - `docs/adr/0001-v4-ui-supersedes-cd-player.md` — v4 图标菜单取代 CD 播放器页，Gallery 模式入口暂缺；追加决定：2026-10-11 删掉无人引用的标题通道与死素材
 

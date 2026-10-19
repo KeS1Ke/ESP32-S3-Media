@@ -82,7 +82,6 @@ static void control_task(void *arg)
             case WIFI_CMD_PROV_START: err = wifi_prov_start(); break;
             case WIFI_CMD_PROV_STOP: err = wifi_prov_stop(); break;
             case WIFI_CMD_FORGET: err = wifi_forget(); break;
-            case WIFI_CMD_PROV_NEW_SESSION: err = wifi_prov_new_session(); break;
             case WIFI_CMD_SCAN: err = wifi_scan_start(); break;
             case WIFI_CMD_CONNECT:
                 err = wifi_prov_stop();
@@ -104,19 +103,4 @@ esp_err_t wifi_control_start(void)
     if (!s_lock) return ESP_ERR_NO_MEM;
     s_ready = true;
     return ESP_OK;
-}
-
-static wifi_plan_key_handler_t s_key_handler;
-void wifi_plan_key_register(wifi_plan_key_handler_t handler)
-{
-    if (!s_ready) return;
-    LOCK(); s_key_handler = handler; UNLOCK();
-}
-esp_err_t wifi_plan_key_handle(const char *action, const char *plan, const char *key,
-                              size_t length, char *mask, size_t cap, bool *has_key)
-{
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
-    LOCK(); wifi_plan_key_handler_t handler = s_key_handler; UNLOCK();
-    if (!handler) return ESP_ERR_INVALID_STATE;
-    return handler(action, plan, key, length, mask, cap, has_key);
 }

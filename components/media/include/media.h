@@ -49,11 +49,9 @@ int media_audio_volume(void);
    normalised to that line. A width change restarts the line at the first
    character. */
 void media_title_area(int width, int height);
-/* Whether the Audio page is on screen. The media task only advances the marquee
-   while it is, and a song that is playing pauses once the page leaves. An
-   off-screen title must not keep repainting a buffer nobody reads, and the
-   speaker pauses on leaving unless explicit voice/remote play enabled background playback. Opening the page
-   repaints the title from the start; playback stays paused until K0. */
+/* Explicit play from voice/phone requests Audio; LVGL acknowledges by showing it.
+   Leaving pauses playback and releases title resources, preserving resume position. */
+bool media_audio_page_requested(void);
 void media_audio_visible(bool visible);
 
 typedef enum { MEDIA_VIEW_PICTURE = 0, MEDIA_VIEW_VIDEO = 1, MEDIA_VIEW_TEXT = 2 } media_view_t;
@@ -73,9 +71,16 @@ typedef struct {
     /* 0..99 while a picture is being decoded, -1 when nothing is running. */
     int progress;
     char detail[72];
+    /* Basename of the item the view is on, "" when the catalog has none. Longer
+       FAT names are cut to fit: the status line shows it on one 320 px row. */
+    char name[64];
 } media_view_info_t;
 
 media_view_t media_view_get(void);
+/* The page that is open sets the mode it shows. media_view_request() only arms
+   the box; a page showing video must call this after requesting, so the media
+   task starts the file the index points at. Gallery keeps PICTURE. */
+void media_view_set_mode(media_view_t mode);
 void media_view_info(media_view_info_t *out);
 void media_view_request(int box_w, int box_h);
 void media_view_step(int delta);

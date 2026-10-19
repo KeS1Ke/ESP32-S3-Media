@@ -137,15 +137,20 @@ esp_err_t audio_input_start(void)
     adc = es7210_codec_new(&cfg);
     if (!adc) { err = ESP_FAIL; goto fail; }
     esp_codec_dev_sample_info_t fs = {.sample_rate = 44100, .channel = 2, .bits_per_sample = 16};
+    /* ES7210 enable reselects MIC1 and resets its PGA gain. Apply gain after
+       enabling, as esp_codec_dev_open does when restoring codec settings. */
     if (adc->set_fs(adc, &fs) != ESP_CODEC_DEV_OK ||
-        adc->set_mic_gain(adc, 30.0f) != ESP_CODEC_DEV_OK ||
-        adc->enable(adc, true) != ESP_CODEC_DEV_OK) {
+        adc->enable(adc, true) != ESP_CODEC_DEV_OK ||
+        adc->set_mic_gain(adc, 30.0f) != ESP_CODEC_DEV_OK) {
         err = ESP_FAIL;
         goto fail;
     }
     err = i2s_channel_enable(rx);
     if (err != ESP_OK) goto fail;
     running = true;
+    uint8_t gain = 0;
+    read_reg(&ctrl, 0x43, 1, &gain, 1);
+    ESP_LOGI(TAG, "DIAG MIC1 gain register=0x%02x", gain);
     return ESP_OK;
 fail:
     audio_input_stop();

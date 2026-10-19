@@ -1,5 +1,6 @@
 """Host tests for actual HTTP guard/dispatch functions; no ESP compilation."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 from run_voice_tests import ROOT, function, run
@@ -21,6 +22,7 @@ typedef int esp_err_t;
 #define ESP_ERR_TIMEOUT 2
 #define ESP_ERR_INVALID_STATE 3
 #define ESP_ERR_NO_MEM 4
+#define ESP_ERR_INVALID_ARG 5
 #define pdPASS 1
 #define portMAX_DELAY 0
 typedef struct {bool enabled,running,paired; int error; char address[48],pin[7];} remote_status_t;
@@ -39,10 +41,11 @@ static bool create_ok=true;
 static void remote_worker(void *arg){(void)arg;}
 static int xTaskCreate(void (*fn)(void *),const char *name,int size,void *arg,int priority,void **handle)
 {(void)fn;(void)name;(void)size;(void)arg;(void)priority;assert(held);if(!create_ok)return 0;*handle=(void *)1;return pdPASS;}
-typedef struct {const char *host,*origin,*auth,*body; size_t content_len,offset; int recv_limit; char code[40],response[128];} httpd_req_t;
+typedef struct {const char *host,*origin,*auth,*body,*uri; size_t content_len,offset; int recv_limit; char code[40],response[768];} httpd_req_t;
 static size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *name){return !strcmp(name,"Origin") && r->origin ? strlen(r->origin):0;}
 static int httpd_req_get_hdr_value_str(httpd_req_t *r,const char *name,char *out,size_t cap){const char *v=!strcmp(name,"Host")?r->host:!strcmp(name,"Origin")?r->origin:r->auth;if(!v||strlen(v)>=cap)return -1;strcpy(out,v);return ESP_OK;}
-static int httpd_req_recv(httpd_req_t *r,char *out,size_t len){if(r->recv_limit<0)return -1;if(r->recv_limit>0&&len>(size_t)r->recv_limit)len=r->recv_limit;memcpy(out,r->body+r->offset,len);r->offset+=len;return (int)len;}
+static bool revoke_on_read;
+static int httpd_req_recv(httpd_req_t *r,char *out,size_t len){if(revoke_on_read)status.enabled=false;if(r->recv_limit<0)return -1;if(r->recv_limit>0&&len>(size_t)r->recv_limit)len=r->recv_limit;memcpy(out,r->body+r->offset,len);r->offset+=len;return (int)len;}
 static void httpd_resp_set_status(httpd_req_t *r,const char *code){snprintf(r->code,sizeof(r->code),"%s",code);}
 static void httpd_resp_set_type(httpd_req_t *r,const char *type){(void)r;(void)type;}
 static void httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value){(void)r;(void)key;(void)value;}
@@ -56,6 +59,30 @@ static int voice_control_enable(bool v){assert(held);voice=v;return ESP_OK;}
 static int media_camera_capture(void){assert(held);++captures;return accept?ESP_OK:1;}
 '''
     for name in ['host_allowed','reply','authorized','body_read','pair','command','server_ready','retire_if_idle','remote_control_enable']:
+        source += '\n'+function('components/remote_control/src/remote_control.c',name)
+    source += r'''
+#include <stdlib.h>
+#include "cJSON.h"
+#define PLAN_ID_OPENCODE_GO "opencode_go"
+#define USAGE_API_KEY_MAX 256
+#define USAGE_API_KEY_MIN 8
+#define CMD_SET 1
+static int key_submissions, key_failure;
+static char saved_key[257];
+typedef struct {bool has_key,key_pending,busy;int key_error,result;} plan_monitor_info_t;
+static void plan_monitor_info(plan_monitor_info_t *p){*p=(plan_monitor_info_t){.has_key=true};}
+static int plan_enqueue(int cmd,const char *key,size_t len){(void)cmd;assert(held);if(key_failure)return key_failure;memcpy(saved_key,key,len);saved_key[len]=0;++key_submissions;return ESP_OK;}
+static int plan_monitor_clear_key(void){assert(held);if(key_failure)return key_failure;saved_key[0]=0;++key_submissions;return ESP_OK;}
+static void plan_monitor_secure_zero(void *p,size_t n){memset(p,0,n);}
+#define request plan_enqueue
+'''
+    source += function('components/plan_monitor/src/plan_control.c','plan_monitor_set_key')
+    source += '\n#undef request\n'
+    code=(ROOT/'components/remote_control/src/remote_control.c').read_text()
+    a=code.index('typedef struct {\n    const char *id, *name;')
+    b=code.index('static bool paired_request',a)
+    source += code[a:b]
+    for name in ['paired_request','plan_list','find_plan_action','plan_change']:
         source += '\n'+function('components/remote_control/src/remote_control.c',name)
     return source+r'''
 static httpd_req_t request(const char *body){return (httpd_req_t){.host="192.168.43.123:8080",.body=body,.content_len=strlen(body)};}
@@ -104,18 +131,45 @@ int main(void){
     create_ok=true;assert(remote_control_enable(true)==ESP_OK&&worker&&status.enabled);
     assert(!retire_if_idle());
     assert(!held);
+    server_ready(generation,ESP_OK,"0123456789abcdef0123456789abcdef","123456");
+    r=request("123456");pair(&r);assert(status.paired);
+    r=request("test-secret");r.uri="/api/plans/opencode_go/key";
+    plan_change(&r);assert(!strcmp(r.code,"401 Unauthorized")&&key_submissions==0);
+    r.auth=auth;r.host="evil.example";plan_change(&r);assert(!strcmp(r.code,"403 Forbidden"));
+    r.host="192.168.43.123:8080";r.uri="/api/plans/unknown/key";plan_change(&r);assert(!strcmp(r.code,"404 Not Found"));
+    r.uri="/api/plans/opencode_go/key";plan_change(&r);assert(!strcmp(r.code,"202 Accepted")&&key_submissions==1&&!strcmp(saved_key,"test-secret"));
+    r=request("bad key!");r.auth=auth;r.uri="/api/plans/opencode_go/key";plan_change(&r);assert(!strcmp(r.code,"400 Bad Request")&&key_submissions==1);
+    r=request("bad-key!");r.body="bad\0key!";r.auth=auth;r.uri="/api/plans/opencode_go/key";plan_change(&r);assert(!strcmp(r.code,"400 Bad Request"));
+    char longest[258];memset(longest,'x',257);longest[257]=0;
+    r=request(longest);r.auth=auth;r.uri="/api/plans/opencode_go/key";plan_change(&r);assert(!strcmp(r.code,"400 Bad Request"));
+    longest[256]=0;r=request(longest);r.auth=auth;r.uri="/api/plans/opencode_go/key";plan_change(&r);assert(!strcmp(r.code,"202 Accepted"));
+    r=request("12345678");r.auth=auth;r.uri="/api/plans/opencode_go/key";key_failure=ESP_ERR_NO_MEM;plan_change(&r);assert(!strcmp(r.code,"503 Service Unavailable"));key_failure=0;
+    r=request("clear");r.auth=auth;r.uri="/api/plans/opencode_go/clear";plan_change(&r);assert(!strcmp(r.code,"202 Accepted")&&!saved_key[0]);
+    r=request("");r.auth=auth;plan_list(&r);assert(!strcmp(r.code,"200 OK"));
+    cJSON *json=cJSON_Parse(r.response);assert(json);cJSON_Delete(json);assert(!strstr(r.response,"secret")&&!strstr(r.response,"mask"));
+    int accepted=key_submissions;
+    r=request("slow-secret");r.auth=auth;r.uri="/api/plans/opencode_go/key";r.recv_limit=-1;
+    plan_change(&r);assert(!strcmp(r.code,"408 Request Timeout")&&key_submissions==accepted);
+    r=request("late-secret");r.auth=auth;r.uri="/api/plans/opencode_go/key";revoke_on_read=true;plan_change(&r);assert(!strcmp(r.code,"401 Unauthorized")&&key_submissions==accepted);
     puts("PASS actual HTTP handlers: Host/Origin, AP+STA, pairing/lockout, bearer, allowlist, busy, timeout, revoke on off");
 }
 '''
 
 
 def main():
+    # cJSON source: CJSON_SRC=<dir with cJSON.c> wins, else ESP-IDF's bundled copy.
+    cjson_dir = os.environ.get("CJSON_SRC")
+    if not cjson_dir:
+        if not os.environ.get("IDF_PATH"):
+            raise SystemExit("Set IDF_PATH (or CJSON_SRC) so the tests can compile the cJSON source.")
+        cjson_dir = Path(os.environ["IDF_PATH"]) / 'components/json/cJSON'
+    cjson_dir = Path(cjson_dir)
     with tempfile.TemporaryDirectory(prefix='box3-remote-tests-') as directory:
         work=Path(directory)
         protocol=ROOT/'components/remote_control/src/remote_protocol.c'
         run(work,'protocol',[ROOT/'tests/test_remote_protocol.c',protocol],['components/remote_control/src'])
         source=work/'server.c'; source.write_text(server_source())
-        run(work,'server',[source,protocol],['components/remote_control/src'])
+        run(work,'server',[source,protocol,cjson_dir/'cJSON.c'],['components/remote_control/src',str(cjson_dir)])
         html=(ROOT/'components/remote_control/web/remote.html').read_text()
         script=work/'remote.js';script.write_text(html.split('<script>')[1].split('</script>')[0])
         subprocess.run(['node','--check',str(script)],check=True)

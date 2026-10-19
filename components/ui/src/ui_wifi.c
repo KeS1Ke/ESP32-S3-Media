@@ -158,6 +158,13 @@ static void editor_close(void)
     memset(&s_selected, 0, sizeof(s_selected));
 }
 
+bool ui_wifi_back(void)
+{
+    if (!s_editor) return false;
+    editor_close();
+    return true;
+}
+
 static void connect_selected(void)
 {
     const char *pass = s_password ? lv_textarea_get_text(s_password) : "";
@@ -242,7 +249,10 @@ static void list_refresh(void)
     s_sel = 0;
     for (int i = 0; i < s_count; ++i) {
         char label[80];
-        snprintf(label, sizeof(label), "%s  %s  %d dBm", s_aps[i].ssid,
+        /* 32 is the 802.11 SSID limit, so bounding it keeps every real name whole while
+           telling the compiler the row cannot overflow: an unbounded "%s" here is a
+           -Werror=format-truncation failure once -O2 sizes the source buffer. */
+        snprintf(label, sizeof(label), "%.*s  %s  %d dBm", 32, s_aps[i].ssid,
                  s_aps[i].secure ? "WPA" : "Open", s_aps[i].rssi);
         s_rows[i] = lv_list_add_button(s_list, NULL, label);
         lv_obj_add_event_cb(s_rows[i], row_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);

@@ -1,5 +1,5 @@
 /* Pure-C helpers (no IDF deps beyond esp_err.h): host-testable.
- * Form parsing / URL decoding, constant-time compare, JSON escape, DNS reply builder. */
+ * Constant-time compare, JSON escape, DNS reply builder, random token/AP pass. */
 #include <string.h>
 #include <stdio.h>
 #include "wifi_priv.h"
@@ -18,54 +18,6 @@ bool wifi_ct_streq(const char *a, const char *b, size_t n)
     for (size_t i = 0; i < n; i++)
         d |= (unsigned char)((i < la ? a[i] : 0) ^ (i < lb ? b[i] : 0));
     return d == 0 && la == n && lb == n;
-}
-
-static int hexv(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-int wifi_urldecode(const char *in, size_t inlen, char *out, size_t cap)
-{
-    size_t o = 0;
-    for (size_t i = 0; i < inlen; i++) {
-        char c = in[i];
-        if (c == '+') c = ' ';
-        else if (c == '%') {
-            if (i + 2 >= inlen) return -1;
-            int h = hexv(in[i + 1]), l = hexv(in[i + 2]);
-            if (h < 0 || l < 0) return -1;
-            c = (char)(h << 4 | l);
-            i += 2;
-        }
-        if (c == '\0') return -1;                    /* no embedded NULs */
-        if (o + 1 >= cap) return -2;
-        out[o++] = c;
-    }
-    if (cap == 0) return -2;
-    out[o] = '\0';
-    return (int)o;
-}
-
-int wifi_form_get(const char *body, size_t len, const char *key, char *out, size_t cap)
-{
-    size_t kl = strlen(key);
-    size_t i = 0;
-    while (i < len) {
-        size_t s = i;
-        while (i < len && body[i] != '&') i++;
-        size_t e = i++;
-        const char *eq = memchr(body + s, '=', e - s);
-        size_t ke = eq ? (size_t)(eq - body) : e;
-        if (ke - s == kl && !memcmp(body + s, key, kl)) {
-            size_t vs = eq ? ke + 1 : e;
-            return wifi_urldecode(body + vs, e - vs, out, cap);
-        }
-    }
-    return -3;                                       /* missing */
 }
 
 size_t wifi_json_escape(const char *in, char *out, size_t cap)

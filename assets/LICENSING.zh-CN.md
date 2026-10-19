@@ -58,7 +58,7 @@
 
 ## 菜单图标
 
-四张菜单瓦片由 `icons/make_icons.py` 合成：一层竖向渐变、一个 iOS 风格超椭圆遮罩（圆角为瓦片边长的
+六张菜单瓦片由 `icons/make_icons.py` 合成：一层竖向渐变、一个 iOS 风格超椭圆遮罩（圆角为瓦片边长的
 22.37%，按 4 倍绘制后降采样）、一个白色字形，以及一层烘进去的投影。字形取自 Google 图标集里的
 圆角 Material Symbols：
 
@@ -67,10 +67,12 @@
 - 许可：Apache License 2.0，https://github.com/google/material-design-icons/blob/master/LICENSE
 - 修改：按 alpha 包围盒裁剪、重新着色为白色，再缩放放进 56 px 的瓦片里。
   产出为 `icons/icon-*.rgb565a8`（66×66，每个 13068 字节：66×66×2 字节颜色 + 66×66 字节 alpha）。
+- 例外：`icons/source/video.png`（2026-10-18 加入的圆角胶片框 + 镂空播放三角）是为本仓库绘制的，
+  不含第三方素材，因此没有署名要求。
 
-每张瓦片的渐变配色是 `icons/make_icons.py` 里的 `TILES` 表。四份位图由
-`components/ui/CMakeLists.txt` 用 IDF 的 `EMBED_FILES` 嵌入，并在 `ui_menu.c` 里绑定；
-在此之前菜单用的是 LVGL 内置的符号字体。固件文档：`docs/构建与素材.md`。
+每张瓦片的渐变配色是 `icons/make_icons.py` 里的 `TILES` 表。六份位图（settings、gallery、video、
+audio、camera、plans）由 `components/ui/CMakeLists.txt` 用 IDF 的 `EMBED_FILES` 嵌入，并在 `ui_menu.c`
+里绑定；`icon-home.rgb565a8` 保留在仓库里但未嵌入。在此之前菜单用的是 LVGL 内置的符号字体。固件文档：`docs/构建与素材.md`。
 
 ## Audio 页：不含位图素材
 

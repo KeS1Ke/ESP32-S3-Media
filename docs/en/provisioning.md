@@ -1,6 +1,6 @@
 # On-device Wi-Fi setup
 
-Wi-Fi setup is performed entirely on the ESP32 screen. The Plans QR/web workflow is reserved for entering an API key.
+Wi-Fi setup is performed entirely on the ESP32 screen. Subscription keys are configured in the paired phone dashboard ([Mobile control](mobile-control.md)), separate from device-side provisioning.
 
 ## Join a network
 
@@ -16,11 +16,9 @@ K1/K2 move through results and K0 selects/submits. Password entry uses touch; lo
 
 With no saved credentials, startup stays in STA mode and waits for on-device setup. It no longer automatically starts a provisioning hotspot, and respects a saved radio-off setting. Scan, connect and NVS work run outside LVGL. Explicit scanning can cancel ongoing reconnect attempts without erasing saved credentials. Queue/scan failures offer retry.
 
-## Plans: scan a QR and enter an API key
+## Subscription keys: moved to phone control
 
-Open **Plans → OpenCode Go → Set key**. The device explicitly starts the temporary key-transfer hotspot and displays its name, password, countdown and join QR. Scan to join; the phone may open the captive page automatically. Otherwise tap **Web QR** and scan `http://192.168.4.1/` after joining the hotspot, or enter that address manually. **Join QR** switches back. The page contains only the OpenCode Go API-key field/save action. **Close** stops the hotspot; existing session expiry remains active.
-
-The key endpoint `/plan/key`, random session token, hotspot password and Host checks remain. The old Wi-Fi form is removed; `POST /connect` returns `410 Gone` and closes the socket. API keys are separate from Wi-Fi credentials and remote-control status.
+Since ADR 0002 the OpenCode Go key is configured only in the paired phone dashboard (`GET /api/plans`, `POST /api/plans/{id}/key|clear` on port 8080; see [Mobile control](mobile-control.md)). The legacy hotspot web page accepts neither Wi-Fi passwords nor keys: `POST /connect` and `POST /plan/key` always answer `410 Gone` and close the connection, and the portal page only shows the "configuration moved to phone control" notice; the device Plans/Usage pages no longer offer Set key / Clear. The hotspot session machinery (random token, random AP password, countdown) remains in `components/wifi`, but no current UI entry starts a hotspot; if a session exists, the Wi-Fi page covers it with a QR panel (Join QR / Web QR toggle, hotspot name, password, countdown, and `Close` to stop it).
 
 ## Phone remote control and validation
 
@@ -28,19 +26,24 @@ After connecting to a hotspot/router, use **Phone control** and `http://<device-
 
 Run `python3 tests/run_wifi_tests.py` for host tests of production queue, credential-copy/cleanup, validation, busy/error paths, scan state, reconnect cancellation and deferred persistence. Voice and remote regressions also apply. Per user request, no ESP compilation or flashing was performed. Touch input, QR recognition, orientation layout, real radio behavior and hotspot compatibility still require hardware validation.
 
-## 9. Licences
+## 9. Host simulator
+
+This repository no longer contains `simulator/`. The endpoints, Host checks and token rules above are the ones in on-device `components/wifi`. The old `127.0.0.1:8732` server, `wifi clock` and `simulator/PROTOCOL.md` cannot be run from this tree.
+
+## 10. Licences
 lwIP (BSD-3-Clause) and the Nayuki QR Code generator bundled in LVGL `lv_qrcode` (MIT); see `assets/LICENSING.md`.
 
-## 10. Interface details (from Aila's de2fc13 contract)
-- `POST /connect` codes: 202 accepted; 403 bad token or Host; 400 bad input; 409 already connecting; 413 body > 256 B. Empty `pass` means an open network.
+## 11. Interface details (from Aila's de2fc13 contract)
+- `POST /connect` and `POST /plan/key`: always `410 Gone`, and the socket is closed afterwards (not reused with an unread body).
 - `GET /status`: `{"state":"waiting|connecting|connected|failed","ip":"..","reason":"auth|no_ap|timeout|other|"}`; no Host check; never includes the token.
 - `GET /scan`: `{"aps":[{"ssid","rssi","secure"}],"token"}`; at least 10 s between rescans.
-- `/`, `/connect`, `/scan` and `/plan/key` require Host to be `192.168.4.1` or `192.168.4.1:80`.
-- The token is regenerated from the hardware RNG on every AP start and compared in constant time; the password is zeroed after parsing and never echoed; the AP password is never written to NVS or files; neither password nor token is logged.
-- Setup page `components/wifi/web/portal.html`: ≤ 8 KB, Chinese/English, no external resources. It contains both the Wi-Fi form and the OpenCode Go key field.
+- `/` and `/scan` require Host to be `192.168.4.1` or `192.168.4.1:80`; `/status` has no Host check; `/connect` and `/plan/key` answer 410 unconditionally.
+- The token is regenerated from the hardware RNG on every AP start and compared in constant time; the web flow no longer submits a Wi-Fi password (no parsing path exists); the AP password is randomly generated and never written to NVS or files; neither password nor token is logged.
+- Portal page `components/wifi/web/portal.html`: ≤ 8 KB, Chinese, no external resources, only the "configuration moved to phone control" notice.
+- The old simulator server on port 8732 left with `simulator/`.
 
-## 11. Verification status
-On 2026-10-14 the current firmware was flashed on COM11: the phone portal can store an OpenCode Go key, and the hotspot does not close immediately after STA connects. Captive-portal screenshots per OS are still missing.
+## 12. Verification status
+On 2026-10-14 the then-current firmware was flashed on COM11: the portal could store an OpenCode Go key, and the hotspot did not close immediately after STA connects. That is a historical record — the portal in the current tree only shows the notice page, and keys are configured in the phone dashboard. Captive-portal screenshots per OS are still missing.
 
 ## Credentials at rest
 

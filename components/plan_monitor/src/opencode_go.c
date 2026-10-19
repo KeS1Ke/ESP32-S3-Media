@@ -108,13 +108,9 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
     }
     plan_monitor_secure_zero(auth, sizeof(auth));
 
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "plan=opencode_go fetch fail err=%s", esp_err_to_name(err));
-        free(resp);
-        if (result) *result = OPENCODE_GO_HTTP;
-        return err;
-    }
-
+    /* IDF can report ESP_ERR_NOT_SUPPORTED for a 401 without a supported
+       WWW-Authenticate challenge. The received status still identifies an
+       authentication failure; do not hide it as a network outage. */
     if (status == 401) {
         ESP_LOGW(TAG, "plan=opencode_go auth_failed http=401");
         free(resp);
@@ -126,6 +122,12 @@ esp_err_t opencode_go_fetch(const char *api_key, usage_snapshot_t *out,
         free(resp);
         if (result) *result = OPENCODE_GO_FORBIDDEN;
         return ESP_FAIL;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "plan=opencode_go fetch fail err=%s", esp_err_to_name(err));
+        free(resp);
+        if (result) *result = OPENCODE_GO_HTTP;
+        return err;
     }
     if (status < 200 || status >= 300) {
         ESP_LOGW(TAG, "plan=opencode_go fetch fail http=%d", status);

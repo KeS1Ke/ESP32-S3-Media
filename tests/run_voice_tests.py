@@ -147,8 +147,7 @@ static bool sd_ready = true, codec_ready = true;
 static int counts[] = {3};
 #define KIND_AUDIO 0
 static char audio_detail[64];
-static int audio_state, audio_index;
-static bool audio_background;
+static int audio_state, audio_index, audio_visible, audio_page_request;
 static void *audio;
 static bool open_ok = true;
 static int opens;
@@ -159,10 +158,10 @@ static bool open_audio_index(int index, bool flush) { assert(flush); ++opens; au
     return source + r'''
 int main(void) {
     take_audio_cmd(5); assert(audio_state == 0 && !audio && opens == 0);
-    take_audio_cmd(4); assert(audio_state == 1 && audio && opens == 1 && audio_background);
+    take_audio_cmd(4); assert(audio_state == 1 && audio && opens == 1 && audio_page_request);
     take_audio_cmd(4); assert(audio_state == 1 && opens == 1);
-    take_audio_cmd(5); assert(audio_state == 2 && opens == 1 && !audio_background);
-    take_audio_cmd(5); assert(audio_state == 2 && opens == 1 && !audio_background);
+    take_audio_cmd(5); assert(audio_state == 2 && opens == 1 && !audio_page_request);
+    take_audio_cmd(5); assert(audio_state == 2 && opens == 1 && !audio_page_request);
     take_audio_cmd(4); assert(audio_state == 1 && opens == 1);
     take_audio_cmd(2); assert(audio_index == 1 && audio_state == 1);
     take_audio_cmd(3); assert(audio_index == 0 && audio_state == 1);

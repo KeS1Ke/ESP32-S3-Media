@@ -1,6 +1,6 @@
 /* ESP32-BOX3 plan monitor — OpenCode Go usage client + NVS store (first plan).
  * HTTP GET /zen/go/v1/usage + JSON parse + per-plan API key / cache in NVS.
- * UI pages / SoftAP portal / menu icons live elsewhere. */
+ * UI pages / paired phone configuration / menu icons live elsewhere. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,7 +13,7 @@ extern "C" {
 #define PLAN_ID_OPENCODE_GO   "opencode_go"
 #define USAGE_RESETS_AT_MAX   40   /* ISO-8601 from API, excl. NUL */
 
-/* SoftAP / design §5: pasted keys are 8..256 bytes. */
+/* Pasted keys are 8..256 bytes. */
 #define USAGE_API_KEY_MIN     8
 #define USAGE_API_KEY_MAX     256
 /* "••••" (12 UTF-8 bytes) + 4 tail chars + NUL */
@@ -69,8 +69,7 @@ void opencode_go_fetch_begin(void);
  * Independent from Wi-Fi (box3_wifi) and settings (box3_set). Never logs full keys.
  * get_key returns a caller-owned copy — wipe with plan_monitor_secure_zero after use.
  *
- * TODO(wifi SoftAP): captive portal should POST into usage_store_set_key() when
- * feat/wifi merges; until then only this API writes keys (no SD / no sdkconfig key). */
+ * Writes are owned by the plan worker; callers use the asynchronous API below. */
 
 esp_err_t usage_store_init(void);
 
@@ -100,6 +99,8 @@ esp_err_t usage_store_clear_cache(const char *plan_id);
 typedef struct {
     usage_snapshot_t snapshot;
     bool has_snapshot, has_key, busy;
+    bool key_pending;                 /* Accepted key write not yet completed. */
+    esp_err_t key_error;               /* NVS write result, separate from HTTPS. */
     opencode_go_result_t result;
     uint32_t seq;
     int64_t fetched_unix;

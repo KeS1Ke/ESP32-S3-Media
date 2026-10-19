@@ -8,6 +8,7 @@
  * over any on-device keyboard; until Wi-Fi lands, only this NVS API exists. */
 #include "plan_monitor.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -21,6 +22,15 @@ static const char *TAG = "usage_store";
 #define CACHE_VERSION 1
 
 static bool s_ready;
+
+/* Copy an ISO-8601 resets_at into one of the fixed fields below, always terminated.
+   A plain strncpy of exactly the field length cannot prove the destination ends up
+   NUL-terminated, which is a -Werror=stringop-truncation failure at -O2, and the API
+   string is not length-checked here either. */
+static void resets_copy(char *dst, size_t dst_size, const char *src)
+{
+    snprintf(dst, dst_size, "%.*s", (int)dst_size - 1, src);
+}
 
 typedef struct __attribute__((packed)) {
     uint8_t version;
@@ -122,8 +132,7 @@ esp_err_t usage_store_set_key(const char *plan_id, const char *key, size_t len)
     err = usage_store_init();
     if (err != ESP_OK) return err;
 
-    /* NVS wants a C string; copy then wipe. */
-    if (len > USAGE_API_KEY_MAX) return ESP_ERR_INVALID_SIZE;
+    /* NVS wants a C string; copy then wipe. (len already validated above.) */
     char tmp[USAGE_API_KEY_MAX + 1];
     memcpy(tmp, key, len);
     tmp[len] = '\0';
@@ -183,7 +192,6 @@ void usage_store_mask_key(const char *key, char *out, size_t cap)
 {
     if (!out || cap == 0) return;
     out[0] = '\0';
-    if (cap < 2) return;
 
     /* UTF-8 bullet U+2022 × 4, then optional last 4 ASCII of key. */
     static const char bullets[] = "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
@@ -197,12 +205,6 @@ void usage_store_mask_key(const char *key, char *out, size_t cap)
     } else if (cap > blen) {
         memcpy(out, bullets, blen);
         out[blen] = '\0';
-    } else {
-        /* Fallback ASCII if the buffer is tiny. */
-        const char *fb = "****";
-        size_t n = (cap - 1 < 4) ? (cap - 1) : 4;
-        memcpy(out, fb, n);
-        out[n] = '\0';
     }
 }
 
@@ -227,9 +229,9 @@ esp_err_t usage_store_save_cache(const char *plan_id, const usage_snapshot_t *sn
     blob.rolling_pct = snap->rolling.percent;
     blob.weekly_pct = snap->weekly.percent;
     blob.monthly_pct = snap->monthly.percent;
-    strncpy(blob.rolling_resets, snap->rolling.resets_at, USAGE_RESETS_AT_MAX);
-    strncpy(blob.weekly_resets, snap->weekly.resets_at, USAGE_RESETS_AT_MAX);
-    strncpy(blob.monthly_resets, snap->monthly.resets_at, USAGE_RESETS_AT_MAX);
+    resets_copy(blob.rolling_resets, sizeof(blob.rolling_resets), snap->rolling.resets_at);
+    resets_copy(blob.weekly_resets, sizeof(blob.weekly_resets), snap->weekly.resets_at);
+    resets_copy(blob.monthly_resets, sizeof(blob.monthly_resets), snap->monthly.resets_at);
     blob.fetched_unix = fetched_unix;
 
     nvs_handle_t h;
@@ -280,12 +282,9 @@ esp_err_t usage_store_load_cache(const char *plan_id, usage_snapshot_t *out,
     out->rolling.percent = blob.rolling_pct;
     out->weekly.percent = blob.weekly_pct;
     out->monthly.percent = blob.monthly_pct;
-    strncpy(out->rolling.resets_at, blob.rolling_resets, USAGE_RESETS_AT_MAX);
-    strncpy(out->weekly.resets_at, blob.weekly_resets, USAGE_RESETS_AT_MAX);
-    strncpy(out->monthly.resets_at, blob.monthly_resets, USAGE_RESETS_AT_MAX);
-    out->rolling.resets_at[USAGE_RESETS_AT_MAX] = '\0';
-    out->weekly.resets_at[USAGE_RESETS_AT_MAX] = '\0';
-    out->monthly.resets_at[USAGE_RESETS_AT_MAX] = '\0';
+    resets_copy(out->rolling.resets_at, sizeof(out->rolling.resets_at), blob.rolling_resets);
+    resets_copy(out->weekly.resets_at, sizeof(out->weekly.resets_at), blob.weekly_resets);
+    resets_copy(out->monthly.resets_at, sizeof(out->monthly.resets_at), blob.monthly_resets);
     if (fetched_unix) *fetched_unix = blob.fetched_unix;
     return ESP_OK;
 }

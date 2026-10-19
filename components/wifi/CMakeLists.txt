@@ -1,4 +1,4 @@
-# Wi-Fi HAL: on-device STA setup + explicit Plans API-key hotspot.
+# Wi-Fi HAL: on-device STA setup + captive portal page (legacy key routes answer 410).
 set(WIFI_EMBED "")
 set(WIFI_DEFS "")
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/web/portal.html")
@@ -11,7 +11,7 @@ endif()
 
 idf_component_register(SRCS "src/wifi.c" "src/wifi_scan.c" "src/wifi_store.c"
                             "src/wifi_prov.c" "src/wifi_portal.c" "src/wifi_dns.c"
-                            "src/wifi_util.c" "src/wifi_control.c" "src/wifi_plan_portal.c"
+                            "src/wifi_util.c" "src/wifi_control.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
                        REQUIRES esp_common

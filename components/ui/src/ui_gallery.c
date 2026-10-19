@@ -67,5 +67,8 @@ void ui_create_gallery(void)
 
     ui_gallery_shown_frame = -1;
     media_view_request(box_w, box_h);
+    /* The Video page leaves the shared view in VIDEO mode, so the Gallery has to
+       claim PICTURE back on entry. */
+    media_view_set_mode(MEDIA_VIEW_PICTURE);
     ESP_LOGI(TAG, "Gallery fullscreen (keys: K1/K2 step, long zoom; K0 back, long delete)");
 }

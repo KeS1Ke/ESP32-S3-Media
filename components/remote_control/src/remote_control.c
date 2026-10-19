@@ -3,6 +3,8 @@
 #include "resource_guard.h"
 #include "media.h"
 #include "voice_control.h"
+#include "plan_monitor.h"
+#include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -12,6 +14,7 @@
 #include "freertos/task.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define REMOTE_PORT 8080
 static SemaphoreHandle_t lock;
@@ -195,13 +198,118 @@ static esp_err_t command(httpd_req_t *req)
                       reply(req, "409 Conflict", "{\"error\":\"not_ready_or_busy\"}");
 }
 
+/* New subscription providers use this same paired configuration surface. */
+typedef struct {
+    const char *id, *name;
+    void (*info)(plan_monitor_info_t *);
+    esp_err_t (*set_key)(const char *, size_t);
+    esp_err_t (*clear_key)(void);
+} remote_plan_t;
+static const remote_plan_t plans[] = {
+    {PLAN_ID_OPENCODE_GO, "OpenCode Go", plan_monitor_info,
+     plan_monitor_set_key, plan_monitor_clear_key},
+};
+
+static bool paired_request(httpd_req_t *req)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool ok = authorized(req);
+    xSemaphoreGive(lock);
+    return ok;
+}
+
+static esp_err_t plan_list(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    cJSON *root = cJSON_CreateObject();
+    cJSON *list = root ? cJSON_AddArrayToObject(root, "plans") : NULL;
+    bool ok = list != NULL;
+    for (size_t i = 0; ok && i < sizeof(plans) / sizeof(plans[0]); ++i) {
+        plan_monitor_info_t info;
+        plans[i].info(&info);
+        cJSON *item = cJSON_CreateObject();
+        if (!item) { ok = false; break; }
+        if (!cJSON_AddItemToArray(list, item)) { cJSON_Delete(item); ok = false; break; }
+        ok = cJSON_AddStringToObject(item, "id", plans[i].id) &&
+             cJSON_AddStringToObject(item, "name", plans[i].name) &&
+             cJSON_AddBoolToObject(item, "has_key", info.has_key) &&
+             cJSON_AddBoolToObject(item, "key_pending", info.key_pending) &&
+             cJSON_AddNumberToObject(item, "key_error", info.key_error) &&
+             cJSON_AddBoolToObject(item, "busy", info.busy) &&
+             cJSON_AddNumberToObject(item, "result", info.result);
+    }
+    /* No key or mask is serialized. A saved key is never read back to the phone. */
+    char *body = ok ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    if (!body) return reply(req, "503 Service Unavailable", "{\"error\":\"low_memory\"}");
+    esp_err_t err = paired_request(req) ? reply(req, "200 OK", body) :
+        reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    free(body);
+    return err;
+}
+
+static const remote_plan_t *find_plan_action(const char *uri, bool *clear)
+{
+    for (size_t i = 0; i < sizeof(plans) / sizeof(plans[0]); ++i) {
+        char path[96];
+        snprintf(path, sizeof(path), "/api/plans/%s/key", plans[i].id);
+        if (!strcmp(uri, path)) { *clear = false; return &plans[i]; }
+        snprintf(path, sizeof(path), "/api/plans/%s/clear", plans[i].id);
+        if (!strcmp(uri, path)) { *clear = true; return &plans[i]; }
+    }
+    return NULL;
+}
+
+static esp_err_t plan_change(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    bool clear = false;
+    const remote_plan_t *plan = find_plan_action(req->uri, &clear);
+    if (!plan) return reply(req, "404 Not Found", "{\"error\":\"unknown_plan\"}");
+    if (req->content_len == 0 || req->content_len > USAGE_API_KEY_MAX)
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_key\"}");
+    char *body = calloc(1, USAGE_API_KEY_MAX + 1);
+    if (!body) return reply(req, "503 Service Unavailable", "{\"error\":\"low_memory\"}");
+    esp_err_t err = body_read(req, body, USAGE_API_KEY_MAX + 1);
+    if (err != ESP_OK) {
+        /* content_len was pre-checked, so body_read can only fail on its
+           transport deadline: a delivery problem, not a key problem. Answer
+           408 and close instead of blaming the key. */
+        plan_monitor_secure_zero(body, USAGE_API_KEY_MAX + 1);
+        free(body);
+        return reply(req, "408 Request Timeout", "{\"error\":\"body_timeout\"}");
+    }
+    /* Same linearization as music commands: disabling remote during body
+       reception must prevent this request from entering the plan worker. */
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool allowed = authorized(req);
+    if (allowed) {
+        err = clear ? (req->content_len == 5 && !memcmp(body, "clear", 5) ?
+                      plan->clear_key() : ESP_ERR_INVALID_ARG) :
+                      plan->set_key(body, req->content_len);
+    }
+    xSemaphoreGive(lock);
+    plan_monitor_secure_zero(body, USAGE_API_KEY_MAX + 1);
+    free(body);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_NO_MEM || err == ESP_ERR_INVALID_STATE)
+            return reply(req, "503 Service Unavailable", "{\"error\":\"not_ready_or_low_memory\"}");
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_key\"}");
+    }
+    if (!allowed) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    return reply(req, "202 Accepted", "{\"accepted\":true}");
+}
+
 static esp_err_t start_server(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 4;
+    cfg.max_uri_handlers = 6;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 1;
@@ -213,6 +321,8 @@ static esp_err_t start_server(void)
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
         {.uri = "/api/status", .method = HTTP_GET, .handler = snapshot},
         {.uri = "/api/command", .method = HTTP_POST, .handler = command},
+        {.uri = "/api/plans", .method = HTTP_GET, .handler = plan_list},
+        {.uri = "/api/plans/*", .method = HTTP_POST, .handler = plan_change},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
         err = httpd_register_uri_handler(server, &routes[i]);
@@ -329,7 +439,6 @@ esp_err_t remote_control_enable(bool enabled)
 
 void remote_control_status(remote_status_t *out)
 {
-    if (!out) return;
     if (!lock) { *out = (remote_status_t){.error = ESP_ERR_INVALID_STATE}; return; }
     xSemaphoreTake(lock, portMAX_DELAY);
     *out = status;

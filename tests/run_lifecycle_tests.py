@@ -116,7 +116,7 @@ typedef int esp_err_t;
 typedef uint32_t TickType_t;
 typedef void *TimerHandle_t;
 typedef struct {int value;} usage_snapshot_t;
-typedef struct {usage_snapshot_t snapshot;bool has_key,has_snapshot,busy;int result;uint32_t seq;int64_t fetched_unix;char key_mask[17];} plan_monitor_info_t;
+typedef struct {usage_snapshot_t snapshot;bool has_key,has_snapshot,busy,key_pending;int key_error,result;uint32_t seq;int64_t fetched_unix;char key_mask[17];} plan_monitor_info_t;
 typedef struct {int state;} wifi_status_t;
 static int held,s_command,fetches,created;static unsigned s_generation;static void *s_worker;
 static char s_key[257],stored[257];static bool s_ready=true,create_ok=true,replace_in_fetch;
@@ -134,7 +134,8 @@ static void plan_monitor_secure_zero(void *p,size_t n){memset(p,0,n);}
 static void opencode_go_abort_fetch(void){}
 static void opencode_go_fetch_begin(void){}
 static void usage_store_mask_key(const char *key,char *out,size_t cap){(void)key;snprintf(out,cap,"masked");}
-static int usage_store_set_key(const char *id,const char *key,size_t len){(void)id;memcpy(stored,key,len+1);return ESP_OK;}
+static int store_error;
+static int usage_store_set_key(const char *id,const char *key,size_t len){(void)id;if(store_error)return store_error;memcpy(stored,key,len+1);return ESP_OK;}
 static int usage_store_clear_key(const char *id){(void)id;stored[0]=0;return ESP_OK;}
 static int usage_store_get_key(const char *id,char *key,size_t cap){(void)id;snprintf(key,cap,"%s",stored);return stored[0]?ESP_OK:1;}
 static int usage_store_clear_cache(const char *id){(void)id;return ESP_OK;}
@@ -150,13 +151,19 @@ static void drain(void){if(!setjmp(finished))plan_task(NULL);}
 int main(void){
  refresh_timer(NULL);assert(!s_worker&&created==0); /* No key: no TLS stack. */
  create_ok=false;assert(request(CMD_SET,"test-key",8)==ESP_ERR_NO_MEM&&!s_info.busy&&!s_info.has_key);
- create_ok=true;assert(request(CMD_SET,"test-key",8)==ESP_OK);drain();
+ create_ok=true;assert(request(CMD_SET,"test-key",8)==ESP_OK);assert(s_info.key_pending&&!s_info.has_key);drain();
+ assert(!s_info.key_pending&&s_info.key_error==ESP_OK);
  assert(!s_worker&&!s_info.busy&&s_info.has_key&&fetches==1&&created==1);
  now=USAGE_REFRESH_MS-1;refresh_timer(NULL);assert(!s_worker);
  now=USAGE_REFRESH_MS;refresh_timer(NULL);assert(s_worker&&s_info.busy);drain();assert(fetches==2&&!s_worker);
  replace_in_fetch=true;assert(request(CMD_REFRESH,NULL,0)==ESP_OK);drain();
  assert(!s_info.has_key&&!s_info.has_snapshot&&!s_info.busy&&!s_worker&&!stored[0]);
  now+=USAGE_REFRESH_MS;refresh_timer(NULL);assert(!s_worker);
+ store_error=99;assert(request(CMD_SET,"bad-save",8)==ESP_OK);assert(s_info.key_pending);drain();
+ assert(!s_info.key_pending&&s_info.key_error==99&&!s_info.has_key&&!stored[0]);
+ store_error=0;assert(request(CMD_SET,"first-key",9)==ESP_OK);
+ assert(request(CMD_SET,"final-key",9)==ESP_OK);drain();
+ assert(!strcmp(stored,"final-key")&&!s_info.key_pending&&s_info.key_error==ESP_OK);
  puts("PASS plan lifecycle: no idle TLS stack, OOM, periodic background refresh, concurrent key invalidation");
 }
 '''

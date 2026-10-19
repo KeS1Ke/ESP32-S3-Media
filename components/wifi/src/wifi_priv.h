@@ -46,13 +46,11 @@ void      wifi_dns_stop(void);
 /* wifi_util.c (pure C) */
 void   wifi_secure_zero(void *p, size_t n);
 bool   wifi_ct_streq(const char *a, const char *b, size_t n);
-int    wifi_urldecode(const char *in, size_t inlen, char *out, size_t cap); /* len, -1 bad, -2 too long */
-int    wifi_form_get(const char *body, size_t len, const char *key, char *out, size_t cap); /* -3 missing */
 size_t wifi_json_escape(const char *in, char *out, size_t cap);
 int    wifi_dns_build_reply(const uint8_t *q, size_t qlen, uint8_t *out, size_t cap, uint32_t ip_be);
 void   wifi_rand_token_hex(const uint8_t raw[16], char out[33]);
 void   wifi_rand_ap_pass(const uint8_t raw[8], char out[9]);
 
-/* Optional plan-key route; INVALID_STATE means expired/invalid session. */
-esp_err_t wifi_plan_key_form(const char *body, size_t length, const char *session,
-                             char *mask, size_t cap, bool *has_key);
+#ifdef __cplusplus
+}
+#endif

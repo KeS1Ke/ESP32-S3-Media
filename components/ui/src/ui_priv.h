@@ -17,8 +17,12 @@ typedef enum {
     PAGE_CAMERA = 5,
     PAGE_WIFI = 6,
     PAGE_PLANS = 7,
-    PAGE_USAGE = 8
+    PAGE_USAGE = 8,
+    PAGE_VIDEO = 9
 } ui_page_t;
+
+void ui_go_back(void);
+bool ui_wifi_back(void);
 
 /* Design tokens — ink paper + one warm accent (editorial, not glass / not navy flat).
    Near-white panels, charcoal type, terracotta accent (or cool teal via Settings). */
@@ -53,6 +57,10 @@ typedef enum {
    Audio page polls at that rhythm and every other page keeps the slow one. */
 #define UI_MEDIA_REFRESH_MS 200
 #define UI_AUDIO_REFRESH_MS 40
+/* The media task decodes a video frame as fast as it can, so a rebind is worth
+   painting the moment it happens rather than up to a refresh period later; the Video
+   page polls this fast and asks for the repaint (ui_video_paint_requested()). */
+#define UI_VIDEO_REFRESH_MS 5
 
 extern lv_display_t *ui_display;
 extern board_orient_t ui_orientation;
@@ -99,7 +107,7 @@ extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];
 extern const uint8_t _binary_school_240x320_rgb565_end[];
 
-/* The five menu icons are one size and one format: 66x66 RGB565A8 blobs made by
+/* The six menu icons are one size and one format: 66x66 RGB565A8 blobs made by
    assets/icons/make_icons.py (66*66*2 bytes of colour, then 66*66 bytes of
    alpha). The blob holds a 56 px app tile plus 5 px of room for its baked drop
    shadow. Swapping the art means rerunning that script and keeping this edge
@@ -111,6 +119,8 @@ extern const uint8_t _binary_icon_settings_rgb565a8_start[];
 extern const uint8_t _binary_icon_settings_rgb565a8_end[];
 extern const uint8_t _binary_icon_gallery_rgb565a8_start[];
 extern const uint8_t _binary_icon_gallery_rgb565a8_end[];
+extern const uint8_t _binary_icon_video_rgb565a8_start[];
+extern const uint8_t _binary_icon_video_rgb565a8_end[];
 extern const uint8_t _binary_icon_audio_rgb565a8_start[];
 extern const uint8_t _binary_icon_audio_rgb565a8_end[];
 extern const uint8_t _binary_icon_camera_rgb565a8_start[];
@@ -147,6 +157,11 @@ void ui_gallery_show_placeholder(void);
 bool ui_gallery_status_override(const char **text);
 void ui_create_audio(void);
 void ui_create_camera(void);
+void ui_create_video(void);
+/* True once per frame the Video page has just rebound, and clears it. The shell
+   paints the display right after lv_timer_handler() so a fresh frame does not wait
+   out LV_DEF_REFR_PERIOD (33 ms) on top of the poll period. */
+bool ui_video_paint_requested(void);
 /* Create dispatch for inner pages (incl. PAGE_CAMERA). ui_shell should call this
    from ui_show_page() instead of an in-file switch — Sanya owns open/close keys. */
 void ui_create_for_page(ui_page_t page);

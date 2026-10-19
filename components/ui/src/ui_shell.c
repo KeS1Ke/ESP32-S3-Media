@@ -49,6 +49,7 @@ static const char *orientation_name(board_orient_t orientation)
    Gallery: K0 short=back, K0 long=ask to delete the picture; K1/K2 short=prev/next, long=toggle zoom.
             While the prompt is up: K2 deletes the file, K0 or K1 cancels.
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
+   Video:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
    Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
             Home: K0=back */
@@ -60,12 +61,11 @@ static bool ui_gallery_delete_prompt;
 static int64_t ui_gallery_delete_deadline_us;
 static int64_t ui_gallery_delete_note_us;
 
-static void keys_go_menu(void)
+static void keys_go_back(void)
 {
     if (ui_page == PAGE_MENU) return;
-    ESP_LOGI(TAG, "Navigation: physical key -> menu from page %d", (int)ui_page);
-    ui_page = PAGE_MENU;
-    ui_rebuild_requested = true;
+    ESP_LOGI(TAG, "Navigation: physical key -> parent from page %d", (int)ui_page);
+    ui_go_back();
 }
 
 static void keys_gallery_zoom(void)
@@ -131,7 +131,7 @@ static void keys_short(board_key_t key)
 
     if (ui_page == PAGE_MENU) return;
     if (ui_page == PAGE_HOME) {
-        if (key == BOARD_KEY_K0) keys_go_menu();
+        if (key == BOARD_KEY_K0) keys_go_back();
         return;
     }
     if (ui_page == PAGE_GALLERY) {
@@ -143,7 +143,7 @@ static void keys_short(board_key_t key)
             }
             return;
         }
-        if (key == BOARD_KEY_K0) keys_go_menu();
+        if (key == BOARD_KEY_K0) keys_go_back();
         else if (key == BOARD_KEY_K1) media_view_step(-1);
         else if (key == BOARD_KEY_K2) media_view_step(1);
         return;
@@ -158,6 +158,19 @@ static void keys_short(board_key_t key)
         } else if (key == BOARD_KEY_K2) {
             ESP_LOGI(TAG, "Audio K2: next track");
             media_audio_next();
+        }
+        return;
+    }
+    if (ui_page == PAGE_VIDEO) {
+        if (key == BOARD_KEY_K0) {
+            ESP_LOGI(TAG, "Video K0: play/pause");
+            media_view_play_toggle();
+        } else if (key == BOARD_KEY_K1) {
+            ESP_LOGI(TAG, "Video K1: previous file");
+            media_view_step(-1);
+        } else if (key == BOARD_KEY_K2) {
+            ESP_LOGI(TAG, "Video K2: next file");
+            media_view_step(1);
         }
         return;
     }
@@ -180,7 +193,7 @@ static void keys_short(board_key_t key)
 static bool keys_long(board_key_t key)
 {
     if (ui_page == PAGE_WIFI && key == BOARD_KEY_K0) {
-        keys_go_menu();
+        keys_go_back();
         return true;
     }
 
@@ -196,7 +209,7 @@ static bool keys_long(board_key_t key)
     if (ui_page == PAGE_CAMERA) {
         if (key == BOARD_KEY_K0) {
             ESP_LOGI(TAG, "Camera K0 long: back");
-            keys_go_menu();
+            keys_go_back();
             return true;
         }
         return false;
@@ -230,10 +243,11 @@ void ui_keys_tick(void)
         const int i = (int)key;
         const uint32_t bit = BOARD_KEY_MASK(key);
 
-        /* Audio has fixed key functions, regardless of hold duration. Trigger
-           once on the debounced press; holding/releasing cannot change volume
-           or turn K0 into Back. The header is the page's touch return control. */
-        if ((down & bit) && ui_page == PAGE_AUDIO) {
+        /* Audio and Video have fixed key functions, regardless of hold duration.
+           Trigger once on the debounced press; holding/releasing cannot change
+           volume or turn K0 into Back. The header is the page's touch return
+           control. */
+        if ((down & bit) && (ui_page == PAGE_AUDIO || ui_page == PAGE_VIDEO)) {
             keys_short(key);
             s_armed &= ~bit;
             s_long_done &= ~bit;
@@ -243,7 +257,7 @@ void ui_keys_tick(void)
         /* Home: K0 is immediate back. Gallery K0 stays armed so a short release
            returns and a hold can ask to delete. */
         if ((down & bit) && key == BOARD_KEY_K0 && ui_page == PAGE_HOME) {
-            keys_go_menu();
+            keys_go_back();
             s_armed &= ~bit;
             s_long_done &= ~bit;
             continue;
@@ -305,9 +319,10 @@ void ui_show_page(void)
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
     memset(ui_home_titles, 0, sizeof(ui_home_titles));
     media_camera_visible(ui_page == PAGE_CAMERA);
-    if (ui_page != PAGE_GALLERY) media_view_halt();
-    /* The Audio page owns its marquee and its speaker. Leaving pauses playback;
-       opening the page restarts the title from the first character. */
+    /* Gallery and Video own the view session; every other page releases it. */
+    if (ui_page != PAGE_GALLERY && ui_page != PAGE_VIDEO) media_view_halt();
+    /* Leaving pauses audio and releases title resources. The remote service
+       stays online and an explicit play can request this page again. */
     media_audio_visible(ui_page == PAGE_AUDIO);
     /* The clean below destroys the image objects, so whatever frame was on
        screen is gone and the media task may reuse that buffer at once. Entering
@@ -417,10 +432,21 @@ static void lvgl_task(void *arg)
     board_orient_t tracked_candidate = BOARD_ORIENT_LANDSCAPE;
     bool tracked_valid = false;
     while (true) {
+        if (media_audio_page_requested()) {
+            if (ui_page != PAGE_AUDIO) {
+                ui_page = PAGE_AUDIO;
+                ui_rebuild_requested = true;
+                apply_pending();
+            } else media_audio_visible(true);
+        }
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
         ui_keys_tick();
         apply_pending();
+        /* A frame the Video page just rebound is worth painting now: lv_timer_handler()
+           alone would leave it dirty until the next LV_DEF_REFR_PERIOD (33 ms) tick,
+           which is a third of a frame interval at video rates. */
+        if (ui_video_paint_requested()) lv_refr_now(ui_display);
         settings_persist_tick();
 
         const int64_t now = esp_timer_get_time();
@@ -523,6 +549,7 @@ void ui_start(void)
     } icon_assets[] = {
         {"settings", _binary_icon_settings_rgb565a8_start, _binary_icon_settings_rgb565a8_end},
         {"gallery", _binary_icon_gallery_rgb565a8_start, _binary_icon_gallery_rgb565a8_end},
+        {"video", _binary_icon_video_rgb565a8_start, _binary_icon_video_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
         {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
         {"plans", _binary_icon_plans_rgb565a8_start, _binary_icon_plans_rgb565a8_end},
@@ -573,7 +600,7 @@ void ui_start(void)
     lv_indev_set_read_cb(touch, board_touch_read);
     BaseType_t lvgl_started = xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
     if (lvgl_started != pdPASS) ESP_LOGE(TAG, "lvgl task not started");
-    ESP_LOGI(TAG, "Menu ready: five icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
+    ESP_LOGI(TAG, "Menu ready: six icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
              board_accel_ready() ? "on" : "off");
     ESP_LOGI(TAG, "Free PSRAM heap: %zu bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }

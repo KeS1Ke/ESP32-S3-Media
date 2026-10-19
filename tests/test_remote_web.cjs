@@ -3,12 +3,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 class Element {
  constructor(){this.hidden=false;this.disabled=false;this.value='';this.textContent='';this.attrs={};this.events={};this.dataset={};this.classList={toggle:()=>{}};}
  setAttribute(k,v){this.attrs[k]=v}
+ replaceChildren(){this.children=[]}
+ appendChild(e){(this.children??=[]).push(e)}
  addEventListener(k,v){this.events[k]=v}
 }
 const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
 const buttons=['play','pause','next','previous','capture'].map(cmd=>{const e=new Element();e.dataset.cmd=cmd;return e});
 const storage=new Map(),requests=[],responses=[];
-const ctx=vm.createContext({console,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,querySelectorAll:()=>buttons,hidden:false,activeElement:null,addEventListener:()=>{}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data}}});
+const ctx=vm.createContext({console,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{createElement:()=>new Element(),getElementById:get,querySelectorAll:()=>buttons,hidden:false,activeElement:null,addEventListener:()=>{}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data}}});
 vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
 const evaluate=s=>vm.runInContext(s,ctx);
 const sample={state:2,track:2,tracks:5,position_ms:63000,duration_ms:180000,volume:35,sd_ready:true,voice_enabled:false,voice_state:0,voice_error:0,last_command:0,camera_ready:false,capture_busy:false,capture_count:0,capture_seq:0,capture_error:0};
@@ -49,6 +51,32 @@ const response=(status,data)=>responses.push({status,data});
  complete({ok:false,status:401,json:async()=>({error:'pair_required'})});await sending;
  assert.equal(evaluate('token'),replacement);assert.equal(evaluate('online'),true);
  assert.equal(get('controls').disabled,false);
+ // Subscription configuration is authenticated and never persists raw keys.
+ const plan={id:'opencode_go',name:'OpenCode Go',has_key:false,key_pending:false,key_error:0,busy:false,result:1};
+ response(200,{plans:[plan]});await evaluate('loadPlans()');
+ assert.equal(get('planSelect').value,'opencode_go');
+ assert.match(get('planStatus').textContent,/尚未配置/);
+ get('planKey').value='new-test-key';
+ response(202,{accepted:true});response(200,{plans:[{...plan,has_key:true,result:2}]});response(200,sample);
+ await get('planForm').events.submit({preventDefault(){}});
+ assert.equal(requests.at(-3).path,'/api/plans/opencode_go/key');
+ assert.equal(requests.at(-3).options.body,'new-test-key');
+ assert.equal(get('planKey').value,'');assert(![...storage.values()].includes('new-test-key'));
+ assert.match(get('planStatus').textContent,/密钥已保存.*认证失败/);
+ get('planKey').value='bad\nkey!';const count=requests.length;
+ await get('planForm').events.submit({preventDefault(){}});assert.equal(requests.length,count);
+ response(202,{accepted:true});response(200,{plans:[plan]});response(200,sample);
+ await get('planClear').events.click();assert.equal(requests.at(-3).options.body,'clear');
+ assert.match(get('planStatus').textContent,/尚未配置/);
+ get('planKey').value='slow-key-123';
+ response(408,{error:'body_timeout'});response(200,{plans:[plan]});response(200,sample);
+ await get('planForm').events.submit({preventDefault(){}});
+ assert.match(get('notice').textContent,/传输超时或中断/);assert.equal(evaluate('online'),true);
+ response(200,{plans:[{...plan,key_pending:true}]});await evaluate('loadPlans()');
+ assert.match(get('planStatus').textContent,/正在保存/);
+ response(200,{plans:[{...plan,key_error:99}]});await evaluate('loadPlans()');
+ assert.match(get('planStatus').textContent,/保存失败/);
+ get('planKey').value='unsent-secret';get('disconnect').events.click();assert.equal(get('planKey').value,'');
  assert.equal(responses.length,0);
  console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses');
 })().catch(e=>{console.error(e);process.exitCode=1});

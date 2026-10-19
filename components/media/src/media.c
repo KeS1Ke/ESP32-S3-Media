@@ -14,6 +14,7 @@
 
 #include "driver/sdspi_host.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
@@ -64,8 +65,6 @@ static volatile int volume_percent = 25;
    stores the target value and raises this flag for the media task to apply. */
 static volatile int volume_dirty;
 static int audio_state;
-/* Explicit voice/remote play may continue outside the Audio page. Media-task owned. */
-static bool audio_background;
 static int audio_index;
 static audio_file_t *audio;
 /* A jump (open_audio_index(flush=true)) only arms the drop; audio_slice() consumes it
@@ -75,6 +74,7 @@ static audio_file_t *audio;
    outlast the DMA ring (180 ms of silence on the first skip after a 30 min run, while
    every natural change and every other skip was clean). */
 static bool audio_flush_pending;
+static int audio_page_request;
 /* Progress is published as a snapshot: the UI task must never dereference the
    decoder handle, which the media task frees on the next track change. */
 static volatile int audio_position_ms_snapshot;
@@ -525,12 +525,10 @@ static bool open_audio_index(int index, bool flush)
 static void audio_slice(void)
 {
     if (audio_state != 1) return;
-    /* Physical-key playback remains page-bound; explicit external play can
-       continue in the background. Leaving the page otherwise pauses the DAC
-       stops, the file and position stay, and the next K0 on this page resumes.
-       Checked before any pull, so a toggle that lands after the page is already
-       gone does not write a slice. */
-    if (!audio_background && !__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
+        /* Explicit play asks LVGL to open Audio. Wait for its acknowledgement
+           before decoding; once shown, leaving pauses just like local playback. */
+        if (__atomic_load_n(&audio_page_request, __ATOMIC_ACQUIRE)) return;
         set_audio_state(2);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
@@ -539,7 +537,7 @@ static void audio_slice(void)
         set_audio_state(0);
         return;
     }
-    static int16_t pcm[1152 * 2];
+    static EXT_RAM_BSS_ATTR int16_t pcm[1152 * 2];
     int channels = 0, hz = 0;
     int frames = audio_file_pull(audio, pcm, 1152, &channels, &hz);
     if (frames > 0 && channels > 0 && hz > 0) {
@@ -663,8 +661,10 @@ static void take_audio_cmd(int cmd)
         if (!was_playing) snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
     }
-    if (cmd == 4) audio_background = true;
-    else if (cmd == 5 || cmd == 1) audio_background = false;
+    if (cmd == 4 && !__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&audio_page_request, 1, __ATOMIC_RELEASE);
+    else if (cmd == 1 || cmd == 5)
+        __atomic_store_n(&audio_page_request, 0, __ATOMIC_RELEASE);
     if ((cmd == 4 && audio_state == 1) || (cmd == 5 && audio_state != 1)) return;
     if (audio_state == 1) {
         set_audio_state(2);
@@ -1544,6 +1544,23 @@ void media_audio_set_volume(int percent)
 int media_audio_volume(void) { return __atomic_load_n(&volume_percent, __ATOMIC_ACQUIRE); }
 media_view_t media_view_get(void) { return (media_view_t)mode; }
 
+void media_view_set_mode(media_view_t want)
+{
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return;
+    portENTER_CRITICAL(&command_mux);
+    if (mode != want) {
+        mode = want;
+        text_page = 0;
+        /* The frame buffers still hold the previous mode's pixels and decoded_serial
+           is owned by the media task, so invalidate the render through box_serial. */
+        __atomic_fetch_add(&box_serial, 1, __ATOMIC_RELEASE);
+    }
+    /* Standing in the video view plays the selected file, exactly like a step. */
+    want_video = sd_ready && want == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
+    if (want_video) want_video_epoch = view_epoch;
+    portEXIT_CRITICAL(&command_mux);
+}
+
 void media_view_info(media_view_info_t *out)
 {
     if (!out) return;
@@ -1571,6 +1588,19 @@ void media_view_info(media_view_info_t *out)
     portEXIT_CRITICAL(&frame_mux);
     out->progress = __atomic_load_n(&decode_progress, __ATOMIC_ACQUIRE);
     snprintf(out->detail, sizeof(out->detail), "%s", view_detail);
+    if (out->count > 0 && out->index >= 0 && out->index < out->count) {
+        /* Under command_mux like every other catalog reader, so a rescan cannot
+           rewrite the path while it is copied. */
+        portENTER_CRITICAL(&command_mux);
+        if (out->index < counts[kind]) {
+            /* A card name can be longer than this field (FAT LFN allows 255 bytes), and
+               the status line ellipsises what does not fit, so bound the copy on purpose:
+               an unbounded "%s" here is a -Werror=format-truncation failure at -O2. */
+            snprintf(out->name, sizeof(out->name), "%.*s", (int)sizeof(out->name) - 1,
+                     base_name(list_of(kind)[out->index].path));
+        }
+        portEXIT_CRITICAL(&command_mux);
+    }
 }
 
 void media_view_request(int width, int height)
@@ -1723,6 +1753,11 @@ void media_title_area(int width, int height)
     __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
 }
 
+bool media_audio_page_requested(void)
+{
+    return __atomic_load_n(&audio_page_request, __ATOMIC_ACQUIRE) != 0;
+}
+
 void media_audio_visible(bool visible)
 {
     if (visible) {
@@ -1731,6 +1766,7 @@ void media_audio_visible(bool visible)
            task also restarts the line on this transition, so the title is readable
            from the first frame rather than resuming mid-scroll. */
         __atomic_store_n(&audio_visible, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&audio_page_request, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
     } else {
         __atomic_store_n(&audio_visible, 0, __ATOMIC_RELEASE);

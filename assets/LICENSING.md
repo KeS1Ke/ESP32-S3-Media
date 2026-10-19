@@ -64,7 +64,7 @@ The attribution and license above apply to the retained source PNG and both conv
 
 ## Menu icons
 
-The four menu tiles are composited by `icons/make_icons.py`: a vertical gradient, an iOS-style
+The six menu tiles are composited by `icons/make_icons.py`: a vertical gradient, an iOS-style
 squircle mask (corner radius 22.37% of the tile, drawn at 4x and downsampled), a white glyph and a
 baked drop shadow. The glyphs are the rounded Material Symbols from Google's icon set:
 
@@ -74,10 +74,14 @@ baked drop shadow. The glyphs are the rounded Material Symbols from Google's ico
 - Changes: trimmed to their alpha bounding box, recoloured white and scaled into the 56 px tile.
   The outputs are `icons/icon-*.rgb565a8` (66x66, 13068 bytes each: 66*66*2 bytes of colour,
   then 66*66 bytes of alpha).
+- Exception: `icons/source/video.png` (a rounded film frame with a play triangle punched out, added
+  2026-10-18) was drawn for this repository. It contains no third-party material, so it carries no
+  attribution requirement.
 
-The per-tile gradient colours are the `TILES` table in `icons/make_icons.py`. The four blobs are
-embedded by `components/ui/CMakeLists.txt` (IDF `EMBED_FILES`) and bound in `ui_menu.c`; the menu
-used LVGL's built-in symbol font before that. Firmware docs: `docs/构建与素材.md`.
+The per-tile gradient colours are the `TILES` table in `icons/make_icons.py`. The six blobs
+(settings, gallery, video, audio, camera, plans) are embedded by `components/ui/CMakeLists.txt`
+(IDF `EMBED_FILES`) and bound in `ui_menu.c`; `icon-home.rgb565a8` stays in the repository but is not
+embedded. The menu used LVGL's built-in symbol font before that. Firmware docs: `docs/构建与素材.md`.
 
 ## Audio page: no bitmap assets
 

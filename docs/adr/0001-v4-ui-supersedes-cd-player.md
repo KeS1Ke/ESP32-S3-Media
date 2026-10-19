@@ -51,3 +51,20 @@ PR 的分支**已包含** `0dbf584` 与 `559058c`（合并基 `4f1500e` = `main~
 - 好：固件不再为空转的标题条读卡与渲染；PSRAM 少两块标题缓冲；代码与素材各减一块无人维护的面积。
 - 代价：`media_view_cycle()` 不再存在，**恢复 Video/Text 入口需要先把模式切换函数写回来**；实现可按 git 历史（本决定之前是 `5d12be6`）取回，检索时用 `git show 5d12be6:components/media/src/media.c`。
 - `media_view_step()` / `media_view_page()` 仍在，Gallery 的 K1/K2 翻页与 TEXT 分页不受影响；未变的仍是「Video/Text 没有入口」这一条已知缺口。
+
+---
+
+## 追加决定（2026-10-18）：Video 用独立页，不恢复 `media_view_cycle()`
+
+恢复视频播放时没有走上面那条"把模式切换函数写回来"的恢复路径，而是：
+
+1. 媒体层新增 `media_view_set_mode(media_view_t)`：直接置模式（不入队），切到 VIDEO 时按当前索引起播；`media_view_info_t` 增加 `name[64]`（当前文件名的副本，UI 用来显示选中的是哪一段）。
+2. UI 新增独立 Video 页（`PAGE_VIDEO`、`components/ui/src/ui_video.c`）与主菜单第 6 格图标；Gallery 进页显式声明 `MEDIA_VIEW_PICTURE`，把共享的视图模式抢回来。
+3. 交互按已删除的旧按键分派表：K1/K2 选片（**选中即播**，沿用媒体层 `media_view_step()` 的既有语义）、K0 播放/暂停、左上角触摸块返回；不恢复 `media_view_cycle()`，也不恢复像素标题通道。
+4. Text 维持"不做"。
+
+## 后果
+
+- 好：Gallery 的"整屏无控件"设计前提不动，传输语义（含触摸返回、文件名与状态行）放进自己的页面；不需要把 2026-10-11 删掉的标题通道带回来；`media_view_step()` / `media_view_play_toggle()` 这两个此前没有调用者的接口第一次被用上。
+- 代价：多一个页面、一枚图标素材（`assets/icons/source/video.png`，为本仓库绘制）和一处共享状态约定——**视图模式是全局的**，所以每个占用它的页面进页都要声明自己的模式，漏掉就会串页。
+- 检索提示：`media_view_cycle()` 这个名字仍然不存在，不要再按它查找；Video 的入口是菜单第 6 格，状态见 `docs/notes/待办与已知问题.md` §2 第 2 条与 §6。

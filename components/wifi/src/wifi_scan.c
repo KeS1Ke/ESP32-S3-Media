@@ -4,6 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "esp_wifi.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "sdkconfig.h"
 #include "wifi_priv.h"
 
@@ -33,7 +34,11 @@ void wifi_scan_on_done(void)
     if (rec) err = esp_wifi_scan_get_ap_records(&n, rec);
     if (err != ESP_OK) { free(rec); esp_wifi_clear_ap_list(); wifi_priv_scan_finished(err); return; }
 
-    wifi_ap_t tmp[CONFIG_WIFI_MAX_SCAN];
+    /* This callback runs on the small default event-loop stack. Keep the
+       de-duplication workspace off that stack, including during qsort/logging. */
+    wifi_ap_t *tmp = heap_caps_calloc(CONFIG_WIFI_MAX_SCAN, sizeof(*tmp),
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!tmp) { free(rec); wifi_priv_scan_finished(ESP_ERR_NO_MEM); return; }
     int m = 0;
     for (int i = 0; i < n; i++) {
         const char *ss = (const char *)rec[i].ssid;
@@ -69,6 +74,7 @@ void wifi_scan_on_done(void)
     memcpy(s_res, tmp, m * sizeof(tmp[0]));
     s_n = m;
     taskEXIT_CRITICAL(&s_mux);
+    free(tmp);
     ESP_LOGI(TAG, "scan done: %d APs", m);
     wifi_priv_scan_finished(ESP_OK);
 }

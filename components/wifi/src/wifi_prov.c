@@ -49,7 +49,6 @@ static void set_state(wifi_prov_state_t st)
 
 void wifi_prov_get_status(wifi_prov_status_t *out)
 {
-    if (!out) return;
     taskENTER_CRITICAL(&s_mux);
     *out = s_st;
     taskEXIT_CRITICAL(&s_mux);
@@ -315,47 +314,6 @@ esp_err_t wifi_prov_start(void)
     wifi_priv_bump_seq();
     if (err != ESP_OK) ESP_LOGE(TAG, "start: %s", esp_err_to_name(err));
     return err;
-}
-
-/* Rotate the session token without touching the AP, its password or its
- * connected clients: same AP, new token, countdown restarted. With no AP up
- * there is nothing to rotate, so this is a normal new session. Called from the
- * wifi worker (WIFI_CMD_PROV_NEW_SESSION), never from the UI thread. The
- * session is also made visible again: a session that already succeeded (DONE)
- * stops being a provisioning view on the screen while its hotspot stays up for
- * the API-key window, and only this call can bring the credentials back. */
-esp_err_t wifi_prov_new_session(void)
-{
-    if (!s_lock) {
-        s_lock = xSemaphoreCreateMutex();
-        if (!s_lock) return ESP_ERR_NO_MEM;
-    }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (!s_active) {
-        xSemaphoreGive(s_lock);
-        return wifi_prov_start();
-    }
-    uint8_t raw[16];
-    char token[WIFI_PROV_TOKEN_LEN + 1];
-    esp_fill_random(raw, sizeof(raw));
-    wifi_rand_token_hex(raw, token);
-    wifi_secure_zero(raw, sizeof(raw));
-    taskENTER_CRITICAL(&s_mux);                 /* publish: old token stops matching here */
-    memcpy(s_token, token, sizeof(s_token));
-    taskEXIT_CRITICAL(&s_mux);
-    wifi_secure_zero(token, sizeof(token));
-    s_bad = 0;                                  /* the new session gets a fresh submit budget */
-    s_stop_req = false;                         /* and must not inherit a pending close */
-    s_deadline_ms = now_ms() + CONFIG_WIFI_PROV_TIMEOUT_S * 1000LL;
-    taskENTER_CRITICAL(&s_mux);
-    s_st.seconds_left = CONFIG_WIFI_PROV_TIMEOUT_S;
-    if (s_st.state != WIFI_PROV_CONNECTING)     /* don't disturb an in-flight connect */
-        s_st.state = s_st.clients ? WIFI_PROV_CLIENT : WIFI_PROV_WAITING;
-    taskEXIT_CRITICAL(&s_mux);
-    xSemaphoreGive(s_lock);
-    wifi_priv_bump_seq();
-    ESP_LOGI(TAG, "portal session token rotated (token=***)");
-    return ESP_OK;
 }
 
 esp_err_t wifi_prov_stop(void)

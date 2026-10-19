@@ -8,6 +8,7 @@
 #include "media.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "esp_log.h"
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
 #include "model_path.h"
@@ -15,6 +16,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <stdlib.h>
+#include <math.h>
 
 static SemaphoreHandle_t lock;
 static TaskHandle_t worker;
@@ -114,6 +116,10 @@ static esp_err_t listen(uint32_t session)
     if (mn->get_samp_rate(model) != 16000) goto done;
     int count = mn->get_samp_chunksize(model);
     if (count <= 0 || count > 4096) goto done;
+    /* DIAG: try setting the threshold before the FST is rebuilt, in case the
+       command FST bakes per-phrase thresholds at update time. */
+    int diag_thr_pre = mn->set_det_threshold(model, 0.05f);
+    ESP_LOGI("voice_diag", "det_threshold_pre=0.05 ret=%d", diag_thr_pre);
     if (esp_mn_commands_alloc(mn, model) != ESP_OK) goto done;
     commands = true;
     /* MultiNet6 Chinese vocabulary uses space-separated pinyin, no tones. */
@@ -123,7 +129,15 @@ static esp_err_t listen(uint32_t session)
     }
     if (esp_mn_commands_update() != NULL) goto done;
     resource_guard_log("voice commands ready");
-    mn->set_det_threshold(model, VOICE_MIN_PROBABILITY);
+    /* DIAG: verify the runtime FST actually contains the four phrases. */
+    ESP_LOGI("voice_diag", "config rate=%d chunk=%d lang=%s",
+             mn->get_samp_rate(model), count, mn->get_language(model));
+    esp_mn_commands_print();
+    esp_mn_active_commands_print();
+    /* DIAG: drop the trigger threshold so the real probabilities show up even
+       if they are low; voice_candidate_valid still applies VOICE_MIN_PROBABILITY. */
+    int diag_thr = mn->set_det_threshold(model, 0.05f);
+    ESP_LOGI("voice_diag", "det_threshold=0.05 ret=%d", diag_thr);
     /* i2s_channel_read copies from its internal DMA ring; this destination does
        not need DMA/internal capabilities. Keep scarce internal RAM for drivers. */
     input = heap_caps_malloc(512 * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -138,6 +152,11 @@ static esp_err_t listen(uint32_t session)
     voice_pcm_t resampler = {0};
     int used = 0, failures = 0;
     int64_t last = -1;
+    int64_t diag_start = esp_timer_get_time(), diag_detect = 0;
+    unsigned diag_frames = 0;
+    int diag_peak[2] = {0};
+    int64_t diag_sq = 0;
+    unsigned diag_n = 0;
     /* Drop startup ADC/DMA settling data; never feed a previous session. */
     size_t settle = 4410;
     while (current(session)) {
@@ -151,15 +170,38 @@ static esp_err_t listen(uint32_t session)
         }
         failures = 0;
         err = ESP_OK;
+        diag_frames += frames;
+        for (size_t i = 0; i < frames * 2; ++i) {
+            int amplitude = abs((int)input[i]);
+            if (amplitude > diag_peak[i % 2]) diag_peak[i % 2] = amplitude;
+            if ((i & 1) == 0) {
+                int32_t v = input[i];
+                diag_sq += (int64_t)v * v;
+                ++diag_n;
+            }
+        }
+        if (esp_timer_get_time() - diag_start >= 2000000) {
+            ESP_LOGI("voice_diag", "frames=%u elapsed=%lld peak L/R=%d/%d rms_L=%.0f inference_us=%lld",
+                     diag_frames, esp_timer_get_time() - diag_start,
+                     diag_peak[0], diag_peak[1],
+                     diag_n ? sqrtf((float)(diag_sq / diag_n)) : 0.0f, diag_detect);
+            diag_start = esp_timer_get_time();
+            diag_frames = 0; diag_peak[0] = diag_peak[1] = 0; diag_detect = 0;
+            diag_sq = 0; diag_n = 0;
+        }
         for (size_t i = 0; i < frames; ++i) {
             if (settle) { --settle; continue; }
             if (!voice_pcm_push(&resampler, input[i * 2], &chunk[used])) continue;
             if (++used != count) continue;
             used = 0;
             if (!current(session)) break;
+            int64_t detect_start = esp_timer_get_time();
             esp_mn_state_t detected = mn->detect(model, chunk);
+            diag_detect += esp_timer_get_time() - detect_start;
             if (detected == ESP_MN_STATE_DETECTED) {
                 esp_mn_results_t *results = mn->get_results(model);
+                if (results && results->num > 0)
+                    ESP_LOGI("voice_diag", "candidate=%d probability=%.3f", results->command_id[0], results->prob[0]);
                 int64_t now = esp_timer_get_time();
                 if (results && results->num > 0 &&
                     voice_candidate_valid(results->command_id[0], results->prob[0], now, last)) {
@@ -167,6 +209,9 @@ static esp_err_t listen(uint32_t session)
                 }
                 mn->clean(model);
             } else if (detected == ESP_MN_STATE_TIMEOUT) {
+                esp_mn_results_t *results = mn->get_results(model);
+                if (results) ESP_LOGI("voice_diag", "timeout num=%d id=%d probability=%.3f text=%s",
+                    results->num, results->command_id[0], results->prob[0], results->string);
                 mn->clean(model);
             }
         }

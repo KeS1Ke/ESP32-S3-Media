@@ -29,7 +29,7 @@ idf.py --no-ccache -p COM11 flash monitor
 
 > **When a board is available**: the material in this repository marked "on hardware / measured" comes in two batches — 2026-09-27…09-30 (a board was available then; the data on fonts, decode timings, the audio path and the display orientation was collected on those days) and 2026-10-07 (reflashed and ran one full power-on acceptance); "no dev board on this machine" in the two ticket documents at the root is the state on 2026-10-02 / 10-06, not a long-term conclusion. The newest build artifact in the workspace is `build/box3_template.bin` (1,291,216 B, mtime 2026-10-07 18:27). For the first flash, erase and reflash, entering download mode, failure recovery and the acceptance checklist, see [Flashing & acceptance](flashing-and-acceptance.md).
 
-`main/idf_component.yml` pins LVGL to 9.2.0. `components/ui/CMakeLists.txt` embeds two menu backgrounds (`menu-bg-*`), two Gallery placeholders (`school-*`), and six menu icons (home, gallery, audio, camera, plans, settings). `ui_start()` checks that the four 320×240 / 240×320 RGB565 illustrations are 153600 bytes, and that the home/gallery/audio/camera/settings icons are 13068 bytes each (66×66 RGB565A8). The plans icon is embedded but is not in that boot check. A wrong size stops at boot.
+`main/idf_component.yml` pins LVGL to 9.2.0. `components/ui/CMakeLists.txt` embeds two menu backgrounds (`menu-bg-*`), two Gallery placeholders (`school-*`), and six menu icons (settings, gallery, video, audio, camera, plans). `ui_start()` checks that the four 320×240 / 240×320 RGB565 illustrations are 153600 bytes, and that those same six icons are 13068 bytes each (66×66 RGB565A8). `icon-home.rgb565a8` and `source/home.png` stay in the repository but are neither embedded nor boot-checked. A wrong size stops at boot.
 
 ## What to look for after flashing
 
@@ -44,7 +44,7 @@ When things are normal you see these log lines:
 - When the speaker is fine, `ES8311 online` and `Speaker ready at 44100 Hz`.
 - On rotation, `Orientation changed to ...`.
 
-Worth checking on the board: the five menu icons (Home, Gallery, Audio, Camera, Plans) each open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**there is no Pics / Video / Text entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); auto-rotate and the accent on Home take effect immediately and survive the next boot; the music page stays in its empty state when there is no card.
+Worth checking on the board: the six menu icons (Setting, Gallery, Video, Audio, Camera, Plans) each open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**the Gallery has no Video mode and text has no entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); the Video page selects files, plays sound, and pauses and resumes; auto-rotate and the accent on Home take effect immediately and survive the next boot; the music page stays in its empty state when there is no card.
 
 Worth checking on the Audio page (the v4 slim page; for coordinates see [UI](ui.md), code `ui_audio.c`):
 
@@ -72,13 +72,15 @@ The main-menu fullscreen background uses the commander-supplied wallpaper (`menu
 ## Menu icons
 
 The menu icons are iOS-style app tiles: a vertical gradient, a square with 22.37% corner radius (downsampled from 4× supersampling), a white
-symbol, and one baked drop shadow. The symbols come from the rounded variant of Google Material Symbols (Apache-2.0); the colours are written in the
-script's `TILES` table. The menu draws home, gallery, audio, camera and plans. The settings tile is still generated and embedded, but it is not a menu slot.
+symbol, and one baked drop shadow. The symbols come from the rounded variant of Google Material Symbols (Apache-2.0), except the `video` glyph
+(a rounded film frame with a play triangle punched out) which is drawn for this repository and carries no third-party material; the colours are
+written in the script's `TILES` table. The menu draws settings, gallery, video, audio, camera and plans. The home tile is still generated but is
+not embedded and not a menu slot.
 
 | File | Role |
 | --- | --- |
-| `assets/icons/source/{home,gallery,audio,camera,settings,plans}.png` | symbol source images (96×96, black with alpha) |
-| `assets/icons/icon-{home,gallery,audio,camera,settings,plans}.rgb565a8` | tiles embedded in the firmware, 13068 bytes each (66×66) |
+| `assets/icons/source/{home,gallery,video,audio,camera,settings,plans}.png` | symbol source images (96×96, black with alpha) |
+| `assets/icons/icon-{home,gallery,video,audio,camera,settings,plans}.rgb565a8` | tiles, 13068 bytes each (66×66); all but `home` are embedded in the firmware |
 | `assets/icons/make_icons.py` | composition script: with no arguments it rewrites the bitmaps, `--check` verifies they are up to date, `--preview` pastes the tiles back onto the real background for a preview image |
 
 The 56×56 tile sits centred in a 66×66 canvas, and the 5 px left around it is where the drop shadow goes. On the firmware side the button is therefore

@@ -124,23 +124,6 @@ static void refresh_event(lv_event_t *event)
     }
 }
 
-static void set_key_event(lv_event_t *event)
-{
-    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    /* Set key promises "the old token stops working". A plain PROV_START would
-       only extend the countdown while the AP is already up (same session), so
-       ask for a session update instead; it runs on the wifi worker. */
-    if (wifi_request(WIFI_CMD_PROV_NEW_SESSION) != ESP_OK) { set_toast("Wi-Fi not ready"); return; }
-    ui_page = PAGE_WIFI;
-    ui_rebuild_requested = true;
-}
-
-static void clear_key_event(lv_event_t *event)
-{
-    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    if (plan_monitor_clear_key() == ESP_OK) { set_toast("Clearing..."); usage_tick(NULL); }
-}
-
 static void style_bar(lv_obj_t *bar)
 {
     lv_obj_set_style_bg_color(bar, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
@@ -208,18 +191,10 @@ void ui_create_usage(void)
 
     /* Landscape: buttons near bottom; last bar ends ~162, button top ~182. */
     const int btn_y = portrait ? -52 : -28;
-    const int btn_w = (content_w - 16) / 3;
+    const int btn_w = content_w;
     lv_obj_t *refresh = ui_button_primary(ui_root, "Refresh", btn_w, 30);
     lv_obj_align(refresh, LV_ALIGN_BOTTOM_LEFT, margin, btn_y);
     lv_obj_add_event_cb(refresh, refresh_event, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *set_key = ui_button(ui_root, "Set key", btn_w, 30);
-    lv_obj_align(set_key, LV_ALIGN_BOTTOM_MID, 0, btn_y);
-    lv_obj_add_event_cb(set_key, set_key_event, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *clear_key = ui_button(ui_root, "Clear", btn_w, 30);
-    lv_obj_align(clear_key, LV_ALIGN_BOTTOM_RIGHT, -margin, btn_y);
-    lv_obj_add_event_cb(clear_key, clear_key_event, LV_EVENT_CLICKED, NULL);
 
     s_toast = ui_label(ui_root, "", 14, UI_TEXT_MUTED);
     lv_obj_set_width(s_toast, content_w);
@@ -228,7 +203,7 @@ void ui_create_usage(void)
     const int toast_y = portrait ? (btn_y - 18) : (btn_y - 22);
     lv_obj_align(s_toast, LV_ALIGN_BOTTOM_LEFT, margin, toast_y);
 
-    lv_obj_t *foot = ui_label(ui_root, "Key stored on device - never shown in full", 14, UI_TEXT_MUTED);
+    lv_obj_t *foot = ui_label(ui_root, "Keys: Phone control > Subscriptions", 14, UI_TEXT_MUTED);
     lv_obj_set_size(foot, content_w, lv_font_montserrat_14.line_height);
     lv_label_set_long_mode(foot, LV_LABEL_LONG_DOT);
     lv_obj_align(foot, LV_ALIGN_BOTTOM_LEFT, margin, portrait ? -10 : -8);

@@ -26,6 +26,10 @@ void audio_hw_flush_output(void);
    the speaker goes quiet, while the buffered PCM is kept so resuming is seamless. */
 void audio_hw_set_active(bool on);
 bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz);
+/* Audio buffered for the speaker, in milliseconds of playback. The video walk uses it
+   as its clock: it may only decode ahead while the ring holds enough to survive the
+   next decode (see VIDEO_AUDIO_TARGET_MS in video.c). */
+uint32_t audio_out_fill_ms(void);
 
 typedef struct audio_file audio_file_t;
 audio_file_t *audio_file_open(const char *path);

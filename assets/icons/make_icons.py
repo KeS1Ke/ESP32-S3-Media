@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Build the five menu icons: iOS-style app tiles, composited here from a gradient,
+"""Build the six menu icons: iOS-style app tiles, composited here from a gradient,
 a squircle mask and a white Material Symbols glyph (source/*.png, Apache-2.0 --
-see ../LICENSING.md).
+see ../LICENSING.md). The video glyph is drawn for this repository; see
+../LICENSING.md.
 
 Each output is a ICON_EDGE x ICON_EDGE blob stored the way LVGL expects
 LV_COLOR_FORMAT_RGB565A8: the whole little-endian RGB565 colour plane first, then
@@ -41,13 +42,15 @@ SHADOW_BLUR = 3.0       # in output pixels
 TILES = {
     "home": {"top": (0x5A, 0xC8, 0xFA), "bottom": (0x0A, 0x84, 0xFF), "glyph": 0.58},
     "gallery": {"top": (0xFF, 0xD6, 0x0A), "bottom": (0xFF, 0x9F, 0x0A), "glyph": 0.60},
+    # Video: violet play tile (drawn for this repository, not a Material glyph).
+    "video": {"top": (0xB0, 0x6C, 0xFF), "bottom": (0x6A, 0x1F, 0xD6), "glyph": 0.58},
     "audio": {"top": (0xFF, 0x64, 0x82), "bottom": (0xFA, 0x23, 0x3B), "glyph": 0.60},
     "camera": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x00, 0x8E, 0xD6), "glyph": 0.60},
     "settings": {"top": (0xB4, 0xBA, 0xC4), "bottom": (0x64, 0x68, 0x6F), "glyph": 0.60},
     # Plans: teal/indigo subscriptions tile (Material-style stack + monitor).
     "plans": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x58, 0x56, 0xD6), "glyph": 0.62},
 }
-ICONS = ("settings", "gallery", "audio", "camera", "plans")
+ICONS = ("settings", "gallery", "video", "audio", "camera", "plans")
 BLOB_BYTES = ICON_EDGE * ICON_EDGE * 3
 
 
@@ -124,8 +127,8 @@ def write_preview(blobs: dict, out: Path) -> None:
     wash = Image.new("RGB", background.size, (0x10, 0x20, 0x3B))
     background = Image.blend(background, wash, 0.2).convert("RGBA")
 
-    # Landscape 3+2 preview (mirrors ui_menu.c).
-    pos = [(-96, -82), (0, -82), (96, -82), (-48, -12), (48, -12)]
+    # Landscape 3+3 preview (mirrors ui_menu.c).
+    pos = [(-96, -82), (0, -82), (96, -82), (-96, -12), (0, -12), (96, -12)]
     for index, name in enumerate(ICONS):
         blob = blobs[name]
         color = blob[: ICON_EDGE * ICON_EDGE * 2]

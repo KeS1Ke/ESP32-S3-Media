@@ -450,7 +450,6 @@ esp_err_t wifi_forget(void)
 
 void wifi_get_status(wifi_status_t *out)
 {
-    if (!out) return;
     taskENTER_CRITICAL(&s_mux);
     *out = s_st;
     taskEXIT_CRITICAL(&s_mux);

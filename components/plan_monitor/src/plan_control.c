@@ -1,4 +1,4 @@
-/* One worker owns key/cache I/O and HTTPS. UI and portal only enqueue requests. */
+/* One worker owns key/cache I/O and HTTPS. UI and paired phone only enqueue requests. */
 #include "plan_monitor.h"
 #include "wifi.h"
 #include <string.h>
@@ -33,7 +33,6 @@ static void arm_usage_refresh(void)
 
 void plan_monitor_info(plan_monitor_info_t *out)
 {
-    if (!out) return;
     if (!s_ready) { memset(out, 0, sizeof(*out)); out->result = OPENCODE_GO_HTTP; return; }
     LOCK(); *out = s_info; UNLOCK();
 }
@@ -58,14 +57,9 @@ static esp_err_t request(int command, const char *key, size_t length)
         opencode_go_abort_fetch();
         s_info.has_snapshot = false;
         memset(&s_info.snapshot, 0, sizeof(s_info.snapshot));
-        if (command == CMD_SET && key) {
-            s_info.has_key = true;
-            usage_store_mask_key(key, s_info.key_mask, sizeof(s_info.key_mask));
-        } else {
-            s_info.has_key = false;
-            s_info.key_mask[0] = '\0';
-            s_info.result = OPENCODE_GO_NO_KEY;
-        }
+        /* has_key describes committed NVS state, never just an accepted input. */
+        s_info.key_pending = true;
+        s_info.key_error = ESP_OK;
         s_info.seq++;
     }
     UNLOCK();
@@ -84,32 +78,6 @@ esp_err_t plan_monitor_set_key(const char *key, size_t length)
             return ESP_ERR_INVALID_ARG;
     }
     return request(CMD_SET, key, length);
-}
-
-static esp_err_t portal_key(const char *action, const char *plan, const char *key,
-                            size_t length, char *mask, size_t cap, bool *has_key)
-{
-    if (!plan || strcmp(plan, PLAN_ID_OPENCODE_GO)) return ESP_ERR_INVALID_ARG;
-    plan_monitor_info_t info;
-    plan_monitor_info(&info);
-    uint32_t seq = info.seq;
-    esp_err_t err = ESP_OK;
-    if (!strcmp(action, "set")) err = plan_monitor_set_key(key, length);
-    else if (!strcmp(action, "clear")) err = plan_monitor_clear_key();
-    else if (strcmp(action, "status")) return ESP_ERR_INVALID_ARG;
-    /* set/clear only enqueue. The worker publishes has_key before HTTPS;
-     * wait so this response can say Saved instead of racing that publish. */
-    if (err == ESP_OK && strcmp(action, "status")) {
-        for (int i = 0; i < 25 && info.seq == seq; i++) {
-            vTaskDelay(pdMS_TO_TICKS(20));
-            plan_monitor_info(&info);
-        }
-    } else {
-        plan_monitor_info(&info);
-    }
-    *has_key = info.has_key;
-    if (cap) { strncpy(mask, info.key_mask, cap - 1); mask[cap - 1] = 0; }
-    return err;
 }
 
 static void fetch(plan_monitor_info_t *info, char *key)
@@ -185,13 +153,17 @@ static void plan_task(void *arg)
         if (err != ESP_OK) info.result = OPENCODE_GO_HTTP;
         else if (command == CMD_CLEAR) info.result = OPENCODE_GO_NO_KEY;
         /* Publish the key before HTTPS. A usage fetch can take the full
-         * timeout; the portal polls status and must not wait on that. */
+         * timeout; the phone polls status and must not wait on that. */
         if (command == CMD_SET || command == CMD_CLEAR) {
+            info.key_pending = false;
+            info.key_error = err;
             LOCK();
             bool still = generation == s_generation;
             if (still) {
                 s_info.has_key = info.has_key;
                 s_info.has_snapshot = info.has_snapshot;
+                s_info.key_pending = false;
+                s_info.key_error = err;
                 memcpy(s_info.key_mask, info.key_mask, sizeof(s_info.key_mask));
                 s_info.seq++;
             }
@@ -203,9 +175,7 @@ static void plan_task(void *arg)
             /* This command is the one that owns the stored key. A newer set
              * will raise the abort flag again. */
             opencode_go_fetch_begin();
-            /* Portal httpd is higher priority and is blocked in a short wait
-             * for seq. Yield so it can send 200 before TLS starts; a fetch
-             * panic or a multi-second handshake must not eat that response. */
+            /* Let the phone read the committed key state before TLS starts. */
             vTaskDelay(pdMS_TO_TICKS(50));
         }
         if (err == ESP_OK && command != CMD_CLEAR) fetch(&info, key);
@@ -268,6 +238,5 @@ esp_err_t plan_monitor_start(void)
         vSemaphoreDelete(s_lock); s_lock = NULL;
         return ESP_ERR_NO_MEM;
     }
-    wifi_plan_key_register(portal_key);
     return ESP_OK;
 }

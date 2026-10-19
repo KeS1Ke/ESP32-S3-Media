@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdint.h>
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -25,11 +26,8 @@ extern const char portal_html_end[]   asm("_binary_portal_html_end");
 #define SCAN_TTL_MS 10000
 #define TOKEN_TAG   "{{TOKEN}}"
 
-/* Body receive is bounded (R1): one cumulative budget for the whole body,
- * measured on the monotonic clock from the first read, plus a finite per-read
- * wait. A client that declares a Content-Length and then stalls must not hold
- * the handler open, because httpd_stop() waits for the handler to return. */
-#define BODY_BUDGET_MS 5000
+/* httpd per-read wait: a client that stalls must not hold a handler for the
+ * default 5 s per read, because httpd_stop() waits for handlers to return. */
 #define BODY_WAIT_S    1
 
 static int64_t s_last_scan_ms = -SCAN_TTL_MS;
@@ -63,7 +61,10 @@ static esp_err_t h_root(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     const char *p = portal_html_start;
-    const char *end = portal_html_end - 1;           /* EMBED_TXTFILES appends NUL */
+    /* One byte before the end marker is the NUL EMBED_TXTFILES appends. Going through
+       uintptr_t keeps that intent: portal_html_end[] is an unsized linker symbol, so GCC
+       reads it as an array of INT_MAX bytes and flags the plain -1 as a subscript of -1. */
+    const char *end = (const char *)((uintptr_t)portal_html_end - 1);
     const size_t tl = sizeof(TOKEN_TAG) - 1;
     char token[WIFI_PROV_TOKEN_LEN + 1];
     wifi_prov_token_copy(token);                     /* one snapshot for the whole page */
@@ -161,34 +162,6 @@ static esp_err_t h_status(httpd_req_t *req)
     return httpd_resp_sendstr(req, out);
 }
 
-/* One cumulative budget for every body reader. A finished body is accepted
- * even when the last byte lands on the deadline; a timeout does not restart it. */
-typedef enum { BODY_OK, BODY_TIMEOUT, BODY_GONE } body_rx_t;
-
-static body_rx_t recv_body(httpd_req_t *req, char *body, size_t cap, size_t *got_out)
-{
-    size_t got = 0;
-    const size_t need = req->content_len;
-    const int64_t deadline_us = esp_timer_get_time() + (int64_t)BODY_BUDGET_MS * 1000;
-    while (got < need) {
-        if (esp_timer_get_time() >= deadline_us) {
-            wifi_secure_zero(body, cap);
-            *got_out = got;
-            return BODY_TIMEOUT;
-        }
-        int r = httpd_req_recv(req, body + got, need - got);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
-        if (r <= 0) {
-            wifi_secure_zero(body, cap);
-            *got_out = got;
-            return BODY_GONE;
-        }
-        got += (size_t)r;
-    }
-    *got_out = got;
-    return BODY_OK;
-}
-
 static esp_err_t h_connect(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "Connection", "close");
@@ -198,44 +171,9 @@ static esp_err_t h_connect(httpd_req_t *req)
 
 static esp_err_t h_plan_key(httpd_req_t *req)
 {
-    ESP_LOGI(TAG, "POST /plan/key (%u bytes)", (unsigned)req->content_len);
-    if (!host_ok(req)) return send_status(req, "403 Forbidden", "bad host");
-    if (!req->content_len) return send_status(req, "400 Bad Request", "empty body");
-    if (req->content_len > 1024) return send_status(req, "413 Payload Too Large", "body too large");
-    /* Off the httpd stack: a 1 KB body plus the form parser overflows the task. */
-    char *body = calloc(1, (size_t)req->content_len + 1);
-    if (!body) return send_status(req, "500 Internal Server Error", "oom");
-    char mask[32] = {0}, escaped[100];
-    size_t got = 0;
-    const size_t cap = (size_t)req->content_len + 1;
-    /* Same cumulative budget as /connect (R1), not a fresh timer per byte. */
-    body_rx_t rx = recv_body(req, body, cap, &got);
-    if (rx == BODY_GONE) { free(body); return ESP_OK; }
-    if (rx != BODY_OK) {
-        free(body);
-        ESP_LOGW(TAG, "POST /plan/key: body timeout (%u/%u bytes, budget %d ms)",
-                 (unsigned)got, (unsigned)req->content_len, BODY_BUDGET_MS);
-        return send_status(req, "408 Request Timeout", "body timeout");
-    }
-    bool has_key = false;
-    char session[WIFI_PROV_TOKEN_LEN + 1];
-    wifi_prov_token_copy(session);   /* snapshot: a rotation must not tear the compare (R5) */
-    esp_err_t err = wifi_plan_key_form(body, got, session, mask, sizeof(mask), &has_key);
-    wifi_secure_zero(session, sizeof(session));
-    wifi_secure_zero(body, cap);
-    free(body);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "POST /plan/key rejected: %s", esp_err_to_name(err));
-        if (err == ESP_ERR_INVALID_STATE) return send_status(req, "403 Forbidden", "invalid session");
-        return send_status(req, "400 Bad Request", "invalid key request");
-    }
-    wifi_json_escape(mask, escaped, sizeof(escaped));
-    ESP_LOGI(TAG, "POST /plan/key -> %s has_key=%d", esp_err_to_name(err), (int)has_key);
-    char response[160];
-    snprintf(response, sizeof(response), "{\"has_key\":%s,\"mask\":\"%s\"}", has_key ? "true" : "false", escaped);
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_sendstr(req, response);
+    httpd_resp_set_hdr(req, "Connection", "close");
+    send_status(req, "410 Gone", "Configure subscriptions in paired Phone control");
+    return ESP_FAIL;
 }
 
 static const char *const k_probes[] = {
@@ -254,7 +192,7 @@ esp_err_t wifi_portal_start(void)
     cfg.lru_purge_enable = true;
     cfg.max_uri_handlers = 16;
     cfg.stack_size = 8192;
-    cfg.recv_wait_timeout = BODY_WAIT_S;   /* finite per-read wait; see BODY_BUDGET_MS */
+    cfg.recv_wait_timeout = BODY_WAIT_S;   /* finite per-read wait */
     cfg.send_wait_timeout = BODY_WAIT_S;   /* a client that never reads the 408 must not add the 5 s default */
     esp_err_t err = httpd_start(&s_srv, &cfg);
     if (err != ESP_OK) { s_srv = NULL; return err; }

@@ -7,6 +7,7 @@
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -604,8 +605,8 @@ static bool dma_feed(const int16_t *block, size_t bytes)
 static void audio_out_task(void *arg)
 {
     (void)arg;
-    /* Internal RAM: the I2S DMA cannot read PSRAM. */
-    static int16_t stage[AUDIO_STAGE_BYTES / sizeof(int16_t)];
+    /* i2s_channel_write copies this CPU staging area into its internal DMA ring. */
+    static EXT_RAM_BSS_ATTR int16_t stage[AUDIO_STAGE_BYTES / sizeof(int16_t)];
     while (true) {
         if (!out_active || !ready || !tx) {
             /* Also the idle wait: a start or a resume notifies this task, so the first
@@ -651,6 +652,17 @@ static bool pcm_push(const int16_t *pcm, size_t bytes)
     return true;
 }
 
+/* Buffered audio in milliseconds of playback: the ring's byte count at the output
+   clock (16-bit stereo, MEDIA_OUT_HZ), the same convention the ring sizing and the
+   drop warnings above use. video.c reads it as its clock -- see audio_out_fill_ms()
+   in media_internal.h. */
+uint32_t audio_out_fill_ms(void)
+{
+    if (!pcm_ring) return 0;
+    return (uint32_t)((uint64_t)xStreamBufferBytesAvailable(pcm_ring) * 1000U /
+                      ((uint64_t)MEDIA_OUT_HZ * 4U));
+}
+
 /* Called when nothing could be buffered for the output. The resampler state would
    otherwise stay mid-frame, so the next call indexes the block from a stale cursor
    and starts with a wrong last sample: reset it. Callers ignore the return value, so
@@ -689,7 +701,7 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
         stream_primed = false;
     }
     const float step = (float)sample_hz / (float)MEDIA_OUT_HZ;
-    static int16_t block[2048];
+    static EXT_RAM_BSS_ATTR int16_t block[2048];
     int filled = 0;
     if (!stream_primed) {
         last_l = pcm[0];

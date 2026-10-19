@@ -2,7 +2,24 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. It boots into a text-free icon menu; the five icons open Home, Gallery, Audio, Camera and Plans. Settings live on Home. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses. Home can provision Wi-Fi; Plans reads OpenCode Go usage.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. Six icons open **Setting, Gallery, Video, Audio, Camera and Plans**. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+
+## Current features
+
+| Page | What it does |
+| --- | --- |
+| Setting | On-device Wi-Fi setup, rotation settings, opt-in voice control and phone pairing via **Scan QR** or **Address mode** |
+| Gallery | Fullscreen SD pictures |
+| Video | AVI/MJPEG with PCM16 or MP3 audio; K1/K2 select, K0 pauses/resumes; adaptive audio buffering and late-frame skipping |
+| Audio | SD music playback, track selection and volume control |
+| Camera | GC0308 preview and still capture |
+| Plans | OpenCode Go usage, with subscription keys configured from the paired phone |
+
+**Latest verification — 2026-10-19:** all four flash images match the current build on COM11; the menu, ES8311 speaker and SD card initialize successfully. Video frame rate, audio continuity and A/V offset still need playback acceptance. Offline voice recognition remains under diagnosis; the four commands are not yet confirmed on-device. See [current state](STATE.md) and [media scheduling](docs/en/media.md).
+
+## Earlier interface previews
+
+These illustrations predate the six-icon menu and the Setting/QR updates; they are retained as earlier layout references, not screenshots of the current firmware.
 
 | Audio | Main menu | Gallery |
 | --- | --- | --- |
@@ -18,18 +35,21 @@ Portrait (240×320):
 | --- | --- |
 | ![Portrait main menu](docs/images/menu-portrait.png) | ![Portrait Audio](docs/images/audio-portrait.png) |
 
-> Stills follow the current layout and use the firmware's own wallpaper, icons and campus illustration, scaled **2× nearest-neighbour**. The menu has five icons; Gallery is fullscreen; Home includes auto-rotate; Plans is OpenCode Go.
+> Illustrations use the firmware's artwork and are scaled **2× nearest-neighbour**. Current device screenshots have not yet been captured.
 
-`main/main.c` starts the board, settings store, Wi-Fi, media task, plan monitor, then the UI: `board_init()`, `settings_store_init()`, `wifi_init()`, `media_start()`, `plan_monitor_start()`, `ui_start()`.
+`main/main.c` reports startup resources, then starts the board, settings store, Wi-Fi, media, plan monitor, voice control, phone control and UI.
 
 ```mermaid
 flowchart LR
-  app["app_main"] --> board["board_init"]
+  app["app_main"] --> guard["resource_guard_boot_report"]
+  guard --> board["board_init"]
   board --> set["settings_store_init"]
   set --> wifi["wifi_init"]
   wifi --> media["media_start"]
   media --> plan["plan_monitor_start"]
-  plan --> ui["ui_start"]
+  plan --> voice["voice_control_init"]
+  voice --> remote["remote_control_init"]
+  remote --> ui["ui_start"]
 ```
 
 ## Documentation
@@ -44,14 +64,15 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
 | 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans and Wi-Fi |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
-| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | On-device scan/password keyboard; Plans API-key QR portal |
-| 2 | [Usage](docs/en/usage.md) · [中文](docs/用量.md) | OpenCode Go key and the Rolling / Weekly / Monthly windows |
+| 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | On-device scan/password keyboard; legacy key portal retired (410), keys live on the phone dashboard |
+| 2 | [Phone control](docs/en/mobile-control.md) · [中文](docs/手机控制.md) | Pairing token and media/voice/camera commands; subscription keys (401/403/408/410 semantics, `/api/plans`) |
+| 2 | [Usage](docs/en/usage.md) · [中文](docs/用量.md) | OpenCode Go Rolling / Weekly / Monthly windows; keys are configured on the phone |
 | 2 | [Camera](docs/en/camera.md) · [中文](docs/摄像头.md) | GC0308 preview and still capture |
 | 2 | [Components](docs/en/components.md) · [中文](docs/器件.md) | Datasheet digests: part numbers, buses and addresses, register and timing notes, how each maps to the firmware, gaps in the manuals |
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). ES7210 microphone input is available through the opt-in offline voice-control module; it is off by default. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi and the plan monitor, on top of the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). ES7210 microphone input is available through the opt-in offline voice-control module; it is off by default. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi, the plan monitor, voice control and the phone-control HTTP service, on top of the display, touch, accelerometer, SD card and speaker.
 
 ## Build and flash
 
@@ -64,7 +85,7 @@ idf.py --no-ccache -p COM11 flash monitor
 
 LVGL is pinned in `main/idf_component.yml`. The two campus illustrations are already in `assets/`, so the build does not have to download them. The first build installs the LVGL component. For the target chip, the partitions and the log lines to look for after flashing, see [构建与素材 — Build & assets](docs/构建与素材.md); for the first flash, erase and reflash, and failure recovery, see [烧录与验收 — Flashing & acceptance](docs/烧录与验收.md).
 
-Everything in this repository marked "on hardware" or "measured" was collected in two batches, 2026-09-27…09-30 and 2026-10-07, both with a board attached.
+Hardware results are dated in the relevant handbook and [STATE.md](STATE.md). Build/flash success and startup checks do not establish playback quality or voice-recognition accuracy.
 
 ## License
 
@@ -81,10 +102,10 @@ Two things are outside that grant and are documented separately in
 
 ## Offline voice control
 
-Home → Voice control enables four local Mandarin playback commands. Defaults off; see [setup, model flashing and validation limits](docs/en/voice-control.md).
+Setting → Voice control enables local Mandarin command recognition. It defaults off; recognition of all four playback commands still needs device acceptance. See [setup, model flashing and validation limits](docs/en/voice-control.md).
 
 ## Phone control over Wi-Fi
 
-Enable Home → Phone control, open the displayed HTTP address on your phone and enter the six-digit code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
+Enable Setting → Phone control, use **Scan QR** or open the displayed HTTP address, then enter the six-digit pairing code. The QR contains the address, not the pairing code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
 
 See the [resource lifecycle and ownership matrix (Chinese)](docs/资源生命周期.md) for on-demand allocation, cleanup, and shared services that remain active.

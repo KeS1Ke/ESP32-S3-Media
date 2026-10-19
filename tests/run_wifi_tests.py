@@ -42,7 +42,6 @@ static int wifi_set_enabled(bool on){++calls;return on?ESP_OK:reject;}
 static int wifi_prov_start(void){++calls;return ESP_OK;}
 static int wifi_prov_stop(void){return ESP_OK;}
 static int wifi_forget(void){++calls;return ESP_OK;}
-static int wifi_prov_new_session(void){++calls;return ESP_OK;}
 static int wifi_scan_start(void){++calls;return reject;}
 static int wifi_connect(const char *ssid,const char *pass,bool save){assert(save);++calls;strcpy(got_ssid,ssid);strcpy(got_pass,pass);return reject;}
 '''
