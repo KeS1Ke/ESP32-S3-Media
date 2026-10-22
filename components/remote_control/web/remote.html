@@ -25,6 +25,7 @@
 </section>
 <div id="dashboard" hidden>
 <fieldset id="controls" disabled aria-label="设备控制">
+<section class="card"><h2>黑屏隐私保护</h2><p class="hint">手机遥控期间关闭设备屏幕背光。退出或页面转入后台时恢复；异常断网后约 15 秒自动亮屏。音频和摄像头仍可使用。</p><div class="feature-footer"><span id="privacyState" role="status">设备屏幕正常显示</span><button id="privacySwitch" type="button" class="switch" role="switch" aria-checked="false" aria-label="黑屏隐私保护"></button></div></section>
 <div class="layout">
 <section class="card player" aria-labelledby="track"><div class="card-top"><span class="overline">NOW PLAYING</span><span id="playState" class="pill">未播放</span></div><div class="art" aria-hidden="true"></div><div class="track"><h2 id="track">等待设备状态</h2><p id="trackHint">SD CARD · 本地音乐</p></div>
 <div class="timeline"><progress id="progress" value="0" max="1" aria-label="播放进度"></progress><div class="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
@@ -94,9 +95,27 @@ try{token=sessionStorage.getItem('box3-token')||''}catch{}
 const labels={play:'播放',pause:'暂停',next:'下一首',previous:'上一首',capture:'拍照',voice_on:'开启语音',voice_off:'关闭语音'};
 function message(text,error=false){$('notice').textContent=text;$('notice').classList.toggle('error',error)}
 function connection(ok){online=ok;$('badge').classList.toggle('online',ok);$('connection').textContent=ok?'设备已连接':token?'连接中断':'等待配对';$('controls').disabled=!ok||busy}
-function saveToken(value){if(!value)stopPreview();token=value;try{value?sessionStorage.setItem('box3-token',value):sessionStorage.removeItem('box3-token')}catch{}}
+function saveToken(value){if(!value){releasePrivacy();stopPreview();}token=value;try{value?sessionStorage.setItem('box3-token',value):sessionStorage.removeItem('box3-token')}catch{}}
 function pairedView(){$('wifiPassword').value='';deviceData=null;deviceSequence=0;modulesDirty=false;$('planKey').value='';planData=[];const paired=Boolean(token);$('pairCard').hidden=paired;$('dashboard').hidden=!paired;$('endpoint').textContent=location.host;connection(false)}
 async function request(path,body,authenticated=true,extraHeaders={}){const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4000);try{const headers={...extraHeaders};if(authenticated)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']=body instanceof Blob?'application/octet-stream':'text/plain';const r=await fetch(path,{method:body===undefined?'GET':'POST',headers,body,signal:controller.signal,cache:'no-store'});const data=await r.json();if(!r.ok){const e=new Error(data.error||'request_failed');e.status=r.status;throw e}return data}finally{clearTimeout(timeout)}}
+let privacyOn=false,privacyPending=false,privacyEpoch=0;
+function renderPrivacy(on){privacyOn=on;$('privacySwitch').setAttribute('aria-checked',String(on));$('privacyState').textContent=on?'设备屏幕已关闭':'设备屏幕正常显示'}
+async function setPrivacy(action){
+ if(!token||document.hidden||privacyPending||(!online&&action==='on'))return;
+ const session=token,epoch=privacyEpoch;privacyPending=true;$('privacySwitch').disabled=true;
+ try{const result=await request('/api/privacy',action);if(token===session&&epoch===privacyEpoch)renderPrivacy(result.privacy===true)}
+ catch(e){if(token===session&&epoch===privacyEpoch){renderPrivacy(false);$('privacyState').textContent='未能确认屏幕状态；连接中断后约 15 秒自动恢复亮屏。';if(e.status===401)handleFailure(e)}}
+ finally{privacyPending=false;$('privacySwitch').disabled=false}
+}
+function releasePrivacy(){
+ const needed=privacyOn||privacyPending;++privacyEpoch;renderPrivacy(false);
+ if(token&&needed){
+  fetch('/api/privacy',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'text/plain'},body:'off',keepalive:true,cache:'no-store'}).catch(()=>{});
+  $('privacyState').textContent='已请求恢复亮屏；若连接中断，约 15 秒后自动恢复。';
+ }
+}
+$('privacySwitch').addEventListener('click',()=>setPrivacy(privacyOn?'off':'on'));
+setInterval(()=>{if(privacyOn&&!document.hidden)setPrivacy('heartbeat')},3000);
 function time(ms){const sec=Math.max(0,Math.floor(ms/1000));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')}
 function render(s){const previous=last;last=s;$('playState').textContent=s.state===1?'正在播放':s.state===2?'已暂停':'待播放';$('track').textContent=s.tracks?'曲目 '+String(s.track).padStart(2,'0')+' / '+String(s.tracks).padStart(2,'0'):'还没有可播放的音乐';$('trackHint').textContent=s.sd_ready?'SD CARD · 本地音乐':'未检测到 SD 卡';$('elapsed').textContent=time(s.position_ms);$('duration').textContent=time(s.duration_ms);$('progress').max=Math.max(1,s.duration_ms);$('progress').value=Math.min(Math.max(0,s.position_ms),Math.max(1,s.duration_ms));if(!volumeEditing){$('volume').value=s.volume;$('volumeValue').textContent=s.volume+'%'}$('voiceSwitch').setAttribute('aria-checked',String(s.voice_enabled));$('voiceState').textContent=['麦克风已关闭','正在启动…','正在聆听','正在关闭…','语音出错，请重试'][s.voice_state]||'语音状态未知';$('captureButton').disabled=s.capture_busy||!s.sd_ready||!s.camera_ready;$('captureState').textContent=s.capture_busy?'正在保存…':s.camera_ready?'摄像头已就绪':'请先开启实时预览';$('captureCount').textContent='本次已保存 '+s.capture_count+' 张';if(previous&&s.capture_seq!==previous.capture_seq)message(s.capture_error?'照片保存失败，请检查 SD 卡。':'照片已保存到设备 SD 卡。',Boolean(s.capture_error));if(previous&&s.voice_state===4&&previous.voice_state!==4)message('语音启动或采集失败，请在设备检查模型与麦克风。',true)}
 function handleFailure(e){connection(false);if(e.status===401){saveToken('');last=null;pairedView();message('配对已失效，请在设备重新开启 Phone control。',true)}else message('暂时连不上 BOX3。请保持热点 / Wi-Fi 开启，正在尝试恢复。',true)}
@@ -333,7 +352,8 @@ $('volume').addEventListener('input',()=>{volumeEditing=true;$('volumeValue').te
 $('volume').addEventListener('change',()=>{volumeEditing=false;send('volume='+$('volume').value)});
 $('volume').addEventListener('blur',()=>{volumeEditing=false});
 $('disconnect').addEventListener('click',()=>{saveToken('');last=null;pairedView();message('已退出。再次配对请在设备关闭再开启 Phone control；正在播放的音乐和语音开关不受影响。')});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPreview();else poll()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){releasePrivacy();stopPreview();}else poll()});
+globalThis.addEventListener('pagehide',releasePrivacy);
 startPairingPage();timer=setInterval(poll,1500);setInterval(previewFrame,350);
 </script>
 </body></html>

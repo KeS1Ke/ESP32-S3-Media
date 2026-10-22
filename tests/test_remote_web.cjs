@@ -11,7 +11,7 @@ class Element {
 const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
 const buttons=['play','pause','next','previous','capture'].map(cmd=>{const e=new Element();e.dataset.cmd=cmd;return e});
 const storage=new Map(),requests=[],responses=[],documentEvents={};
-const ctx=vm.createContext({console,Blob,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{createElement:()=>new Element(),getElementById:get,querySelectorAll:selector=>selector==='[data-cmd]'?buttons:[],hidden:false,activeElement:null,addEventListener:(name,fn)=>{documentEvents[name]=fn}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data,arrayBuffer:async()=>r.data}}});
+const ctx=vm.createContext({addEventListener:(name,fn)=>{documentEvents[name]=fn},console,Blob,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{createElement:()=>new Element(),getElementById:get,querySelectorAll:selector=>selector==='[data-cmd]'?buttons:[],hidden:false,activeElement:null,addEventListener:(name,fn)=>{documentEvents[name]=fn}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data,arrayBuffer:async()=>r.data}}});
 const source=process.argv[2]?fs.readFileSync(process.argv[2],'utf8'):fs.readFileSync(require('node:path').join(__dirname,'../components/remote_control/web/remote.html'),'utf8').split('<script>')[1].split('</script>')[0];
 vm.runInContext(source,ctx);
 const evaluate=s=>vm.runInContext(s,ctx);
@@ -215,6 +215,29 @@ const response=(status,data)=>responses.push({status,data});
  get('module0').checked=false;get('module0').events.change();
  response(200,device);await evaluate('loadDevice()');assert.equal(get('module0').checked,false);
  get('wifiPassword').value='not-sent';get('disconnect').events.click();assert.equal(get('wifiPassword').value,'');
+ // Privacy is opt-in, authenticated, and released on page exit/background.
+ evaluate("saveToken('"+token+"');connection(true)");
+ response(200,{privacy:true});await get('privacySwitch').events.click();
+ assert.equal(requests.at(-1).path,'/api/privacy');assert.equal(requests.at(-1).options.body,'on');
+ assert.equal(get('privacySwitch').attrs['aria-checked'],'true');
+ response(200,{privacy:false});await evaluate("setPrivacy('heartbeat')");
+ assert.equal(evaluate('privacyOn'),false);
+ response(200,{privacy:true});await evaluate("setPrivacy('on')");
+ response(200,{privacy:false});evaluate('document.hidden=true');documentEvents.visibilitychange();
+ assert.equal(requests.at(-1).options.body,'off');assert.equal(requests.at(-1).options.keepalive,true);
+ assert.equal(evaluate('privacyOn'),false);evaluate('document.hidden=false');
+ response(200,{privacy:true});await evaluate("setPrivacy('on')");
+ responses.push(new Error('offline'));await evaluate("setPrivacy('off')");
+ assert.equal(evaluate('privacyOn'),false); // failed off must not renew blackout
+ assert.match(get('privacyState').textContent,/未能确认/);
+ let finishPrivacy;responses.push(()=>new Promise(resolve=>{finishPrivacy=resolve}));
+ const privacyRequest=evaluate("setPrivacy('on')");
+ response(200,{privacy:false});documentEvents.pagehide();
+ finishPrivacy({ok:true,status:200,json:async()=>({privacy:true})});await privacyRequest;
+ assert.equal(evaluate('privacyOn'),false); // stale response cannot revive privacy
+ response(200,{privacy:true});await evaluate("setPrivacy('on')");
+ response(200,{privacy:false});get('disconnect').events.click();assert.equal(evaluate('privacyOn'),false);
+ assert.equal(requests.at(-1).options.body,'off');
  assert.equal(responses.length,0);
  console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses, RGB565 preview, chunked upload and cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1});

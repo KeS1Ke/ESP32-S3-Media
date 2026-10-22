@@ -1,4 +1,5 @@
 #include "remote_control.h"
+#include "board.h"
 #include "remote_protocol.h"
 #include "remote_device.h"
 #include "wifi.h"
@@ -30,6 +31,22 @@ static uint32_t generation;
 static char token[33];
 static unsigned bad_pins;
 static int64_t locked_until;
+/* Volatile lease: never persisted, never renewed by unrelated HTTP traffic. */
+static int64_t privacy_until;
+static bool privacy_dark, privacy_uncertain;
+
+/* Caller holds lock. Retry a failed restore on every worker tick. */
+static esp_err_t privacy_update(void)
+{
+    bool dark = status.enabled && status.running && status.paired &&
+                privacy_until > esp_timer_get_time();
+    if (!dark) privacy_until = 0;
+    if (dark == privacy_dark && !privacy_uncertain) return ESP_OK;
+    esp_err_t err = board_lcd_backlight(!dark);
+    privacy_uncertain = err != ESP_OK;
+    if (err == ESP_OK) privacy_dark = dark;
+    return err;
+}
 static httpd_handle_t server;
 extern const char remote_html_start[] asm("_binary_remote_html_start");
 extern const char remote_html_end[] asm("_binary_remote_html_end");
@@ -140,6 +157,36 @@ static esp_err_t pair(httpd_req_t *req)
     memset(body, 0, sizeof(body));
     xSemaphoreGive(lock);
     return reply(req, code, error);
+}
+
+/* Only this authenticated endpoint may request or renew screen privacy. */
+static esp_err_t privacy(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool ok = authorized(req);
+    xSemaphoreGive(lock);
+    if (!ok) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    char body[16];
+    if (body_read(req, body, sizeof(body)) != ESP_OK ||
+        (strcmp(body, "on") && strcmp(body, "off") && strcmp(body, "heartbeat")) ||
+        strlen(body) != req->content_len)
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_body\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (!authorized(req)) {
+        xSemaphoreGive(lock);
+        return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    }
+    int64_t now = esp_timer_get_time();
+    if (!strcmp(body, "on") || (!strcmp(body, "heartbeat") && privacy_until > now))
+        privacy_until = now + 15000000;
+    else privacy_until = 0;
+    esp_err_t err = privacy_update();
+    bool dark = privacy_dark;
+    if (err != ESP_OK) privacy_until = 0; /* Never black out later after a failed request. */
+    xSemaphoreGive(lock);
+    if (err != ESP_OK) return reply(req, "503 Service Unavailable", "{\"error\":\"backlight_failed\"}");
+    return reply(req, "200 OK", dark ? "{\"privacy\":true}" : "{\"privacy\":false}");
 }
 
 static esp_err_t snapshot(httpd_req_t *req)
@@ -598,7 +645,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 13;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -609,6 +656,7 @@ static esp_err_t start_server(void)
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = root},
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
+        {.uri = "/api/privacy", .method = HTTP_POST, .handler = privacy},
         {.uri = "/api/status", .method = HTTP_GET, .handler = snapshot},
         {.uri = "/api/device", .method = HTTP_GET, .handler = device_snapshot},
         {.uri = "/api/device", .method = HTTP_POST, .handler = device_command},
@@ -648,7 +696,7 @@ static void server_ready(uint32_t session, esp_err_t err, const char *new_token,
 static bool retire_if_idle(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool idle = !status.enabled && !server;
+    bool idle = !status.enabled && !server && !privacy_dark && !privacy_uncertain;
     if (idle) worker = NULL;
     xSemaphoreGive(lock);
     return idle;
@@ -660,6 +708,7 @@ static void remote_worker(void *arg)
     uint32_t active_generation = 0;
     for (;;) {
         xSemaphoreTake(lock, portMAX_DELAY);
+        (void)privacy_update();
         bool enabled = status.enabled;
         uint32_t session = generation;
         xSemaphoreGive(lock);
@@ -692,7 +741,7 @@ static void remote_worker(void *arg)
             vTaskDelete(NULL);
             return;
         }
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
     }
 }
 
@@ -712,6 +761,8 @@ esp_err_t remote_control_enable(bool enabled)
     if (enabled != status.enabled) {
         ++generation;
         status.enabled = enabled;
+        privacy_until = 0;
+        (void)privacy_update();
         (void)media_camera_remote(false);
         remote_device_cancel();
         /* `running` describes the current session's listener only. Clear it here:

@@ -32,7 +32,11 @@ static remote_status_t status;
 static uint32_t generation;
 static char token[33];
 static unsigned bad_pins;
-static int64_t locked_until, now;
+static int64_t locked_until, now, privacy_until;
+static bool privacy_dark, privacy_uncertain;
+static int backlight_error;
+static bool backlight=true;
+static int board_lcd_backlight(bool on){if(backlight_error)return backlight_error;backlight=on;return ESP_OK;}
 static int64_t esp_timer_get_time(void){return now;}
 static void xSemaphoreTake(int x,int y){(void)x;(void)y;assert(!held);held=1;}
 static void xSemaphoreGive(int x){(void)x;assert(held);held=0;}
@@ -61,7 +65,7 @@ static void media_audio_set_volume(int v){assert(held);volume=v;}
 static int voice_control_enable(bool v){assert(held);voice=v;return ESP_OK;}
 static int media_camera_capture(void){assert(held);++captures;return accept?ESP_OK:1;}
 '''
-    for name in ['host_allowed','reply','authorized','body_read','pair','command','server_ready','retire_if_idle','remote_control_enable']:
+    for name in ['privacy_update','host_allowed','reply','authorized','body_read','pair','privacy','command','server_ready','retire_if_idle','remote_control_enable']:
         source += '\n'+function('components/remote_control/src/remote_control.c',name)
     source += r'''
 #include <stdlib.h>
@@ -105,6 +109,23 @@ int main(void){
     r=request("123456");pair(&r);assert(!strcmp(r.code,"409 Conflict"));
     r=request("play");command(&r);assert(!strcmp(r.code,"401 Unauthorized")&&actions==0);
     const char *auth="Bearer 0123456789abcdef0123456789abcdef";
+    r=request("on");privacy(&r);assert(!strcmp(r.code,"401 Unauthorized")&&backlight);
+    r=request("on");r.auth=auth;r.origin="http://evil.example";privacy(&r);assert(!strcmp(r.code,"403 Forbidden")&&backlight);
+    r=request("on");r.auth=auth;privacy(&r);assert(privacy_dark&&!backlight);
+    now+=14000000;r=request("heartbeat");r.auth=auth;privacy(&r);assert(privacy_dark);
+    now+=15000000;privacy_update();assert(!privacy_dark&&backlight);
+    r=request("heartbeat");r.auth=auth;privacy(&r);assert(!privacy_dark); /* no automatic re-darkening */
+    backlight_error=1;r=request("on");r.auth=auth;privacy(&r);assert(!strcmp(r.code,"503 Service Unavailable")&&!privacy_dark);
+    backlight_error=0;backlight=false;privacy_update();assert(backlight&&!privacy_uncertain); /* failed write may have reached hardware */
+    r=request("off");r.auth=auth;privacy(&r);assert(backlight);
+    r=request("on");r.auth=auth;privacy(&r);assert(!backlight);
+    backlight_error=1;now+=15000000;privacy_update();assert(privacy_dark);
+    backlight_error=0;privacy_update();assert(backlight&&!privacy_dark); /* restore retries */
+    r=request("on");r.auth=auth;revoke_on_read=true;privacy(&r);assert(!strcmp(r.code,"401 Unauthorized")&&backlight);
+    revoke_on_read=false;status.enabled=true;
+    r=request("on");r.auth=auth;privacy(&r);assert(!backlight);
+    r=request("off");r.auth=auth;privacy(&r);assert(backlight);
+    r=request("on");r.auth=auth;privacy(&r);assert(!backlight);
     r=request("play");r.auth=auth;r.host="192.168.4.1:8080";command(&r);assert(!strcmp(r.code,"202 Accepted")&&actions==1);
     r=request("volume=100");r.auth=auth;command(&r);assert(volume==100);
     r=request("voice_on");r.auth=auth;command(&r);assert(voice==1);
@@ -118,7 +139,7 @@ int main(void){
     accept=false;r=request("next");r.auth=auth;command(&r);assert(!strcmp(r.code,"409 Conflict")&&actions==1);
     r=request("play");r.auth=auth;r.recv_limit=-1;command(&r);assert(!strcmp(r.code,"400 Bad Request"));
     r=request("play");r.auth="Bearer 0123456789abcdef0123456789abcdee";command(&r);assert(!strcmp(r.code,"401 Unauthorized"));
-    assert(remote_control_enable(false)==ESP_OK);assert(!status.enabled&&!status.paired&&!token[0]&&!status.pin[0]&&!camera_remote);
+    assert(remote_control_enable(false)==ESP_OK);assert(!status.enabled&&!status.paired&&!token[0]&&!status.pin[0]&&!camera_remote&&backlight&&!privacy_dark);
     r=request("play");r.auth=auth;command(&r);assert(!strcmp(r.code,"401 Unauthorized")&&actions==1);
     uint32_t stale=generation;
     remote_control_enable(true);
