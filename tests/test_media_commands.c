@@ -146,7 +146,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    media_start(NULL, NULL);
+    media_start(NULL, NULL, true);
 
     if (WaitForSingleObject(s_worker_entered, WORKER_ENTER_TIMEOUT_MS) != WAIT_OBJECT_0) {
         fprintf(stderr, "HARNESS_FAIL worker clock gate not entered within %u ms\n",

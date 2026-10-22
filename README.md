@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. Six icons open **Setting, Gallery, Video, Audio, Camera and Plans**. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
+A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. Seven tiles open **Setting, Gallery, Video, Audio, Camera, Plans and Modules**. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 ## Current features
 
@@ -10,16 +10,17 @@ A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LV
 | --- | --- |
 | Setting | On-device Wi-Fi setup, rotation settings, opt-in voice control and phone pairing via **Scan QR** or **Address mode** |
 | Gallery | Fullscreen SD pictures |
-| Video | AVI/MJPEG with PCM16 or MP3 audio; K1/K2 select, K0 pauses/resumes; adaptive audio buffering and late-frame skipping |
+| Video | AVI/MJPEG with PCM16 or MP3 audio; K1/K2 volume, short K0 pauses/resumes, hold K0 + K1/K2 selects; adaptive audio buffering and late-frame skipping |
 | Audio | SD music playback, track selection and volume control |
 | Camera | GC0308 preview and still capture |
 | Plans | OpenCode Go usage, with subscription keys configured from the paired phone |
+| Modules | Module switches with a `Restart now` action; disabled tiles are hidden from the menu, and their boot steps are skipped after the next restart |
 
-**Latest verification — 2026-10-19:** all four flash images match the current build on COM11; the menu, ES8311 speaker and SD card initialize successfully. Video frame rate, audio continuity and A/V offset still need playback acceptance. Offline voice recognition remains under diagnosis; the four commands are not yet confirmed on-device. See [current state](STATE.md) and [media scheduling](docs/en/media.md).
+**Latest verification — 2026-10-19 (Modules build):** the four flash images were written to COM11 and verified; a normal boot reaches `Menu ready: modules=0x3f` and brings the ES8311 speaker up. A verification build with every module disabled logs `Wi-Fi skipped`, `Media skipped` and `Plan monitor skipped`, still reaches the menu and reports about 225 KiB more free PSRAM at `Menu ready`. The SD card did not mount during these captures (no card inserted). The Modules switches and `Restart now` still need on-device touch acceptance; video frame rate, audio continuity and A/V offset were not re-measured, and offline voice recognition remains under diagnosis. See [current state](STATE.md) and [media scheduling](docs/en/media.md).
 
 ## Earlier interface previews
 
-These illustrations predate the six-icon menu and the Setting/QR updates; they are retained as earlier layout references, not screenshots of the current firmware.
+These illustrations predate the current seven-tile menu and the Setting/QR updates; they are retained as earlier layout references, not screenshots of the current firmware.
 
 | Audio | Main menu | Gallery |
 | --- | --- | --- |
@@ -37,16 +38,16 @@ Portrait (240×320):
 
 > Illustrations use the firmware's artwork and are scaled **2× nearest-neighbour**. Current device screenshots have not yet been captured.
 
-`main/main.c` reports startup resources, then starts the board, settings store, Wi-Fi, media, plan monitor, voice control, phone control and UI.
+`main/main.c` reports startup resources, then starts the board, settings store, Wi-Fi, media, plan monitor, voice control, phone control and UI. Wi-Fi, media and the plan monitor are conditional on the saved module mask; every other step always runs.
 
 ```mermaid
 flowchart LR
   app["app_main"] --> guard["resource_guard_boot_report"]
   guard --> board["board_init"]
-  board --> set["settings_store_init"]
-  set --> wifi["wifi_init"]
-  wifi --> media["media_start"]
-  media --> plan["plan_monitor_start"]
+  board --> set["settings_store_init / settings_store_load"]
+  set --> wifi["wifi_init — Setting or Plans"]
+  wifi --> media["media_start — any media block"]
+  media --> plan["plan_monitor_start — Plans"]
   plan --> voice["voice_control_init"]
   voice --> remote["remote_control_init"]
   remote --> ui["ui_start"]
@@ -62,7 +63,7 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Framework](docs/en/framework.md) · [中文](docs/框架.md) | Layering, module ownership, interface contracts, steps for adding a feature block |
 | 2 | [Board](docs/en/board.md) · [中文](docs/板级.md) | I²C, AW9523, pin map, power-up order |
 | 2 | [Display & rotation](docs/en/display-and-rotation.md) · [中文](docs/显示与旋转.md) | ST7789, touch mapping, gravity direction |
-| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans and Wi-Fi |
+| 2 | [UI](docs/en/ui.md) · [中文](docs/界面.md) | Layout and interaction of the menu and the feature pages, including Camera, Plans, Modules and Wi-Fi |
 | 2 | [Media](docs/en/media.md) · [中文](docs/媒体.md) | SD layout, images, text, video, music, font pipeline (plus a review of past defects) |
 | 2 | [Provisioning](docs/en/provisioning.md) · [中文](docs/配网.md) | On-device scan/password keyboard; legacy key portal retired (410), keys live on the phone dashboard |
 | 2 | [Phone control](docs/en/mobile-control.md) · [中文](docs/手机控制.md) | Pairing token and media/voice/camera commands; subscription keys (401/403/408/410 semantics, `/api/plans`) |
@@ -72,7 +73,7 @@ This page is the first level: what the firmware does, which document to read nex
 | 2 | [Build & assets](docs/en/build-and-assets.md) · [中文](docs/构建与素材.md) | Chip configuration, partitions, embedded artwork, licensing, acceptance |
 | 2 | [Flashing & acceptance](docs/en/flashing-and-acceptance.md) · [中文](docs/烧录与验收.md) | First flash / erase and reflash / failure recovery / power-on acceptance checklist and record template (verified on hardware 2026-10-07) |
 
-Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). ES7210 microphone input is available through the opt-in offline voice-control module; it is off by default. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store, Wi-Fi, the plan monitor, voice control and the phone-control HTTP service, on top of the display, touch, accelerometer, SD card and speaker.
+Chip and board manuals live in the local workspace's `instruction/` directory. They are reference material and are not committed here; their key points are folded into [器件 — Components](docs/器件.md). ES7210 microphone input is available through the opt-in offline voice-control module; it is off by default. The GC0308 camera is opened by the media task when the Camera page is shown, not during `app_main`. The boot chain also starts the settings store; Wi-Fi, the media suite and the plan monitor are conditional on the saved module mask, while voice control and the phone-control HTTP service always start idle (SD, codec and speaker bring-up is part of the media step).
 
 ## Build and flash
 
@@ -96,9 +97,10 @@ Two things are outside that grant and are documented separately in
 
 - the third-party decoders and bitmap fonts bundled under `components/media/third_party/` — each keeps
   its own permissive licence (public domain or MIT-class, so all MIT-compatible);
-- the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, and the
-  menu icons come from Apache-2.0 Material Symbols. The Audio page carries no bitmap artwork (v4 page);
-  the vinyl disc and transport glyphs of the old CD-player page were deleted on 2026-10-11.
+- the artwork. The campus illustration is **CC BY 3.0 and carries an attribution requirement**, and most
+  menu icons come from Apache-2.0 Material Symbols; the Video and Modules glyphs are drawn for this
+  repository. The Audio page carries no bitmap artwork (v4 page); the vinyl disc and transport glyphs of
+  the old CD-player page were deleted on 2026-10-11.
 
 ## Offline voice control
 

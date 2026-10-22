@@ -1,6 +1,7 @@
 #include "media.h"
 #include "media_internal.h"
 #include "media_command_queue.h"
+#include "board.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -12,15 +13,12 @@
 
 #include "driver/gpio.h"
 
-#include "driver/sdspi_host.h"
 #include "esp_heap_caps.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "sdmmc_cmd.h"
 
 static const char *TAG = "box3_media";
 #define MEDIA_MAX_ITEMS 40
@@ -52,9 +50,9 @@ typedef struct {
 } item_t;
 
 static item_t *catalog;
+static char pending_import[288];
 static int counts[4];
 static int indexes[4];
-static sdmmc_card_t *card;
 static bool sd_ready;
 static bool codec_ready;
 /* Set only after media_start() allocated every buffer and the media task was
@@ -75,6 +73,7 @@ static audio_file_t *audio;
    every natural change and every other skip was clean). */
 static bool audio_flush_pending;
 static int audio_page_request;
+static bool audio_module_enabled;
 /* Progress is published as a snapshot: the UI task must never dereference the
    decoder handle, which the media task frees on the next track change. */
 static volatile int audio_position_ms_snapshot;
@@ -612,11 +611,12 @@ bool media_should_yield(void)
 
 void media_idle_slice(void)
 {
-    if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
-        vTaskDelay(1);
-        return;
-    }
-    if (audio_state == 1) {
+    /* Video runs below LVGL and the audio task, so a delay here does not help
+       them preempt. Sleeping one tick on every slice (10 ms at 100 Hz), and the
+       JPEG writer calls this every 16 blocks, costs more than the decode.
+       The idle watchdog still needs a yield inside 5 s; video uses the same
+       500 ms gate as a still that has nothing else to feed. */
+    if (!__atomic_load_n(&video_active, __ATOMIC_ACQUIRE) && audio_state == 1) {
         audio_slice();
         return;
     }
@@ -1145,20 +1145,7 @@ static void prefetch_next_picture(void)
 
 static void mount_card(void)
 {
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = SPI2_HOST;
-    /* 20 MHz, not 40: this card answers a CRC error to the CSD read at 40 MHz
-       (sdmmc_enable_hs_mode_and_check: send_csd 0x108), i.e. it will not mount. */
-    host.max_freq_khz = 20000;
-    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-    slot.gpio_cs = GPIO_NUM_18;
-    slot.host_id = SPI2_HOST;
-    esp_vfs_fat_mount_config_t config = {
-        .format_if_mount_failed = false,
-        .max_files = 6,
-        .allocation_unit_size = 16 * 1024,
-    };
-    esp_err_t err = esp_vfs_fat_sdspi_mount("/sdcard", &host, &slot, &config, &card);
+    esp_err_t err = board_sd_mount();
     if (err != ESP_OK) {
         __atomic_store_n(&sd_ready, false, __ATOMIC_RELEASE);
         snprintf(audio_detail, sizeof(audio_detail), "No SD card");
@@ -1203,6 +1190,37 @@ void media_capture_catalog_changed(const char *path)
     decoded_serial = -1;
 }
 
+bool media_import_file(const char *path)
+{
+    if (!path || strlen(path) >= sizeof(pending_import) || !media_ready()) return false;
+    int kind = classify(base_name(path));
+    if (kind < 0 || __atomic_load_n(&counts[kind], __ATOMIC_ACQUIRE) >= MEDIA_MAX_ITEMS) return false;
+    portENTER_CRITICAL(&command_mux);
+    bool available = pending_import[0] == 0;
+    if (available) strcpy(pending_import, path);
+    portEXIT_CRITICAL(&command_mux);
+    return available;
+}
+
+static void import_pending_file(void)
+{
+    char path[sizeof(pending_import)];
+    portENTER_CRITICAL(&command_mux);
+    memcpy(path, pending_import, sizeof(path));
+    pending_import[0] = 0;
+    portEXIT_CRITICAL(&command_mux);
+    char *name = strrchr(path, '/');
+    if (!name || !sd_ready) return;
+    *name++ = 0;
+    int kind = classify(name);
+    if (kind < 0) return;
+    add_file(kind, path, name);
+    if (kind == KIND_PICTURE) {
+        forget_frames();
+        decoded_serial = -1;
+    }
+}
+
 static void media_task(void *arg)
 {
     media_start_t *start = arg;
@@ -1217,6 +1235,7 @@ static void media_task(void *arg)
     while (true) {
         release_gallery_if_idle();
         media_camera_control_poll(sd_ready);
+        import_pending_file();
         prepare_gallery_resources();
         update_title_resources();
         /* Kept above the SD branch: a width retune must still take effect while
@@ -1238,7 +1257,7 @@ static void media_task(void *arg)
         portEXIT_CRITICAL(&command_mux);
         /* The volume slider only records its target from the UI task: applying
            it here keeps the I2C write on the task that owns the codec. */
-        if (__atomic_exchange_n(&volume_dirty, 0, __ATOMIC_ACQ_REL)) audio_hw_set_volume(volume_percent);
+        media_apply_pending_volume();
         /* Retry a failed codec bring-up before commands are consumed, so a play
            request landing in the retry pass already sees a live speaker. */
         if (!codec_ready && codec_tries < 3 && esp_timer_get_time() - codec_last_try >= 2000000) {
@@ -1343,8 +1362,9 @@ static void media_start_free_buffers(void)
     prefetch_buf = NULL;
 }
 
-void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
+void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw, bool audio_enabled)
 {
+    audio_module_enabled = audio_enabled;
     media_camera_control_init();
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     /* Page-owned image/title buffers are allocated on first use by media_task. */
@@ -1493,6 +1513,7 @@ static bool submit_command(media_command_kind_t kind, bool stop_if_video)
     media_command_t command;
 
     if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return false;
+    if (kind <= MEDIA_COMMAND_AUDIO_PAUSE && !audio_module_enabled) return false;
     /* Known absent card: do not queue. A later mount must not replay the press. */
     if (!media_sd_ready()) return false;
     portENTER_CRITICAL(&command_mux);
@@ -1529,6 +1550,12 @@ bool media_audio_control(media_audio_action_t action)
 void media_audio_toggle(void) { submit_command(MEDIA_COMMAND_AUDIO_TOGGLE, true); }
 void media_audio_next(void) { submit_command(MEDIA_COMMAND_AUDIO_NEXT, true); }
 void media_audio_prev(void) { submit_command(MEDIA_COMMAND_AUDIO_PREV, true); }
+
+void media_apply_pending_volume(void)
+{
+    if (__atomic_exchange_n(&volume_dirty, 0, __ATOMIC_ACQ_REL))
+        audio_hw_set_volume(__atomic_load_n(&volume_percent, __ATOMIC_ACQUIRE));
+}
 
 void media_audio_set_volume(int percent)
 {

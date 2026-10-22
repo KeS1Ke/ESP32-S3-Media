@@ -40,6 +40,8 @@ esp_err_t settings_store_load(settings_t *out)
     uint8_t v;
     if (nvs_get_u8(h, "rot", &v) == ESP_OK) out->auto_rotate = v != 0;
     if (nvs_get_u8(h, "acc", &v) == ESP_OK) out->accent_cyan = v != 0;
+    uint32_t mods;
+    if (nvs_get_u32(h, "mods", &mods) == ESP_OK) out->modules = mods & SETTINGS_MODULES_ALL;
     nvs_close(h);
     return ESP_OK;
 }
@@ -54,6 +56,7 @@ esp_err_t settings_store_save(const settings_t *in)
     if (err != ESP_OK) return err;
     err = nvs_set_u8(h, "rot", in->auto_rotate ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "acc", in->accent_cyan ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_u32(h, "mods", in->modules & SETTINGS_MODULES_ALL);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     if (err != ESP_OK) ESP_LOGW(TAG, "save failed: %s", esp_err_to_name(err));

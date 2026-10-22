@@ -1,6 +1,6 @@
 # ESP32-S3-BOX3 固件 上下文
 
-正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。图标主菜单六格（Setting / Gallery / Video / Audio / Camera / Plans），Setting 内含配网入口（Wi-Fi 页）与显示项，另有 Usage 内页；功能包括图片·MJPEG·音频·txt 播放、**AVI 视频播放（Video 页：选片/出声/暂停）**、四向转屏、离线语音、手机控制与用量页。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量；Video 用 K0 播放/暂停、K1/K2 选片（选中即播），返回靠左上角触摸键。启动链 9 步（`main/main.c`）：`resource_guard_boot_report` → `board_init` → `settings_store_init` → `wifi_init` → `media_start` → `plan_monitor_start` → `voice_control_init` → `remote_control_init` → `ui_start`；除启动链本身，每步失败只告警不中断。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史；当前分支与验证状态见 `STATE.md`。
+正点原子 ESP32-S3-BOX3（ATK_DNESP32S3B3）上的 LVGL 9 固件：ESP-IDF v5.5.5 / C17。图标主菜单七格（Setting / Gallery / Video / Audio / Camera / Plans / Modules），末格 Modules 管理各模块开关并决定下次启动跳过哪些步骤；Setting 内含配网入口（Wi-Fi 页）与显示项，另有 Usage 内页；功能包括图片·MJPEG·音频·txt 播放、**AVI 视频播放（Video 页：选片/出声/暂停）**、四向转屏、离线语音、手机控制与用量页。主菜单仅触摸导航；Audio 用 K0 播放/暂停、K1 上一首、K2 下一首，并用水平触摸条调音量；Video 用 K0 短按播放/暂停、K1/K2 调音量、长按 K0 配合 K1/K2 选片（选中即播），返回靠左上角触摸键。启动链 9 步（`main/main.c`）：`resource_guard_boot_report` → `settings_store_init/load` → `board_init(media_module)`（媒体启用时先挂载 SD，再向 LCD 发 SPI 指令） → `wifi_init` → `media_start` → `plan_monitor_start` → `voice_control_init` → `remote_control_init` → `ui_start`；其中 Wi-Fi、媒体任务、用量监控按保存的模块掩码条件执行，其余步骤始终执行，每步失败只告警不中断。宿主模拟器已于 `8a9f1cb` 移出仓库，仅保留在 git 历史；当前分支与验证状态见 `STATE.md`。
 
 ## 术语
 
@@ -30,10 +30,10 @@
 |---|---|
 | `components/board/`、`components/camera/` | 板级驱动（I²C0 + AW9523、ST7789、CHSC5432、SC7A20H、实体键 `board_keys.c`）与 GC0308 DVP 摄像头 |
 | `components/media/` | 媒体层：SD 扫描、图片（PNG/JPEG/BMP）、MJPEG、音频（MP3/FLAC/WAV + ES8311）、txt 绘制、字库 |
-| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Gallery、Video（`ui_video.c`）、Audio、Camera、Plans/Usage、Wi-Fi、Setting |
-| `components/wifi/`、`components/plan_monitor/`、`components/settings_store/` | 配网热点与门户、OpenCode 用量页、NVS 设置持久化 |
+| `components/ui/` | LVGL 页面与公共控件：shell、菜单、Modules（`ui_modules.c`）、Gallery、Video（`ui_video.c`）、Audio、Camera、Plans/Usage、Wi-Fi、Setting |
+| `components/wifi/`、`components/plan_monitor/`、`components/settings_store/` | 配网热点与门户、OpenCode 用量页、NVS 设置持久化（自动旋转、强调色、模块掩码） |
 | `components/voice_control/`、`components/remote_control/`、`components/resource_guard/` | 离线语音（#10）、手机控制（#11）、资源准入与回收（#12） |
-| `main/` | 入口：9 步启动链，每步失败只告警不中断 |
+| `main/` | 入口：9 步启动链（Wi-Fi、媒体、用量三步按模块掩码条件执行），失败只告警不中断 |
 | `assets/`、`docs/`、`sdcard/` | 图像素材（`*.rgb565` 经 `EMBED_FILES` 进 flash）与 `LICENSING*.md`；中文分册 + `docs/en/` 对照；卡上目录模板 |
 | `partitions.csv`、`sdkconfig.defaults` | 分区表（`factory` 4 MB + `model` 6 MiB @ `0x410000`）与默认配置 |
 | 根 `CMakeLists.txt` + 各组件 `CMakeLists.txt` | 组件注册、逐文件 `SRCS`/`REQUIRES`/`EMBED_FILES`；根文件在组件注册后修正 esp-sr 2.0.1 未加引号的 `-L` 链接项（工作区路径含空格时必需，`managed_components` 保持上游原版） |
@@ -50,6 +50,8 @@
 - 素材重生成：`assets/icons/make_icons.py`（`assets/vinyl/make_vinyl.py` 已于 2026-10-11 删除，需要时从 git 历史 `5d12be6` 取回）
 
 ## 决策索引（只留指针，不写摘要）
+
+- `docs/adr/0003-phone-preview-and-media-upload.md` — 配对手机实时取景与分块上传、格式和目录边界
 
 - `docs/adr/0002-paired-phone-subscription-configuration.md` — 订阅配置统一归入已配对的手机控制
 

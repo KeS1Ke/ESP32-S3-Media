@@ -15,6 +15,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define REMOTE_PORT 8080
 static SemaphoreHandle_t lock;
@@ -218,6 +221,185 @@ static bool paired_request(httpd_req_t *req)
     return ok;
 }
 
+/* HTTP task owns upload state; worker cleans it only after httpd_stop joins. */
+#define UPLOAD_LIMIT (128U * 1024U * 1024U)
+#define UPLOAD_CHUNK (32U * 1024U)
+static struct {
+    char path[128], temporary[160], id[17];
+    size_t total, received;
+    int64_t touched;
+} upload;
+
+static void upload_clear(void)
+{
+    if (upload.temporary[0]) remove(upload.temporary);
+    memset(&upload, 0, sizeof(upload));
+}
+
+static esp_err_t camera_preview(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    camera_still_t still = {0};
+    if (camera_capture_still(&still, 0) != ESP_OK)
+        return reply(req, "409 Conflict", "{\"error\":\"camera_not_ready\"}");
+    if (still.is_jpeg || still.width != CAMERA_FRAME_W || still.height != CAMERA_FRAME_H ||
+        still.len != CAMERA_FRAME_W * CAMERA_FRAME_H * 2) {
+        camera_still_free(&still);
+        return reply(req, "503 Service Unavailable", "{\"error\":\"frame_format\"}");
+    }
+    if (!paired_request(req)) {
+        camera_still_free(&still);
+        return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    esp_err_t err = httpd_resp_send(req, (const char *)still.data, still.len);
+    camera_still_free(&still);
+    return err;
+}
+
+static esp_err_t upload_start(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    if (!media_sd_ready()) return reply(req, "409 Conflict", "{\"error\":\"sd_not_ready\"}");
+    char body[512];
+    if (body_read(req, body, sizeof(body)) != ESP_OK)
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_body\"}");
+    cJSON *json = cJSON_Parse(body);
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(json, "name");
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(json, "size");
+    const char *dir = cJSON_IsString(name) ? remote_upload_directory(name->valuestring) : NULL;
+    bool valid = dir && cJSON_IsNumber(size) && size->valuedouble >= 1 &&
+        size->valuedouble <= UPLOAD_LIMIT && size->valuedouble == (size_t)size->valuedouble;
+    if (!valid) {
+        cJSON_Delete(json);
+        return reply(req, "400 Bad Request", "{\"error\":\"unsupported_name_format_or_size\"}");
+    }
+    if (upload.id[0] && esp_timer_get_time() - upload.touched < 60000000) {
+        cJSON_Delete(json);
+        return reply(req, "409 Conflict", "{\"error\":\"upload_busy\"}");
+    }
+    upload_clear();
+    char path[128];
+    snprintf(path, sizeof(path), "%s/%s", dir, name->valuestring);
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        cJSON_Delete(json);
+        return reply(req, "409 Conflict", "{\"error\":\"file_exists\"}");
+    }
+    if (mkdir(dir, 0775) != 0 && errno != EEXIST) {
+        cJSON_Delete(json);
+        return reply(req, "507 Insufficient Storage", "{\"error\":\"sd_write_failed\"}");
+    }
+    if (!paired_request(req)) {
+        cJSON_Delete(json);
+        return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    }
+    strcpy(upload.path, path);
+    upload.total = (size_t)size->valuedouble;
+    cJSON_Delete(json);
+    snprintf(upload.id, sizeof(upload.id), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    snprintf(upload.temporary, sizeof(upload.temporary), "%s/.upload-%s.part", dir, upload.id);
+    FILE *fp = fopen(upload.temporary, "wx");
+    if (!fp) {
+        /* Never remove an existing file if exclusive creation failed. */
+        memset(&upload, 0, sizeof(upload));
+        return reply(req, "507 Insufficient Storage", "{\"error\":\"sd_write_failed\"}");
+    }
+    if (fclose(fp) != 0) {
+        upload_clear();
+        return reply(req, "507 Insufficient Storage", "{\"error\":\"sd_write_failed\"}");
+    }
+    upload.touched = esp_timer_get_time();
+    char result[80];
+    snprintf(result, sizeof(result), "{\"id\":\"%s\",\"chunk_size\":%u}", upload.id, UPLOAD_CHUNK);
+    return reply(req, "200 OK", result);
+}
+
+static esp_err_t upload_chunk(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    char id[24], offset[24], expected[24];
+    snprintf(expected, sizeof(expected), "%zu", upload.received);
+    if (!upload.id[0] || httpd_req_get_hdr_value_str(req, "X-Upload-Id", id, sizeof(id)) != ESP_OK ||
+        strcmp(id, upload.id)) return reply(req, "409 Conflict", "{\"error\":\"upload_not_found\"}");
+    if (esp_timer_get_time() - upload.touched >= 60000000) {
+        upload_clear();
+        return reply(req, "408 Request Timeout", "{\"error\":\"upload_expired\"}");
+    }
+    if (httpd_req_get_hdr_value_str(req, "X-Upload-Offset", offset, sizeof(offset)) != ESP_OK ||
+        strcmp(offset, expected) || !req->content_len || req->content_len > UPLOAD_CHUNK ||
+        req->content_len > upload.total - upload.received)
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_chunk\"}");
+    struct stat current;
+    bool intact = stat(upload.temporary, &current) == 0 && (size_t)current.st_size == upload.received;
+    char *buffer = malloc(4096);
+    FILE *fp = buffer && intact && media_sd_ready() ? fopen(upload.temporary, "ab") : NULL;
+    const char *error = "sd_write_failed";
+    bool ok = fp != NULL;
+    size_t got = 0;
+    int64_t deadline = esp_timer_get_time() + 5000000;
+    while (ok && got < req->content_len) {
+        if (!paired_request(req) || esp_timer_get_time() > deadline) { ok = false; error = "upload_interrupted"; break; }
+        size_t want = req->content_len - got;
+        if (want > 4096) want = 4096;
+        int n = httpd_req_recv(req, buffer, want);
+        if (n <= 0) { ok = false; error = "upload_interrupted"; break; }
+        if (fwrite(buffer, 1, (size_t)n, fp) != (size_t)n) { ok = false; break; }
+        got += (size_t)n;
+    }
+    free(buffer);
+    if (fp) {
+        if (fflush(fp) != 0 || fsync(fileno(fp)) != 0) ok = false;
+        if (fclose(fp) != 0) ok = false;
+    }
+    if (!ok) {
+        upload_clear();
+        char body[80]; snprintf(body, sizeof(body), "{\"error\":\"%s\"}", error);
+        return reply(req, "503 Service Unavailable", body);
+    }
+    upload.received += got;
+    upload.touched = esp_timer_get_time();
+    bool done = upload.received == upload.total;
+    bool queued = false;
+    /* Serialize the final mutation with remote disable/session rotation. */
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool allowed = authorized(req);
+    if (allowed && done) {
+        struct stat st;
+        ok = stat(upload.path, &st) != 0 && rename(upload.temporary, upload.path) == 0;
+        if (ok) {
+            upload.temporary[0] = 0;
+            queued = media_import_file(upload.path);
+        }
+    }
+    xSemaphoreGive(lock);
+    if (!allowed || !ok) {
+        upload_clear();
+        return reply(req, allowed ? "507 Insufficient Storage" : "401 Unauthorized",
+                     allowed ? "{\"error\":\"commit_failed\"}" : "{\"error\":\"pair_required\"}");
+    }
+    char body[128];
+    snprintf(body, sizeof(body), "{\"received\":%zu,\"done\":%s,\"catalog_queued\":%s}",
+             upload.received, done ? "true" : "false", queued ? "true" : "false");
+    if (done) upload_clear();
+    return reply(req, "200 OK", body);
+}
+
+static esp_err_t upload_cancel(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    char id[24];
+    if (httpd_req_get_hdr_value_str(req, "X-Upload-Id", id, sizeof(id)) == ESP_OK && !strcmp(id, upload.id))
+        upload_clear();
+    return reply(req, "200 OK", "{\"cancelled\":true}");
+}
+
 static esp_err_t plan_list(httpd_req_t *req)
 {
     if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
@@ -308,7 +490,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 6;
+    cfg.max_uri_handlers = 10;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -321,6 +503,10 @@ static esp_err_t start_server(void)
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
         {.uri = "/api/status", .method = HTTP_GET, .handler = snapshot},
         {.uri = "/api/command", .method = HTTP_POST, .handler = command},
+        {.uri = "/api/camera/frame", .method = HTTP_GET, .handler = camera_preview},
+        {.uri = "/api/upload/start", .method = HTTP_POST, .handler = upload_start},
+        {.uri = "/api/upload/chunk", .method = HTTP_POST, .handler = upload_chunk},
+        {.uri = "/api/upload/cancel", .method = HTTP_POST, .handler = upload_cancel},
         {.uri = "/api/plans", .method = HTTP_GET, .handler = plan_list},
         {.uri = "/api/plans/*", .method = HTTP_POST, .handler = plan_change},
     };
@@ -369,6 +555,7 @@ static void remote_worker(void *arg)
         xSemaphoreGive(lock);
         if (server && (!enabled || session != active_generation)) {
             httpd_stop(server); /* No mutex: an in-flight handler may need it. */
+            upload_clear();
             server = NULL;
             xSemaphoreTake(lock, portMAX_DELAY);
             status.running = false;

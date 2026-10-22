@@ -9,3 +9,5 @@ typedef enum {
 /* Small strict text protocol: exact allowlist; volume=0..100. */
 remote_command_t remote_parse(const char *body, size_t length, int *value);
 bool remote_equal(const char *left, const char *right, size_t length);
+/* Validated basename -> supported media directory, NULL for unsafe/unsupported. */
+const char *remote_upload_directory(const char *name);

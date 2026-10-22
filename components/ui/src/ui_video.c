@@ -4,19 +4,27 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "box3_video";
 
 /* Fullscreen AVI/MJPEG player. The media task decodes frames into its two frame
    buffers and owns the audio track; this page only rebinds the published frame.
-   K1/K2 select the previous/next file (both start playing), K0 plays/pauses, the
-   corner chip returns. No touch transport bar, like the Gallery. */
+   K1/K2 adjust volume; a held K0 changes them to file selection. K0 short
+   toggles playback. Controls hide after inactivity to leave the frame clear. */
 
 /* Worst case one status line can hold: name[63] + "  " + two ints + detail[71]. */
 #define VIDEO_STATUS_MAX 200
 
 static lv_obj_t *s_image;
 static lv_obj_t *s_status;
+static lv_obj_t *s_title;
+static lv_obj_t *s_controls;
+static lv_obj_t *s_hint;
+static lv_obj_t *s_volume;
+static int64_t s_controls_until;
+static int64_t s_status_due;
+static bool s_selecting;
 static lv_image_dsc_t s_dsc;
 static lv_timer_t *s_timer;
 static int s_shown_frame = -1;
@@ -24,6 +32,15 @@ static int s_shown_frame = -1;
    frame, right away, instead of leaving it dirty until the display's own refresh
    period comes round. */
 static volatile bool s_paint_request;
+
+void ui_video_show_controls(bool selecting)
+{
+    /* A held key also restores this state after an orientation rebuild. */
+    if (selecting && s_selecting) return;
+    s_selecting = selecting;
+    s_controls_until = esp_timer_get_time() + 2500000;
+    s_status_due = 0;
+}
 
 bool ui_video_paint_requested(void)
 {
@@ -56,6 +73,7 @@ static void video_delete(lv_event_t *event)
     s_timer = NULL;
     s_image = NULL;
     s_status = NULL;
+    s_title = s_controls = s_hint = s_volume = NULL;
     s_shown_frame = -1;
     s_paint_request = false;
     /* Scaled frames go through LVGL's image cache; release that entry like the
@@ -70,28 +88,32 @@ static void video_tick(lv_timer_t *timer)
     if (!s_image || !s_status) return;
     media_view_info_t info;
     media_view_info(&info);
-    if (info.count <= 0) {
-        ui_set_text(s_status, info.detail);
-        return;
-    }
-    char line[VIDEO_STATUS_MAX];
-    if (info.playing) {
-        snprintf(line, sizeof(line), "%s  %d/%d%s", info.name, info.index + 1, info.count,
-                 info.paused ? "  Paused" : "");
-    } else {
-        /* Standing in the mode without a running player is where a damaged or
-           unsupported file and "Ended, N frames" become visible. The media task's
-           own "%d/%d Video" placeholder only repeats the counter, so it is dropped
-           rather than printed twice. */
-        char placeholder[32];
-        snprintf(placeholder, sizeof(placeholder), "%d/%d Video", info.index + 1, info.count);
-        if (strcmp(info.detail, placeholder) == 0) {
-            snprintf(line, sizeof(line), "%s  %d/%d", info.name, info.index + 1, info.count);
+    const int64_t now = esp_timer_get_time();
+    /* Keep the 5 ms frame handshake, but avoid formatting text every frame. */
+    if (now >= s_status_due) {
+        s_status_due = now + 200000;
+        char line[VIDEO_STATUS_MAX];
+        ui_set_text(s_title, info.name[0] ? info.name : "Video");
+        if (info.count <= 0) {
+            ui_set_text(s_status, info.detail);
         } else {
-            snprintf(line, sizeof(line), "%s  %d/%d  %s", info.name, info.index + 1, info.count, info.detail);
+            snprintf(line, sizeof(line), "%d/%d  %s", info.index + 1, info.count,
+                     info.playing ? (info.paused ? "Paused" : "Playing") : info.detail);
+            ui_set_text(s_status, line);
+        }
+        const int volume = media_audio_volume();
+        snprintf(line, sizeof(line), "Vol %d%%", volume);
+        ui_set_text(s_volume, line);
+        ui_set_text(s_hint, s_selecting ? "K1 Previous  /  K2 Next" : "K0 Play/Pause  |  K1- K2+");
+        const bool visible = s_selecting || !info.playing || info.paused || now < s_controls_until;
+        if (visible) {
+            lv_obj_remove_flag(s_controls, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_title, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_controls, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_title, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    ui_set_text(s_status, line);
 
     if (info.pixels && info.width > 0 && info.frame_id > 0 && info.frame_id != s_shown_frame) {
         ui_bind_rgb565(&s_dsc, info.pixels, info.width, info.height);
@@ -109,6 +131,8 @@ void ui_create_video(void)
 {
     s_image = NULL;
     s_status = NULL;
+    s_title = s_controls = s_hint = s_volume = NULL;
+    ui_video_show_controls(false);
     s_shown_frame = -1;
     memset(&s_dsc, 0, sizeof(s_dsc));
 
@@ -125,15 +149,39 @@ void ui_create_video(void)
     lv_obj_align(back, LV_ALIGN_TOP_LEFT, 8, 8);
     lv_obj_add_event_cb(back, video_back, LV_EVENT_CLICKED, NULL);
 
-    s_status = ui_label(ui_root, "Opening SD...", 14, 0xEEEEEE);
-    lv_obj_set_style_bg_color(s_status, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(s_status, LV_OPA_50, 0);
-    lv_obj_set_style_pad_hor(s_status, 6, 0);
-    lv_obj_set_style_pad_ver(s_status, 2, 0);
-    lv_obj_set_style_radius(s_status, 4, 0);
-    lv_obj_set_width(s_status, ui_screen_w - 2 * UI_MARGIN);
+    s_title = ui_label(ui_root, "Video", 14, 0xFFFFFF);
+    lv_obj_set_width(s_title, ui_screen_w - 68);
+    lv_label_set_long_mode(s_title, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_bg_color(s_title, lv_color_hex(0x101820), 0);
+    lv_obj_set_style_bg_opa(s_title, LV_OPA_70, 0);
+    lv_obj_set_style_pad_all(s_title, 6, 0);
+    lv_obj_set_style_radius(s_title, 6, 0);
+    lv_obj_align(s_title, LV_ALIGN_TOP_RIGHT, -8, 12);
+
+    s_controls = lv_obj_create(ui_root);
+    /* Three Montserrat 14 lines (line height 18) plus 8 px padding. */
+    lv_obj_set_size(s_controls, ui_screen_w - 16, 80);
+    lv_obj_align(s_controls, LV_ALIGN_BOTTOM_MID, 0, -8);
+    lv_obj_set_style_bg_color(s_controls, lv_color_hex(0x101820), 0);
+    lv_obj_set_style_bg_opa(s_controls, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(s_controls, 0, 0);
+    lv_obj_set_style_radius(s_controls, 8, 0);
+    lv_obj_set_style_pad_all(s_controls, 8, 0);
+    lv_obj_clear_flag(s_controls, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    s_status = ui_label(s_controls, "Opening SD...", 14, 0xFFFFFF);
+    lv_obj_set_width(s_status, ui_screen_w - 112);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
-    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_align(s_status, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_volume = ui_label(s_controls, "", 14, 0x79D5D0);
+    lv_obj_align(s_volume, LV_ALIGN_TOP_RIGHT, 0, 0);
+    s_hint = ui_label(s_controls, "", 12, 0xD0D8DF);
+    lv_obj_set_width(s_hint, ui_screen_w - 32);
+    lv_label_set_long_mode(s_hint, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_hint, LV_ALIGN_TOP_LEFT, 0, 20);
+    lv_obj_t *chord_hint = ui_label(s_controls, "Hold K0, then K1/K2", 12, 0xD0D8DF);
+    lv_obj_set_width(chord_hint, ui_screen_w - 32);
+    lv_label_set_long_mode(chord_hint, LV_LABEL_LONG_DOT);
+    lv_obj_align(chord_hint, LV_ALIGN_TOP_LEFT, 0, 40);
 
     /* Holder object: cleaning the screen deletes the page timer with it. */
     lv_obj_t *lifetime = lv_obj_create(ui_root);
@@ -147,5 +195,5 @@ void ui_create_video(void)
        the current index points at. */
     media_view_request(ui_screen_w, ui_screen_h);
     media_view_set_mode(MEDIA_VIEW_VIDEO);
-    ESP_LOGI(TAG, "Video page (K1/K2 select, K0 play/pause; corner chip returns)");
+    ESP_LOGI(TAG, "Video: K1/K2 volume, K0 short play/pause, hold K0 + K1/K2 select");
 }

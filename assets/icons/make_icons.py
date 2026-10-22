@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Build the six menu icons: iOS-style app tiles, composited here from a gradient,
+"""Build the seven menu icons: iOS-style app tiles, composited here from a gradient,
 a squircle mask and a white Material Symbols glyph (source/*.png, Apache-2.0 --
-see ../LICENSING.md). The video glyph is drawn for this repository; see
-../LICENSING.md.
+see ../LICENSING.md). The video and modules glyphs are drawn for this repository;
+see ../LICENSING.md.
 
 Each output is a ICON_EDGE x ICON_EDGE blob stored the way LVGL expects
 LV_COLOR_FORMAT_RGB565A8: the whole little-endian RGB565 colour plane first, then
@@ -49,8 +49,10 @@ TILES = {
     "settings": {"top": (0xB4, 0xBA, 0xC4), "bottom": (0x64, 0x68, 0x6F), "glyph": 0.60},
     # Plans: teal/indigo subscriptions tile (Material-style stack + monitor).
     "plans": {"top": (0x64, 0xD2, 0xFF), "bottom": (0x58, 0x56, 0xD6), "glyph": 0.62},
+    # Modules: green sliders tile (drawn for this repository, like video).
+    "modules": {"top": (0x5A, 0xE0, 0x8A), "bottom": (0x0E, 0x9D, 0x58), "glyph": 0.60},
 }
-ICONS = ("settings", "gallery", "video", "audio", "camera", "plans")
+ICONS = ("settings", "gallery", "video", "audio", "camera", "plans", "modules")
 BLOB_BYTES = ICON_EDGE * ICON_EDGE * 3
 
 
@@ -119,16 +121,17 @@ def rgb565_at(data: bytes, offset: int) -> tuple:
 
 def write_preview(blobs: dict, out: Path) -> None:
     """Composite the decoded blobs over the real menu background, at the exact
-    positions and wash ui_menu.c uses (buttons 66x66 on 74 px centres, 12 px off
-    the bottom edge, screen covered by a 20% #10203b wash)."""
+    positions and wash ui_menu.c uses for seven enabled modules (buttons 66x66
+    on 74 px centres, 12 px off the bottom edge, screen covered by a 20%
+    #10203b wash)."""
     data = BACKGROUND.read_bytes()
     background = Image.new("RGB", (320, 240))
     background.putdata([rgb565_at(data, i) for i in range(0, len(data), 2)])
     wash = Image.new("RGB", background.size, (0x10, 0x20, 0x3B))
     background = Image.blend(background, wash, 0.2).convert("RGBA")
 
-    # Landscape 3+3 preview (mirrors ui_menu.c).
-    pos = [(-96, -82), (0, -82), (96, -82), (-96, -12), (0, -12), (96, -12)]
+    # Landscape 4+3 preview (mirrors ui_menu.c with all seven modules enabled).
+    pos = [(-111, -82), (-37, -82), (37, -82), (111, -82), (-74, -12), (0, -12), (74, -12)]
     for index, name in enumerate(ICONS):
         blob = blobs[name]
         color = blob[: ICON_EDGE * ICON_EDGE * 2]

@@ -23,6 +23,25 @@ static uint16_t pack_rgb(uint8_t r, uint8_t g, uint8_t b)
                       (((uint32_t)b * 31U + 127U) / 255U));
 }
 
+/* tjpgd JD_FORMAT=1 stores B,G,R in an RGB565-shaped word. Expanding each field
+   with <<3/<<2 and running it back through pack_rgb() is what jpeg_write() does
+   one pixel at a time. These tables are that function for a whole row: 31 maps
+   to 30 and 63 maps to 62, same as the divisions, not a bare bit swap. */
+static uint8_t bgr_lut5[32];
+static uint8_t bgr_lut6[64];
+
+static void bgr_lut_init(void)
+{
+    if (bgr_lut5[1] != 0) return;
+    for (int i = 0; i < 32; ++i) bgr_lut5[i] = (uint8_t)((((uint32_t)(i << 3) * 31U) + 127U) / 255U);
+    for (int i = 0; i < 64; ++i) bgr_lut6[i] = (uint8_t)((((uint32_t)(i << 2) * 63U) + 127U) / 255U);
+}
+
+static inline uint16_t bgr565_to_rgb565(uint16_t packed)
+{
+    return (uint16_t)((bgr_lut5[packed & 31] << 11) | (bgr_lut6[(packed >> 5) & 63] << 5) | bgr_lut5[packed >> 11]);
+}
+
 /* 4x4 ordered dither. The panel has 5 bits for red and blue and 6 for green, so
    a flat gradient (these illustrations are mostly sky, water and skin) quantises
    into bands that are plainly visible on a 2 inch screen. Offsetting each pixel
@@ -261,14 +280,16 @@ static void fill_rect(uint16_t *dst, int dst_w, int dst_h, int x0, int y0, int x
    fallback path has to lay the background down up front. acc_reset() decides,
    not the mere presence of the buffers: when it cannot cover the frame this
    decode samples straight into the destination instead. */
-static void decode_begin_fit(uint16_t *dst, int out_w, int out_h, bool average)
+static void decode_begin_fit(uint16_t *dst, int out_w, int out_h, bool average, bool fill)
 {
     /* Cancelled decodes can leave a partial row. Discard it before resetting
        the accumulator for the next picture or video frame. */
     acc_row_on = false;
     acc_row_y = -1;
     acc_on = average && acc_reset(out_w, out_h);
-    if (!acc_on) fill_rect(dst, out_w, out_h, 0, 0, out_w, out_h, BACK);
+    /* A 1:1 video frame overwrites every pixel, and a failed decode is not
+       published, so the black fill would be a second full-frame PSRAM write. */
+    if (!acc_on && fill) fill_rect(dst, out_w, out_h, 0, 0, out_w, out_h, BACK);
 }
 
 static bool same_ext(const char *ext, const char *want)
@@ -336,6 +357,27 @@ static int jpeg_write(JDEC *decoder, void *bitmap, JRECT *rect)
     int width = rect->right - rect->left + 1;
     int height = rect->bottom - rect->top + 1;
     if (width <= 0 || height <= 0) return 1;
+    /* Screen-sized video: one source pixel is one destination pixel. The scale
+       maps and put_source_pixel() would only repack the same coordinate. */
+    if (!acc_on && job->dst_w == job->map_w && job->dst_h == job->map_h) {
+        for (int iy = 0; iy < height; ++iy) {
+            const int y = rect->top + iy;
+            if ((unsigned)y >= (unsigned)job->dst_h) continue;
+            int x = rect->left;
+            int n = width;
+            const uint16_t *src = pixels + (size_t)iy * (size_t)width;
+            if (x < 0) {
+                src -= x;
+                n += x;
+                x = 0;
+            }
+            if (x >= job->dst_w || n <= 0) continue;
+            if (x + n > job->dst_w) n = job->dst_w - x;
+            uint16_t *row = job->dst + (size_t)y * (size_t)job->dst_w + x;
+            for (int ix = 0; ix < n; ++ix) row[ix] = bgr565_to_rgb565(src[ix]);
+        }
+        return 1;
+    }
     for (int iy = 0; iy < height; ++iy) {
         int sy = rect->top + iy;
         int y0 = map_y[sy];
@@ -384,8 +426,10 @@ bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_
     if (job.map_w < 1) job.map_w = 1;
     if (job.map_h < 1) job.map_h = 1;
     fit_box(job.map_w, job.map_h, box_w, box_h, &job.dst_w, &job.dst_h);
-    if (!map_build(job.map_w, job.map_h, job.dst_w, job.dst_h)) return false;
-    decode_begin_fit(dst, job.dst_w, job.dst_h, average);
+    const bool direct = !average && job.dst_w == job.map_w && job.dst_h == job.map_h;
+    if (direct) bgr_lut_init();
+    if (!direct && !map_build(job.map_w, job.map_h, job.dst_w, job.dst_h)) return false;
+    decode_begin_fit(dst, job.dst_w, job.dst_h, average, !direct);
     result = jd_decomp(&decoder, jpeg_write, scale);
     if (job.abort || result == JDR_INTR) return false;
     if (result != JDR_OK) return false;
@@ -448,7 +492,7 @@ static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
         job->abort = true;
         return;
     }
-    decode_begin_fit(job->dst, job->out_w, job->out_h, true);
+    decode_begin_fit(job->dst, job->out_w, job->out_h, true, true);
     if (!job->interlaced && job->src_w >= job->out_w && job->src_h >= job->out_h) acc_row_begin();
 }
 
@@ -618,7 +662,7 @@ static bool decode_bmp(FILE *fp, uint16_t *dst, int box_w, int box_h, int *out_w
     if (file_len < 0) return false;
     int dst_w = 0, dst_h = 0;
     fit_box(width, height, box_w, box_h, &dst_w, &dst_h);
-    decode_begin_fit(dst, dst_w, dst_h, true);
+    decode_begin_fit(dst, dst_w, dst_h, true, true);
     int row_bytes = ((width * bits + 31) / 32) * 4;
     uint8_t *row = heap_caps_malloc((size_t)row_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!row) return false;

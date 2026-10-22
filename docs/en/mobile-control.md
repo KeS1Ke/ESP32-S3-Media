@@ -10,6 +10,8 @@ Keep the ESP32 connected to your phone's hotspot. Enable **Setting → Phone con
 
 A hotspot host can usually reach its clients, but some Android/iOS implementations or isolation settings block this. Successful Internet access by the ESP32 does not prove local browser reachability. Check the displayed IP, HTTP/port, hotspot state and VPN/proxy settings. If blocked, join both devices to a router that permits local clients. Wi-Fi credentials are entered on the device screen (Setting → Wi-Fi → Scan → select → keyboard). Subscription keys are configured in the paired dashboard; the legacy hotspot no longer accepts keys.
 
+Phone control is not module-gated: its worker starts at every boot, but it needs the network, and the Wi-Fi stack starts only when Setting or Plans is enabled. If boot skipped Wi-Fi (`Wi-Fi skipped: Setting and Plans are disabled`), enable Setting or Plans on the Modules page and tap **Restart now**; until then the dashboard is unreachable even though the server task exists.
+
 ## Pairing and controls
 
 The device displays a six-digit **Code**. Enter it on the phone. Each enabled session pairs once with one browser; successful pairing hides the code. Tokens live in `sessionStorage` (or memory if unavailable). Restarting the device or toggling Phone control off/on invalidates old tokens and creates a new code. The page's sign-out clears its local token; re-pair by toggling the device switch.
@@ -37,15 +39,15 @@ Use a trusted local network: HTTP is unencrypted and a network observer can stea
 
 `python3 tests/run_remote_tests.py` needs Python 3, a C17 compiler, Node.js, and the cJSON source via `IDF_PATH` (or `CJSON_SRC` pointing at a directory containing `cJSON.c`). It tests the parser; extracted production HTTP handlers with Host/Origin, AP/STA, PIN lockout, bearer, queue failure, timeout, subscription body 408 and revocation stubs; and page JavaScript with DOM/fetch stubs for pairing, controls, status, errors, disconnect/recovery and stale responses. Voice/FIFO regressions and whitespace checks also pass.
 
-**No ESP compilation was performed, as requested. No hardware, real-phone layout/browser or hotspot connectivity tests were performed.** Host stubs do not validate lwIP/RTOS scheduling. Hardware acceptance must cover Android/iOS hotspots, router/AP modes, IP changes, pairing races, disable during requests and combined voice/camera/Wi-Fi memory usage.
+**This round's code changes compiled on 2026-10-20 (`ninja -C build`, exit 0) but were not flashed; the on-device results above are historical. No hardware, real-phone layout/browser or hotspot connectivity tests were performed for this change.** Host stubs do not validate lwIP/RTOS scheduling. Hardware acceptance must cover Android/iOS hotspots, router/AP modes, IP changes, pairing races, disable during requests and combined voice/camera/Wi-Fi memory usage.
 
 This PR is stacked on the offline voice PR. Merge voice first, then retarget the website PR to main. It adds no partition beyond the voice model partition and uses that feature's dependency/flashing requirements.
 
 ## Concurrent voice startup
 
-Both feature workers are now allocated on demand and retire after cleanup; the idle task reclaims their stacks. A shared guard serializes voice/HTTP startup and temporarily holds 32 KiB internal RAM. Remote startup requires at least 56 KiB internal free space and a 32 KiB largest block; voice has higher requirements. Admission failures display Low memory without disabling the other feature. Home shows internal/PSRAM free space separately.
+Both feature workers are now allocated on demand and retire after cleanup; the idle task reclaims their stacks. A shared guard serializes voice/HTTP startup and temporarily holds an 8 KiB internal reserve. HTTP startup is admitted only with at least 32 KiB internal RAM free (24 KiB estimate + 8 KiB reserve) and an 8 KiB largest block; voice needs 72 KiB internal free plus at least 4.5 MiB PSRAM free and a 2 MiB largest PSRAM block (`resource_policy.h:9-15`). Admission failures display Low memory without disabling the other feature. Home shows internal/PSRAM free space separately.
 
-No failure trace was available, so the reported return to the menu remains unconfirmed as reset versus navigation. Boot reset reason, startup heap/block/stack logs and key navigation logs support the next hardware investigation. The guard does not serialize other components or guarantee opaque library allocations. No ESP compilation or real simultaneous-start test was performed.
+No failure trace was available, so the reported return to the menu remains unconfirmed as reset versus navigation. Boot reset reason, startup heap/block/stack logs and key navigation logs support the next hardware investigation. The guard does not serialize other components or guarantee opaque library allocations. The current changes compiled but were not flashed; no real simultaneous-start test was performed.
 
 ## Subscription configuration
 

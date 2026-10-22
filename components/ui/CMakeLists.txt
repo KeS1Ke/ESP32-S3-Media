@@ -1,4 +1,4 @@
-idf_component_register(SRCS "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" "src/ui_home.c"
+idf_component_register(SRCS "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" "src/ui_home.c" "src/ui_modules.c"
                             "src/ui_gallery.c" "src/ui_audio.c" "src/ui_video.c" "src/ui_camera.c" "src/ui_plans.c" "src/ui_usage.c" "src/ui_wifi.c" "src/ui_shell.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
@@ -12,7 +12,8 @@ idf_component_register(SRCS "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" 
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-video.rgb565a8"
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-audio.rgb565a8"
                                     "${CMAKE_SOURCE_DIR}/assets/icons/icon-camera.rgb565a8"
-                                    "${CMAKE_SOURCE_DIR}/assets/icons/icon-plans.rgb565a8")
+                                    "${CMAKE_SOURCE_DIR}/assets/icons/icon-plans.rgb565a8"
+                                    "${CMAKE_SOURCE_DIR}/assets/icons/icon-modules.rgb565a8")
 
 # LVGL draws every page through a per-pixel software renderer, and the project's
 # -Og leaves it several times slower than it needs to be: a full-screen Gallery

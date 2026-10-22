@@ -15,8 +15,9 @@
 | nvs | data / nvs | `0x9000` | `0x6000` |
 | phy_init | data / phy | `0xf000` | `0x1000` |
 | factory | app / factory | `0x10000` | `0x400000` |
+| model | data / spiffs | `0x410000` | `0x600000` |
 
-UI settings are not written to NVS. This partition table only covers IDF boot and a 4 MB application.
+Auto-rotate, accent and the module mask are stored in NVS `box3_set` (keys `rot`, `acc`, `mods`). The model partition holds the ESP-SR speech model: 6 MiB at `0x410000`.
 
 ## Build and flash
 
@@ -27,9 +28,9 @@ idf.py --no-ccache build
 idf.py --no-ccache -p COM11 flash monitor
 ```
 
-> **When a board is available**: the material in this repository marked "on hardware / measured" comes in two batches — 2026-09-27…09-30 (a board was available then; the data on fonts, decode timings, the audio path and the display orientation was collected on those days) and 2026-10-07 (reflashed and ran one full power-on acceptance); "no dev board on this machine" in the two ticket documents at the root is the state on 2026-10-02 / 10-06, not a long-term conclusion. The newest build artifact in the workspace is `build/box3_template.bin` (1,291,216 B, mtime 2026-10-07 18:27). For the first flash, erase and reflash, entering download mode, failure recovery and the acceptance checklist, see [Flashing & acceptance](flashing-and-acceptance.md).
+> **When a board is available**: the material in this repository marked "on hardware / measured" comes in two batches — 2026-09-27…09-30 (a board was available then; the data on fonts, decode timings, the audio path and the display orientation was collected on those days) and 2026-10-07 (reflashed and ran one full power-on acceptance); "no dev board on this machine" in the two ticket documents at the root is the state on 2026-10-02 / 10-06, not a long-term conclusion. The newest build artifact in the workspace is `build/box3_template.bin` (2,907,728 B, `0x2c5e50`, mtime 2026-10-20 23:06); it has not been flashed. For the first flash, erase and reflash, entering download mode, failure recovery and the acceptance checklist, see [Flashing & acceptance](flashing-and-acceptance.md).
 
-`main/idf_component.yml` pins LVGL to 9.2.0. `components/ui/CMakeLists.txt` embeds two menu backgrounds (`menu-bg-*`), two Gallery placeholders (`school-*`), and six menu icons (settings, gallery, video, audio, camera, plans). `ui_start()` checks that the four 320×240 / 240×320 RGB565 illustrations are 153600 bytes, and that those same six icons are 13068 bytes each (66×66 RGB565A8). `icon-home.rgb565a8` and `source/home.png` stay in the repository but are neither embedded nor boot-checked. A wrong size stops at boot.
+`main/idf_component.yml` pins LVGL to 9.2.0. `components/ui/CMakeLists.txt` embeds two menu backgrounds (`menu-bg-*`), two Gallery placeholders (`school-*`), and seven menu icons (settings, gallery, video, audio, camera, plans, modules). `ui_start()` checks that the four 320×240 / 240×320 RGB565 illustrations are 153600 bytes, and that those same seven icons are 13068 bytes each (66×66 RGB565A8). `icon-home.rgb565a8` and `source/home.png` stay in the repository but are neither embedded nor boot-checked. A wrong size stops at boot.
 
 ## What to look for after flashing
 
@@ -40,11 +41,11 @@ When things are normal you see these log lines:
 - `AW9523 configured`, touch reset released, backlight on.
 - `SC7A20H ready, WHO_AM_I=0x11`. When the chip is absent it is `SC7A20H unavailable`, and the menu still comes up.
 - `Menu ready`; the `orientation auto=` at the end of the same line reports **whether the accelerometer is online or offline** (`board_accel_ready()`), not the value of the auto-rotate switch. The switch and the accent are loaded from NVS `box3_set` and shown on Home.
-- After inserting a card, `SD catalog: N audio, N pictures, N videos, N texts` (`scan_card()`, called at `media.c:844`, logging at `media.c:262`) comes first, immediately followed by `SD card mounted` (`media.c:857`); on hardware on 2026-10-07 that was `11 audio, 2 pictures, 1 videos, 0 texts`. **The catalogue is logged before the mount**, so do not go looking for them in the intuitive order.
+- After inserting a card, `SD catalog: N audio, N pictures, N videos, N texts` (`scan_card()` at `media.c:1166`, logging at `media.c:295`) appears in the log **before** `SD card mounted` (`media.c:1174`). The actual mount (`board_sd_mount()`, `media.c:1145`) happens first; only the message is printed later, so do not read the log order as the order of operations. On hardware on 2026-10-07 that was `11 audio, 2 pictures, 1 videos, 0 texts`.
 - When the speaker is fine, `ES8311 online` and `Speaker ready at 44100 Hz`.
 - On rotation, `Orientation changed to ...`.
 
-Worth checking on the board: the six menu icons (Setting, Gallery, Video, Audio, Camera, Plans) each open a page and come back; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**the Gallery has no Video mode and text has no entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); the Video page selects files, plays sound, and pauses and resumes; auto-rotate and the accent on Home take effect immediately and survive the next boot; the music page stays in its empty state when there is no card.
+Worth checking on the board: the seven menu icons (Setting, Gallery, Video, Audio, Camera, Plans, Modules) each open a page and come back; the Modules switches, hint and `Restart now` work and the settings survive the restart; after settling on each of the four sides the picture and the touch agree, with no jitter back and forth near the boundaries; the gallery steps with K1/K2 and zooms on a long press (**the Gallery has no Video mode and text has no entry**, see `docs/adr/0001-v4-ui-supersedes-cd-player.md`); the Video page selects files, plays sound, and pauses and resumes; auto-rotate and the accent on Home take effect immediately and survive the next boot; the music page stays in its empty state when there is no card.
 
 Worth checking on the Audio page (the v4 slim page; for coordinates see [UI](ui.md), code `ui_audio.c`):
 
@@ -72,15 +73,15 @@ The main-menu fullscreen background uses the commander-supplied wallpaper (`menu
 ## Menu icons
 
 The menu icons are iOS-style app tiles: a vertical gradient, a square with 22.37% corner radius (downsampled from 4× supersampling), a white
-symbol, and one baked drop shadow. The symbols come from the rounded variant of Google Material Symbols (Apache-2.0), except the `video` glyph
-(a rounded film frame with a play triangle punched out) which is drawn for this repository and carries no third-party material; the colours are
-written in the script's `TILES` table. The menu draws settings, gallery, video, audio, camera and plans. The home tile is still generated but is
-not embedded and not a menu slot.
+symbol, and one baked drop shadow. Apart from the `video` and `modules` glyphs, the symbols come from the rounded variant of Google Material
+Symbols (Apache-2.0); those two glyphs are drawn for this repository. `modules` is a white three-slider (“tune”) glyph on a green gradient
+tile. The colours are written in the script's `TILES` table. With all modules enabled the menu draws all seven: settings, gallery, video,
+audio, camera, plans and modules; disabled modules are not shown, while the Modules tile is always shown and sorted last (`ui_menu.c:103-114`).
 
 | File | Role |
 | --- | --- |
-| `assets/icons/source/{home,gallery,video,audio,camera,settings,plans}.png` | symbol source images (96×96, black with alpha) |
-| `assets/icons/icon-{home,gallery,video,audio,camera,settings,plans}.rgb565a8` | tiles, 13068 bytes each (66×66); all but `home` are embedded in the firmware |
+| `assets/icons/source/{home,gallery,video,audio,camera,settings,plans,modules}.png` | symbol source images (mostly 96×96, `camera.png` is 256×256; alpha-only); `modules.png` is a 96×96 RGBA white three-slider glyph drawn for this repository |
+| `assets/icons/icon-{home,gallery,video,audio,camera,settings,plans,modules}.rgb565a8` | tiles, 13068 bytes each (66×66); all but `home` are embedded in the firmware |
 | `assets/icons/make_icons.py` | composition script: with no arguments it rewrites the bitmaps, `--check` verifies they are up to date, `--preview` pastes the tiles back onto the real background for a preview image |
 
 The 56×56 tile sits centred in a 66×66 canvas, and the 5 px left around it is where the drop shadow goes. On the firmware side the button is therefore

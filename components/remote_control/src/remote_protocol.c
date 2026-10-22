@@ -1,5 +1,21 @@
 #include "remote_protocol.h"
 #include <string.h>
+#include <strings.h>
+
+const char *remote_upload_directory(const char *name)
+{
+    if (!name || !*name || name[0] == '.' || strlen(name) > 96) return NULL;
+    size_t len = strlen(name);
+    if (name[len - 1] == '.' || name[len - 1] == ' ') return NULL;
+    for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
+        if (*p < 32 || *p == 127 || strchr("/\\:*?\"<>|", *p)) return NULL;
+    const char *ext = strrchr(name, '.');
+    if (!ext) return NULL;
+    if (!strcasecmp(ext, ".mp3") || !strcasecmp(ext, ".wav") || !strcasecmp(ext, ".flac")) return "/sdcard/MUSIC";
+    if (!strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".png") || !strcasecmp(ext, ".bmp")) return "/sdcard/PICTURE";
+    if (!strcasecmp(ext, ".avi")) return "/sdcard/VIDEO";
+    return NULL;
+}
 
 bool remote_equal(const char *left, const char *right, size_t length)
 {

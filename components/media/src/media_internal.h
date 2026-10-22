@@ -114,6 +114,8 @@ typedef struct {
 } video_target_t;
 
 bool video_play_file(const char *path, video_target_t *target);
+/* Media-task only: also called inside video playback/pause loops. */
+void media_apply_pending_volume(void);
 
 bool media_should_yield(void);
 void media_idle_slice(void);

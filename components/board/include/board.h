@@ -23,7 +23,11 @@ typedef enum {
 } board_orient_t;
 
 /* I2C bus, AW9523 rails, ST7789, touch and accelerometer. */
-void board_init(void);
+void board_init(bool storage_enabled);
+
+/* Boot mounts before LCD traffic; afterwards only the media task may retry.
+   Reuses a successful mount. Does not format the card or scan its contents. */
+esp_err_t board_sd_mount(void);
 
 i2c_master_bus_handle_t board_i2c_bus(void);
 i2c_master_dev_handle_t board_aw9523(void);

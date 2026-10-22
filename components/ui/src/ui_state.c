@@ -8,6 +8,8 @@ ui_page_t ui_page = PAGE_MENU;
 bool ui_auto_rotate = true;
 bool ui_accent_cyan;
 bool ui_gallery_zoom;
+uint32_t ui_modules = SETTINGS_MODULES_ALL;
+uint32_t ui_active_modules;
 lv_obj_t *ui_root;
 lv_obj_t *ui_gallery_image;
 lv_obj_t *ui_audio_volume_label;
@@ -45,6 +47,7 @@ void ui_create_for_page(ui_page_t page)
 {
     switch (page) {
     case PAGE_HOME: ui_create_home(); break;
+    case PAGE_MODULES: ui_create_modules(); break;
     case PAGE_GALLERY: ui_create_gallery(); break;
     case PAGE_AUDIO: ui_create_audio(); break;
     case PAGE_CAMERA: ui_create_camera(); break;

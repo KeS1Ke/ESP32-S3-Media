@@ -14,8 +14,8 @@ The board is the ALIENTEK **ATK_DNESP32S3B3**, which has an **on-board** J8 came
 
 | Item | Contract |
 | --- | --- |
-| Page id | `PAGE_CAMERA = 5`. Ids 0..4 remain menu / Home / Gallery / Audio / Settings (Settings is rewritten to Home when shown). Wi-Fi is 6, Plans is 7, Usage is 8 |
-| Main menu | Five entries: Home, Gallery, Audio, Camera, Plans; landscape 3+2, portrait 2×3; icon `assets/icons/icon-camera.rgb565a8` |
+| Page id | `PAGE_CAMERA = 5`. Ids 0..4 remain menu / Home / Gallery / Audio / Settings (Settings is rewritten to Home when shown). Wi-Fi is 6, Plans is 7, Usage is 8, Video is 9, Modules is 10 |
+| Main menu | Seven entries: Setting, Gallery, Video, Audio, Camera, Plans, Modules (`Modules` is always shown, the other tiles only when enabled); landscape 4+3, portrait 2×4; icon `assets/icons/icon-camera.rgb565a8` |
 | Back | Tap the header (same as Audio), or long-press K0 |
 | Enter / leave | `camera_open()` on entering, `camera_close()` on leaving |
 
@@ -91,4 +91,4 @@ The main menu itself stays touch-only; K0/K1/K2 do not navigate there.
 
 ## Task and frame ownership
 
-The UI copies preview pixels into its own buffer and immediately releases the HAL frame. Camera open/close and capture/save are commands consumed by the media task. Capture completion is a snapshot (`media_camera_info`); successful saves append the new picture to the catalog. SCCB transactions use the board I2C lock through linker wrappers. Settings live on Home. The menu is Home/Gallery/Audio/Camera/Plans. Camera stays page id 5; Wi-Fi, Plans and Usage are 6, 7 and 8.
+The UI copies preview pixels into its own buffer and immediately releases the HAL frame. Camera open/close and capture/save are commands consumed by the media task. Capture completion is a snapshot (`media_camera_info`); successful saves append the new picture to the catalog. SCCB transactions use the board I2C lock through linker wrappers. Settings live on Home.

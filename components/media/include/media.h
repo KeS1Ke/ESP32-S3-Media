@@ -6,12 +6,17 @@
 
 #include "driver/i2c_master.h"
 
-void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
+/* Audio-page commands are rejected when Audio was disabled at boot.
+   Video/camera still share the media task and audio hardware. */
+void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw, bool audio_enabled);
 
 /* Media task/controller ready (buffers allocated, task created). Not the same
    check as media_sd_ready(): no card still previews, only saving fails. */
 bool media_ready(void);
 bool media_sd_ready(void);
+/* Queue a completed upload for append on the media task (no index reordering).
+   false: pending slot unavailable; the saved file remains discoverable on boot. */
+bool media_import_file(const char *path);
 void media_sd_summary(char *buffer, size_t length);
 
 typedef struct {

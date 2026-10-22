@@ -43,7 +43,7 @@ static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data
 
 esp_lcd_panel_handle_t board_lcd_panel(void) { return panel; }
 
-void board_lcd_init(void)
+void board_lcd_init(bool storage_enabled)
 {
     const spi_bus_config_t bus_config = {
         .sclk_io_num = BOARD_LCD_SCLK,
@@ -58,8 +58,10 @@ void board_lcd_init(void)
        without them is preferable to aborting. */
     const esp_err_t miso_pull = gpio_set_pull_mode(BOARD_LCD_MISO, GPIO_PULLUP_ONLY);
     if (miso_pull != ESP_OK) ESP_LOGW(TAG, "LCD MISO pull-up not applied (%s)", esp_err_to_name(miso_pull));
-    const esp_err_t sd_cs_pull = gpio_set_pull_mode(GPIO_NUM_18, GPIO_PULLUP_ONLY);
+    const esp_err_t sd_cs_pull = gpio_set_pull_mode(BOARD_SD_CS, GPIO_PULLUP_ONLY);
     if (sd_cs_pull != ESP_OK) ESP_LOGW(TAG, "SD CS pull-up not applied (%s)", esp_err_to_name(sd_cs_pull));
+    ESP_ERROR_CHECK(gpio_set_level(BOARD_SD_CS, 1));
+    ESP_ERROR_CHECK(gpio_set_direction(BOARD_SD_CS, GPIO_MODE_OUTPUT));
 
     const esp_lcd_panel_io_spi_config_t io_config = {
         .dc_gpio_num = BOARD_LCD_DC,
@@ -71,6 +73,12 @@ void board_lcd_init(void)
         .trans_queue_depth = 6,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_HOST, &io_config, &panel_io));
+    /* Adding the LCD device holds its CS high without sending commands.
+       SD must enter SPI mode before the first LCD transfer on the shared bus. */
+    if (storage_enabled) {
+        esp_err_t err = board_sd_mount();
+        if (err != ESP_OK) ESP_LOGW(TAG, "Early SD mount failed (%s); media will retry", esp_err_to_name(err));
+    }
     const esp_lcd_panel_dev_config_t panel_config = {
         .reset_gpio_num = -1,
         /* Every RGB565 source in this project is real RGB565 with red in the high

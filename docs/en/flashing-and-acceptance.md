@@ -85,7 +85,7 @@ After the partition table has changed, or when NVS has been left in a suspicious
 python -m esptool --chip esp32s3 -p COM11 erase_flash
 ```
 
-A full erase wipes NVS and the PHY calibration data along with everything else, so **all three segments** must then be reflashed; flashing only the application is not enough.
+A full erase wipes NVS and the PHY calibration data along with everything else, so **all four segments** must then be reflashed; flashing only the application is not enough.
 For the current partition table see [Build & assets](build-and-assets.md); ordinary code changes do not need an erase.
 
 ### Application only
@@ -131,12 +131,14 @@ After flashing, reset and capture the log at `115200`; when things are normal th
 | `cpu freq: 240000000 Hz` | clock frequency correct |
 | `AW9523 configured; CHSC5432 reset released and LCD backlight enabled` | expander, touch reset, backlight |
 | `SC7A20H ready, WHO_AM_I=0x11` | accelerometer is on the bus (when absent it is `unavailable`, and the menu still comes up) |
-| `Menu ready: four icon buttons; touch CHSC5432 at 0x2E; orientation auto=on` | UI comes up, touch controller answers |
+| `Menu ready: modules=0x3f; touch CHSC5432 at 0x2E; orientation auto=on` | UI comes up (`modules=0x%02x` prints the saved module mask in effect — `0x3f` with all six modules on), touch controller answers, and `orientation auto=on/off` reports whether the accelerometer is online, not the auto-rotate switch |
 | `Free PSRAM heap: <n> bytes` | PSRAM has been handed to `malloc` |
 | `ES8311 online, id 83 11` | codec answers after a power-on cold reset |
 | `Speaker ready at 44100 Hz (371 ms output buffer)` | audio output ready |
 | `SD catalog: N audio, N pictures, N videos, N texts` + `SD card mounted` | card mounted and the catalog built |
 | `title "<name>": <n> px wide` | the Audio title line was prepared; `<n>` is its natural width, and the line scrolls when it is wider than the box |
+
+When the saved mask disables modules, the matching boot steps never run and each prints one line instead: `Wi-Fi skipped: Setting and Plans are disabled`, `Media skipped: Gallery, Video, Audio and Camera are disabled` or `Plan monitor skipped: Plans is disabled`. The other rows still appear, except that a skipped media step also means no SD mount and no `ES8311` / `Speaker ready` lines.
 
 What to look for when judging a failure: the **absence** of `panic`, `abort()`, `Guru Meditation`, `Task watchdog` and
 `rst:0x...` reset markers; and timestamps that increase continuously (a break means a reboot).
@@ -145,14 +147,20 @@ What to look for when judging a failure: the **absence** of `panic`, `abort()`, 
 
 | # | Action | Expected |
 | --- | --- | --- |
-| 1 | Look at the menu page | four icon buttons, layout not clipped |
-| 2 | Tap each of the four icons in turn and go back | every page opens and closes, and going back leaves no residue from the previous page |
+| 1 | Look at the menu page | seven tiles (all modules on): Setting, Gallery, Video, Audio, Camera, Plans, and Modules always last; landscape lays them out 4+3 on two rows, portrait 2×4, and nothing is clipped |
+| 2 | Tap each of the seven tiles in turn and go back | every page opens and closes, and going back leaves no residue from the previous page |
 | 3 | Open the Audio page | progress bar, elapsed/total time, the bitmap title line, the status line, the volume slider and the key hints all in place |
 | 4 | Press K0 | sound comes out; the progress bar advances. Press K0 again to pause |
 | 5 | Press K2 repeatedly (next track) | the track title follows, without tearing or hanging |
 | 6 | Open Gallery and page through the images with K1/K2 | large images display; while paging, the second one is already prefetched (log `from the prefetch`) |
 | 7 | Change the accent colour on the Settings page | takes effect immediately |
 | 8 | Let the board settle on each of the four sides once | the picture and the touch rotate together, with no jitter back and forth near the boundaries |
+| 9 | Open Modules, toggle a switch, then tap **Restart now** | the switch saves the new mask (log `Module 0x.. ..; saved mask 0x..`), `Restart requested from Modules` appears, the board restarts by itself, and the disabled tiles are gone from the menu after the restart |
+| 10 | Insert a FAT card, power-cycle the board, and open Gallery / Video / Audio | the card mounts during boot before the screen's first transfer, the catalog is logged, and each media page sees the card's files |
+| 11 | Boot with no card, then insert one | boot continues after `SD mount failed` and the media task retries until the card mounts; the card is never formatted |
+| 12 | Disable all four media modules and restart | the log shows `Media skipped: Gallery, Video, Audio and Camera are disabled`, the menu comes up with the media tiles hidden, and no SD mount is attempted (a separate all-off-mask firmware serial log reported `Free PSRAM heap: 8,371,328` bytes versus `8,141,304` with all modules on: +230,024 B ≈ 225 KiB for the whole set, not per module; the SD-order fix itself has not been flashed) |
+
+Items 9–12 cover the Modules page and the SD mount-order change. The all-off build in item 12 was flashed once for its serial log, but the Modules touch/restart flow, the SD cold-boot and missing-card paths, and the SD mount-order change have not been exercised on hardware; the SD-order fix has not been flashed at all.
 
 Item 3 can only be judged **by looking at the screen**: the serial port will not say whether the title line and the volume row were laid out. The 3 px progress bar is thin, so it is the main thing to watch.
 
@@ -169,7 +177,7 @@ Item 3 can only be judged **by looking at the screen**: the serial port will not
 | Flashing | all three segments `Hash of data verified.` |
 | Continuous run | ≥ 142 s with no reboot, no panic, no watchdog |
 
-**The assets of that build really were in the image** (byte counts computed from symbol addresses read with `xtensa-esp32s3-elf-nm`, not estimated): `_binary_disc_132_rgb565a8_*` and `_binary_disc_132_cyan_rgb565a8_*` at 52272 bytes each (132×132×3), and `_binary_transport_{prev,play,pause,next}_rgb565a8_*` at 1728 bytes each (24×24×3). Those symbols no longer exist — the vinyl bitmaps were deleted from the repository on 2026-10-11 (see `docs/adr/0001-v4-ui-supersedes-cd-player.md`), so nothing in the current image exports `_binary_disc_*` or `_binary_transport_*`, and there is no address table to keep here. The eight bitmaps embedded today (four backgrounds and four menu icons) were not measured this way; `ui_start()` asserts their sizes at boot.
+**The assets of that build really were in the image** (byte counts computed from symbol addresses read with `xtensa-esp32s3-elf-nm`, not estimated): `_binary_disc_132_rgb565a8_*` and `_binary_disc_132_cyan_rgb565a8_*` at 52272 bytes each (132×132×3), and `_binary_transport_{prev,play,pause,next}_rgb565a8_*` at 1728 bytes each (24×24×3). Those symbols no longer exist — the vinyl bitmaps were deleted from the repository on 2026-10-11 (see `docs/adr/0001-v4-ui-supersedes-cd-player.md`), so nothing in the current image exports `_binary_disc_*` or `_binary_transport_*`, and there is no address table to keep here. The background artwork and menu icons embedded today (seven menu icons at this writing) were not measured this way; `ui_start()` asserts their sizes at boot.
 
 **All five pages exercised** (log timestamps within a single session):
 
@@ -204,9 +212,10 @@ Date:
 Build: <git describe / short SHA>-<dirty?>, build time <Mon DD HH:MM:SS>
 Size: <0x......> (<bytes> bytes), app partition <n>% free
 Port: COM<nn>, chip rev <v0.x>, MAC <..:..:..:..:..:..>
-Verification: whether all three write_flash segments were Hash verified
-Category A (serial): <tick each: PSRAM / AW9523 / SC7A20H / Menu ready / ES8311 / Speaker ready / SD / title>
-Category B (hands-on): <tick each 1-8>
+Verification: whether all four write_flash segments were Hash verified
+Modules: <saved mask, e.g. 0x3f; list any skipped boot steps>
+Category A (serial): <tick each: PSRAM / AW9523 / SC7A20H / Menu ready / ES8311 / Speaker ready / SD / title; note any skipped steps>
+Category B (hands-on): <tick each 1-12; 9–12 only when the Modules page and SD mount order changed>
 Anomalies: <symptom + reproduction steps + the log lines at the time; write none if there are none>
 Conclusion: <pass / conditional pass (list the conditions) / fail>
 ```

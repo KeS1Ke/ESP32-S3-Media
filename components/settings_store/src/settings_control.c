@@ -23,6 +23,25 @@ esp_err_t settings_store_request_save(const settings_t *in)
     return ESP_OK;
 }
 
+esp_err_t settings_store_save_now(const settings_t *in)
+{
+    if (!in) return ESP_ERR_INVALID_ARG;
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    /* Drop any queued snapshot, then wait for the worker to go idle. The LVGL
+       task is the only producer of save requests, so none can be queued while
+       it waits here; a stale worker write can therefore never land after the
+       blocking save that follows. */
+    for (;;) {
+        LOCK();
+        s_dirty = false;
+        TaskHandle_t worker = s_worker;
+        UNLOCK();
+        if (!worker) break;
+        vTaskDelay(1);
+    }
+    return settings_store_save(in);
+}
+
 static void store_task(void *arg)
 {
     (void)arg;

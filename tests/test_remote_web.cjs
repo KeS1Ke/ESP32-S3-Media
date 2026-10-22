@@ -6,12 +6,14 @@ class Element {
  replaceChildren(){this.children=[]}
  appendChild(e){(this.children??=[]).push(e)}
  addEventListener(k,v){this.events[k]=v}
+ getContext(){return {createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData:frame=>{this.frame=frame}}}
 }
 const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
 const buttons=['play','pause','next','previous','capture'].map(cmd=>{const e=new Element();e.dataset.cmd=cmd;return e});
 const storage=new Map(),requests=[],responses=[];
-const ctx=vm.createContext({console,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{createElement:()=>new Element(),getElementById:get,querySelectorAll:()=>buttons,hidden:false,activeElement:null,addEventListener:()=>{}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data}}});
-vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
+const ctx=vm.createContext({console,Blob,AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{},location:{host:'192.168.43.123:8080'},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{createElement:()=>new Element(),getElementById:get,querySelectorAll:()=>buttons,hidden:false,activeElement:null,addEventListener:()=>{}},fetch:async(path,options)=>{requests.push({path,options});const r=responses.shift();if(r instanceof Error)throw r;if(typeof r==='function')return r();assert(r,'unexpected request '+path);return {ok:r.status<400,status:r.status,json:async()=>r.data,arrayBuffer:async()=>r.data}}});
+const source=process.argv[2]?fs.readFileSync(process.argv[2],'utf8'):fs.readFileSync(require('node:path').join(__dirname,'../components/remote_control/web/remote.html'),'utf8').split('<script>')[1].split('</script>')[0];
+vm.runInContext(source,ctx);
 const evaluate=s=>vm.runInContext(s,ctx);
 const sample={state:2,track:2,tracks:5,position_ms:63000,duration_ms:180000,volume:35,sd_ready:true,voice_enabled:false,voice_state:0,voice_error:0,last_command:0,camera_ready:false,capture_busy:false,capture_count:0,capture_seq:0,capture_error:0};
 const response=(status,data)=>responses.push({status,data});
@@ -76,7 +78,33 @@ const response=(status,data)=>responses.push({status,data});
  assert.match(get('planStatus').textContent,/正在保存/);
  response(200,{plans:[{...plan,key_error:99}]});await evaluate('loadPlans()');
  assert.match(get('planStatus').textContent,/保存失败/);
+ // Preview reads RGB565 with authentication and stops displaying on errors.
+ response(200,new Uint8Array(320*240*2).fill(255).buffer);
+ await evaluate('previewOn=true;previewFrame()');
+ assert.equal(requests.at(-1).path,'/api/camera/frame');
+ assert.equal(get('preview').hidden,false);assert.equal(get('preview').frame.data[0],255);
+ response(409,{});await evaluate('previewFrame()');assert.equal(get('preview').hidden,true);
+ evaluate('stopPreview()');
+ // A multi-chunk upload sends exact offsets and awaits SD commit, never multipart.
+ const file=new Blob([new Uint8Array(40000)]);file.name='song.mp3';get('uploadFile').files=[file];
+ response(200,{id:'abcdef0123456789',chunk_size:32768});
+ response(200,{received:32768,done:false,catalog_queued:false});
+ response(200,{received:40000,done:true,catalog_queued:true});response(200,sample);
+ await get('uploadButton').events.click();
+ const chunks=requests.filter(r=>r.path==='/api/upload/chunk');assert.equal(chunks.length,2);
+ assert.equal(chunks[0].options.body.size,32768);assert.equal(chunks[1].options.body.size,7232);
+ assert.equal(chunks[1].options.headers['X-Upload-Offset'],'32768');
+ assert.equal(chunks[0].options.headers.Authorization,'Bearer '+evaluate('token'));
+ assert.equal(get('uploadProgress').value,100);assert.match(get('uploadStatus').textContent,/已保存/);
+ // Conflicts do not transfer bytes; interrupted chunks trigger cleanup.
+ response(409,{error:'file_exists'});response(200,sample);await get('uploadButton').events.click();
+ assert.match(get('uploadStatus').textContent,/同名/);
+ response(200,{id:'abcdef0123456789',chunk_size:32768});response(503,{error:'sd_write_failed'});
+ response(200,{cancelled:true});response(200,sample);await get('uploadButton').events.click();
+ assert.equal(requests.at(-2).path,'/api/upload/cancel');assert.match(get('uploadStatus').textContent,/写入失败/);
+ const unsupported=new Blob(['mp4']);unsupported.name='clip.mp4';get('uploadFile').files=[unsupported];
+ const beforeUpload=requests.length;await get('uploadButton').events.click();assert.equal(requests.length,beforeUpload);
  get('planKey').value='unsent-secret';get('disconnect').events.click();assert.equal(get('planKey').value,'');
  assert.equal(responses.length,0);
- console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses');
+ console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses, RGB565 preview, chunked upload and cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1});

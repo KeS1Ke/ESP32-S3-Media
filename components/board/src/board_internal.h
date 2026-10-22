@@ -13,6 +13,7 @@
 #define BOARD_LCD_MISO GPIO_NUM_17
 #define BOARD_LCD_CS GPIO_NUM_47
 #define BOARD_LCD_DC GPIO_NUM_48
+#define BOARD_SD_CS GPIO_NUM_18
 #define BOARD_I2C_SCL GPIO_NUM_2
 #define BOARD_I2C_SDA GPIO_NUM_3
 #define BOARD_AW9523_ADDR 0x59
@@ -20,7 +21,7 @@
 #define BOARD_ACCEL_ADDR 0x19
 
 void board_io_init(void);
-void board_lcd_init(void);
+void board_lcd_init(bool storage_enabled);
 void board_io_accel_boot(void);
 i2c_master_dev_handle_t board_touch_device(void);
 i2c_master_dev_handle_t board_accel_device(void);

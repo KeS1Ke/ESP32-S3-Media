@@ -1,6 +1,7 @@
 idf_component_register(SRCS "src/board.c" "src/board_io.c" "src/board_lcd.c"
-                            "src/board_touch.c" "src/board_accel.c" "src/board_keys.c"
+                            "src/board_touch.c" "src/board_accel.c" "src/board_keys.c" "src/board_sd.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
                        REQUIRES lvgl esp_lcd esp_driver_spi esp_driver_i2c esp_driver_gpio
-                                esp_timer freertos)
+                                esp_timer freertos
+                       PRIV_REQUIRES fatfs sdmmc esp_driver_sdspi)

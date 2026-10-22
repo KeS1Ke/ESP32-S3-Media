@@ -6,6 +6,7 @@
 #include "board.h"
 #include "lvgl.h"
 #include "media.h"
+#include "settings_store.h"
 #include "wifi.h"
 
 typedef enum {
@@ -18,7 +19,8 @@ typedef enum {
     PAGE_WIFI = 6,
     PAGE_PLANS = 7,
     PAGE_USAGE = 8,
-    PAGE_VIDEO = 9
+    PAGE_VIDEO = 9,
+    PAGE_MODULES = 10
 } ui_page_t;
 
 void ui_go_back(void);
@@ -61,6 +63,7 @@ bool ui_wifi_back(void);
    painting the moment it happens rather than up to a refresh period later; the Video
    page polls this fast and asks for the repaint (ui_video_paint_requested()). */
 #define UI_VIDEO_REFRESH_MS 5
+void ui_video_show_controls(bool selecting);
 
 extern lv_display_t *ui_display;
 extern board_orient_t ui_orientation;
@@ -70,6 +73,11 @@ extern ui_page_t ui_page;
 extern bool ui_auto_rotate;
 extern bool ui_accent_cyan;
 extern bool ui_gallery_zoom;
+/* Saved module mask (settings_module_t bits). Disabled blocks are hidden from
+ * the menu and skipped by the boot chain after the next restart. */
+extern uint32_t ui_modules;
+/* Immutable boot mask; edits to ui_modules take effect only after restart. */
+extern uint32_t ui_active_modules;
 extern lv_obj_t *ui_root;
 extern lv_obj_t *ui_gallery_image;
 extern lv_obj_t *ui_audio_volume_label;
@@ -107,7 +115,7 @@ extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];
 extern const uint8_t _binary_school_240x320_rgb565_end[];
 
-/* The six menu icons are one size and one format: 66x66 RGB565A8 blobs made by
+/* The seven menu icons are one size and one format: 66x66 RGB565A8 blobs made by
    assets/icons/make_icons.py (66*66*2 bytes of colour, then 66*66 bytes of
    alpha). The blob holds a 56 px app tile plus 5 px of room for its baked drop
    shadow. Swapping the art means rerunning that script and keeping this edge
@@ -125,6 +133,8 @@ extern const uint8_t _binary_icon_audio_rgb565a8_start[];
 extern const uint8_t _binary_icon_audio_rgb565a8_end[];
 extern const uint8_t _binary_icon_camera_rgb565a8_start[];
 extern const uint8_t _binary_icon_camera_rgb565a8_end[];
+extern const uint8_t _binary_icon_modules_rgb565a8_start[];
+extern const uint8_t _binary_icon_modules_rgb565a8_end[];
 
 /* size only picks a font bucket: >= 28 selects Montserrat 32, everything else
    Montserrat 14. No other sizes exist. */
@@ -145,10 +155,13 @@ void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int
 /* Binds a make_icons.py blob: the RGB565 colour plane at stride width*2 followed
    by the alpha plane at stride width, which is the order LVGL reads RGB565A8 in. */
 void ui_bind_rgb565a8(lv_image_dsc_t *desc, const uint8_t *blob, int width, int height);
+/* Editorial switch: paper-deep track, accent indicator, white knob, no shadow. */
+void ui_switch_style(lv_obj_t *sw);
 
 void ui_keys_tick(void);
 void ui_create_menu(void);
 void ui_create_home(void);
+void ui_create_modules(void);
 void ui_create_gallery(void);
 void ui_gallery_apply_scale(void);
 void ui_gallery_show_placeholder(void);

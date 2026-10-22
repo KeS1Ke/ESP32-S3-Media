@@ -16,6 +16,8 @@ K1/K2 move through results and K0 selects/submits. Password entry uses touch; lo
 
 With no saved credentials, startup stays in STA mode and waits for on-device setup. It no longer automatically starts a provisioning hotspot, and respects a saved radio-off setting. Scan, connect and NVS work run outside LVGL. Explicit scanning can cancel ongoing reconnect attempts without erasing saved credentials. Queue/scan failures offer retry.
 
+The Wi-Fi stack itself starts only when the saved module mask has Setting or Plans enabled. With both off, boot logs `Wi-Fi skipped: Setting and Plans are disabled`: there is no radio, no Wi-Fi page and therefore no on-device network setup, and the phone dashboard has no network to reach (the remote-control worker still starts). Module changes take effect after **Modules → Restart now**. With every module off, a measured boot reached the menu with `Free PSRAM heap: 8,371,328` bytes versus `8,141,304` with all modules on (+230,024 B ≈ 225 KiB); per-module savings were not measured.
+
 ## Subscription keys: moved to phone control
 
 Since ADR 0002 the OpenCode Go key is configured only in the paired phone dashboard (`GET /api/plans`, `POST /api/plans/{id}/key|clear` on port 8080; see [Mobile control](mobile-control.md)). The legacy hotspot web page accepts neither Wi-Fi passwords nor keys: `POST /connect` and `POST /plan/key` always answer `410 Gone` and close the connection, and the portal page only shows the "configuration moved to phone control" notice; the device Plans/Usage pages no longer offer Set key / Clear. The hotspot session machinery (random token, random AP password, countdown) remains in `components/wifi`, but no current UI entry starts a hotspot; if a session exists, the Wi-Fi page covers it with a QR panel (Join QR / Web QR toggle, hotspot name, password, countdown, and `Close` to stop it).
@@ -24,16 +26,16 @@ Since ADR 0002 the OpenCode Go key is configured only in the paired phone dashbo
 
 After connecting to a hotspot/router, use **Phone control** and `http://<device-IP>:8080`, as described in [mobile control](mobile-control.md). This is separate from the password keyboard and key portal. Phone hotspot isolation may prevent access.
 
-Run `python3 tests/run_wifi_tests.py` for host tests of production queue, credential-copy/cleanup, validation, busy/error paths, scan state, reconnect cancellation and deferred persistence. Voice and remote regressions also apply. Per user request, no ESP compilation or flashing was performed. Touch input, QR recognition, orientation layout, real radio behavior and hotspot compatibility still require hardware validation.
+Run `python3 tests/run_wifi_tests.py` for host tests of production queue, credential-copy/cleanup, validation, busy/error paths, scan state, reconnect cancellation and deferred persistence. Voice and remote regressions also apply. The current changes compiled on 2026-10-20 (`ninja -C build`, exit 0) but were not flashed. Touch input, QR recognition, orientation layout, real radio behavior and hotspot compatibility still require hardware validation.
 
-## 9. Host simulator
+## Host simulator
 
 This repository no longer contains `simulator/`. The endpoints, Host checks and token rules above are the ones in on-device `components/wifi`. The old `127.0.0.1:8732` server, `wifi clock` and `simulator/PROTOCOL.md` cannot be run from this tree.
 
-## 10. Licences
+## Licences
 lwIP (BSD-3-Clause) and the Nayuki QR Code generator bundled in LVGL `lv_qrcode` (MIT); see `assets/LICENSING.md`.
 
-## 11. Interface details (from Aila's de2fc13 contract)
+## Interface details (from Aila's de2fc13 contract)
 - `POST /connect` and `POST /plan/key`: always `410 Gone`, and the socket is closed afterwards (not reused with an unread body).
 - `GET /status`: `{"state":"waiting|connecting|connected|failed","ip":"..","reason":"auth|no_ap|timeout|other|"}`; no Host check; never includes the token.
 - `GET /scan`: `{"aps":[{"ssid","rssi","secure"}],"token"}`; at least 10 s between rescans.
@@ -42,7 +44,7 @@ lwIP (BSD-3-Clause) and the Nayuki QR Code generator bundled in LVGL `lv_qrcode`
 - Portal page `components/wifi/web/portal.html`: ≤ 8 KB, Chinese, no external resources, only the "configuration moved to phone control" notice.
 - The old simulator server on port 8732 left with `simulator/`.
 
-## 12. Verification status
+## Verification status
 On 2026-10-14 the then-current firmware was flashed on COM11: the portal could store an OpenCode Go key, and the hotspot did not close immediately after STA connects. That is a historical record — the portal in the current tree only shows the notice page, and keys are configured in the phone dashboard. Captive-portal screenshots per OS are still missing.
 
 ## Credentials at rest

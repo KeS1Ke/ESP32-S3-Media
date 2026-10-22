@@ -27,9 +27,14 @@ static void home_refresh(lv_timer_t *timer)
     }
     voice_status_t voice;
     voice_control_status(&voice);
-    if (voice_label) ui_set_text(voice_label, voice.error == ESP_ERR_NO_MEM ? "Low memory - close other features" : voice_control_state_text(voice.state));
+    const bool media_module = SETTINGS_MODULE_ON(ui_active_modules, SETTINGS_MODULES_MEDIA);
+    if (voice_label) {
+        if (!media_module) ui_set_text(voice_label, "Needs a media module");
+        else ui_set_text(voice_label, voice.error == ESP_ERR_NO_MEM ? "Low memory - close other features"
+                                                                   : voice_control_state_text(voice.state));
+    }
     if (voice_switch) {
-        if (voice.enabled) lv_obj_add_state(voice_switch, LV_STATE_CHECKED);
+        if (voice.enabled && media_module) lv_obj_add_state(voice_switch, LV_STATE_CHECKED);
         else lv_obj_remove_state(voice_switch, LV_STATE_CHECKED);
     }
     remote_status_t remote;
@@ -68,7 +73,8 @@ static void home_refresh(lv_timer_t *timer)
     char text[3][48];
     const uint64_t uptime = (uint64_t)esp_timer_get_time() / 1000000ULL;
     char summary[24];
-    media_sd_summary(summary, sizeof(summary));
+    if (media_module) media_sd_summary(summary, sizeof(summary));
+    else snprintf(summary, sizeof(summary), "off");
     snprintf(text[0], sizeof(text[0]), "%s", board_accel_ready() ? "Online" : "Offline");
     snprintf(text[1], sizeof(text[1]), "%llu m %llu s",
              (unsigned long long)(uptime / 60), (unsigned long long)(uptime % 60));
@@ -92,22 +98,6 @@ static void accent_event(lv_event_t *event)
     ui_accent_cyan = !ui_accent_cyan;
     ESP_LOGI(TAG, "Accent changed to %s", ui_accent_cyan ? "cool" : "warm");
     ui_rebuild_requested = true;
-}
-
-static void style_switch(lv_obj_t *sw)
-{
-    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(sw, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_grad_dir(sw, LV_GRAD_DIR_NONE, LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(UI_PANEL), LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_set_style_shadow_width(sw, 0, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(sw, -4, LV_PART_KNOB);
 }
 
 static void voice_event(lv_event_t *event)
@@ -229,7 +219,7 @@ void ui_create_home(void)
     ui_settings_auto_switch = lv_switch_create(body);
     lv_obj_set_size(ui_settings_auto_switch, 48, 26);
     lv_obj_align(ui_settings_auto_switch, LV_ALIGN_TOP_RIGHT, -margin, y + (set_h - 26) / 2);
-    style_switch(ui_settings_auto_switch);
+    ui_switch_style(ui_settings_auto_switch);
     if (ui_auto_rotate) lv_obj_add_state(ui_settings_auto_switch, LV_STATE_CHECKED);
     if (!sensor) lv_obj_add_state(ui_settings_auto_switch, LV_STATE_DISABLED);
     lv_obj_add_event_cb(ui_settings_auto_switch, switch_event, LV_EVENT_VALUE_CHANGED, NULL);
@@ -266,7 +256,10 @@ void ui_create_home(void)
     voice_switch = lv_switch_create(body);
     lv_obj_set_size(voice_switch, 48, 26);
     lv_obj_align(voice_switch, LV_ALIGN_TOP_RIGHT, -margin, y + 6);
-    style_switch(voice_switch);
+    ui_switch_style(voice_switch);
+    /* Without any media module there is no I2S input for the microphone. */
+    if (!SETTINGS_MODULE_ON(ui_active_modules, SETTINGS_MODULES_MEDIA))
+        lv_obj_add_state(voice_switch, LV_STATE_DISABLED);
     lv_obj_add_event_cb(voice_switch, voice_event, LV_EVENT_VALUE_CHANGED, NULL);
     y += 44;
 
@@ -275,7 +268,7 @@ void ui_create_home(void)
     remote_switch = lv_switch_create(body);
     lv_obj_set_size(remote_switch, 48, 26);
     lv_obj_align(remote_switch, LV_ALIGN_TOP_RIGHT, -margin, y);
-    style_switch(remote_switch);
+    ui_switch_style(remote_switch);
     lv_obj_add_event_cb(remote_switch, remote_event, LV_EVENT_VALUE_CHANGED, NULL);
     remote_label = ui_label(body, "Remote off", 14, UI_TEXT_MUTED);
     lv_obj_set_width(remote_label, content_w);

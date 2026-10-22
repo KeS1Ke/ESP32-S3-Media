@@ -16,5 +16,15 @@ int main(void)
     assert(remote_parse(NULL,0,&value)==REMOTE_INVALID);
     assert(remote_equal("123456","123456",6));
     assert(!remote_equal("123456","123455",6));
+    assert(!strcmp(remote_upload_directory("song.MP3"), "/sdcard/MUSIC"));
+    assert(!strcmp(remote_upload_directory("photo.jpg"), "/sdcard/PICTURE"));
+    assert(!strcmp(remote_upload_directory("clip.avi"), "/sdcard/VIDEO"));
+    const char *bad_files[] = {"", "../song.mp3", "folder/song.mp3", "folder\\song.mp3",
+        "file:stream.mp3", ".hidden.jpg", "photo.jpg ", "clip.mp4", "photo.heic", "a\n.jpg", "file.jpg."};
+    for (unsigned i = 0; i < sizeof(bad_files)/sizeof(bad_files[0]); ++i)
+        assert(remote_upload_directory(bad_files[i]) == NULL);
+    char long_name[110]; memset(long_name, 'a', sizeof(long_name));
+    memcpy(long_name + sizeof(long_name) - 5, ".mp3", 5);
+    assert(remote_upload_directory(long_name) == NULL);
     puts("PASS remote command allowlist, volume boundaries, embedded NUL and token comparison");
 }

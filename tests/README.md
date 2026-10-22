@@ -46,3 +46,11 @@ cc -std=c17 -Wall -Wextra -Werror -Icomponents/media/src tests/test_media_comman
 ## 跨模块资源生命周期
 
 `python3 tests/run_lifecycle_tests.py`：Gallery 分配失败/页面与消费者引用/退出重开、Camera 关闭超时后重试、设置按需工作任务、套餐按需 HTTPS 与后台刷新。详见 [资源生命周期](../docs/资源生命周期.md)。主机桩不代替真实 LCD/RTOS/驱动验证。
+
+## 模块启动与重启回归
+
+运行 python tests/run_module_tests.py（Python 3 + C17 编译器，CC 可指定编译器）。抽取生产回调与命令入队函数，覆盖编辑不改变启动掩码、保存失败不重启且滚动显示错误、成功保存后重启、Audio 禁用拒绝命令且不中断 Video、正常命令及无卡/未启动拒绝。临时 C 文件和可执行文件由 TemporaryDirectory 自动清理。
+
+## 视频按键与播放中音量
+
+运行 `python tests/run_video_controls_tests.py`（Python 3 + C17 编译器，`CC` 可指定）。抽取 `keys_video`、音量发布和 `wait_pause`，覆盖 K0 短按、长按组合选片、提前组合键不改音量、音量步进与夹紧，以及播放和暂停循环都会把音量写到 codec。临时目录自动清理。不替代实机按键验收。

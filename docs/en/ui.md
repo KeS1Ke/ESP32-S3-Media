@@ -4,19 +4,19 @@
 
 [Back to overview](../../README.md)
 
-`components/ui` owns the main menu plus Setting, Gallery, Audio, Camera, Wi-Fi, Plans and Usage. `PAGE_SETTINGS` is rewritten to Setting; there is no separate Settings screen. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
+`components/ui` owns the main menu plus Setting, Gallery, Video, Audio, Camera, Wi-Fi, Plans, Usage and Modules. `PAGE_SETTINGS` is rewritten to Setting; there is no separate Settings screen. The text on screen is short English, and ordinary interface labels use only Montserrat 14 and 32. Song titles do not take that text path: every title (Latin, Chinese or Japanese) is drawn by the media task as the same fixed 16 px bitmap line — see [Media](media.md) and the Audio section below.
 
 Widgets are created and deleted only in the LVGL task. Taps, back and accent-colour changes all record a request first, and the task clears the screen and rebuilds the current page. Rotation goes through the same rebuild path.
 
 ## Navigation and appearance
 
-The six icons of the main menu are ordered Setting, Gallery, Video, Audio, Camera, Plans. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages other than the fullscreen Gallery and Video have a 36×36 `<` in the top-left corner, an accent rule, and a Wi-Fi signal glyph at the top right. Gallery has no header and K0 returns to the menu; the Video page has no header either, and returns through its own 36×36 `<` chip because K0 is its play/pause key.
+The seven icons of the main menu are ordered Setting, Gallery, Video, Audio, Camera, Plans, Modules; `Modules` is always last and always present, and the other tiles appear only for enabled blocks. They are not font symbols but embedded image assets: `assets/icons/icon-*.rgb565a8`, 66×66 RGB565A8 iOS-style app tiles, see [Build & assets](build-and-assets.md). The main menu has no back button. Sub-pages other than the fullscreen Gallery and Video have a 36×36 `<` in the top-left corner, an accent rule, and a Wi-Fi signal glyph at the top right. Gallery has no header and K0 returns to the menu; the Video page has no header either, and returns through its own 36×36 `<` chip because K0 is its play/pause key.
 
 Sub-pages use a paper palette: background `#F2EDE4` to `#E8E2D6`, cards `#FFFCF7`, body `#1C1915`, muted text `#8A8478` (`UI_TEXT_MUTED`), dim text `#4A453C` (`UI_TEXT_DIM`, darker than muted). The accent defaults to Warm terracotta `#C45C26` and can switch to Cool teal `#1F7A8C`. Touch targets are roughly no smaller than 40×40. Landscape lays content out side by side, portrait stacks it. The two inverted poses reuse the corresponding landscape or portrait coordinates. Colour values follow the tokens in `components/ui/src/ui_priv.h`.
 
 ### Entrance animation
 
-Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, delay)` fades style opacity from 0 to 255 over 160 ms, with each widget starting after `delay` milliseconds. It changes opacity only, without moving widgets or affecting layout. The page header animates its back button, title and rules. Gallery has no entrance animation. Audio uses 40/60/80 ms for time, status and volume. On Setting, auto-rotate, accent and the device line start at 100/130/160 ms. The six menu buttons start at 40 ms and are staggered by 45 ms. Media refresh remains 200 ms by default and 40 ms on Audio; the Video page runs its own 40 ms timer.
+Every page rebuild plays an entrance animation on its widgets: `ui_entrance(obj, delay)` fades style opacity from 0 to 255 over 160 ms, with each widget starting after `delay` milliseconds. It changes opacity only, without moving widgets or affecting layout. The page header animates its back button, title and rules. Gallery has no entrance animation. Audio uses 40/60/80 ms for time, status and volume. On Setting, auto-rotate, accent and the device line start at 100/130/160 ms. Each visible menu button starts at 40 ms and is staggered by 45 ms (`40 + i*45`). Media refresh remains 200 ms by default and 40 ms on Audio; the Video page runs its own 5 ms timer on top.
 
 These values survive a rebuild and return to their defaults after a reset:
 
@@ -28,22 +28,44 @@ These values survive a rebuild and return to their defaults after a reset:
 | Volume | 25% | UI and ES8311, RAM for this power-up only |
 | Auto rotate | On | UI, stored in NVS `box3_set` |
 | Accent colour | Warm | UI, stored in NVS `box3_set` |
+| Module mask | All enabled `0x3F` | UI, stored in NVS `box3_set` (`mods`) |
 
-Auto rotate and accent are loaded from NVS in `ui_start()` and written back when they change. Volume is not stored; a reset returns it to 25%.
+Auto rotate, accent and the module mask are loaded from NVS in `ui_start()` and written back when they change; ordinary switch changes go through the non-blocking settings worker, while `Restart now` uses the blocking `settings_store_save_now()`. Volume is not stored; a reset returns it to 25%.
 
 ## Main menu
 
-The background is the user-provided wallpaper. Landscape places six transparent 66×66 touch buttons in a 3+3 grid; portrait uses a 196×248 translucent dock with 74×74 buttons in a 2×3 grid. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
+The background is the user-provided wallpaper. Landscape uses 66×66 buttons on a 74 px pitch: up to four visible tiles sit in one centred row at bottom offset -87; more than four use two rows (4+3 with all seven), the top row at -82 and the bottom row at -12, each centred. Portrait uses a translucent dock centred at the bottom: width 196, height `rows*74+4`, bottom offset -8; its 74×74 buttons form two columns of up to four rows, with an odd trailing tile centred. Disabled modules leave no gap and the visible tiles re-flow by the same rules. Tap an icon to open its page. Navigation is touch-only: short and long presses of K0/K1/K2 do nothing, and there is no key-focus outline. Key edges are drained while the menu is visible so a pending key action cannot carry into a page opened by touch.
 
 ## Setting
 
 Enable `Phone control`, then tap `Scan QR` to show the current dashboard URL. Connect the phone to the same Wi-Fi, scan the code, and enter the six-digit pairing code displayed on the device. `Address mode` hides the QR code; manual URL entry remains available. The QR code follows address changes and is hidden while the service is off, has an error, or has no address. It contains only the URL, never the pairing code, and is released with the Setting page.
 
+The paired phone dashboard provides live view: open Camera on the device and enable preview on the phone. Hidden pages stop requesting frames; uploads pause preview. The shutter still saves photos on the SD card. Uploads support MP3/WAV/FLAC, JPG/JPEG/PNG/BMP and MJPEG AVI, from 1 byte to 128 MiB per file, with basenames up to 96 UTF-8 bytes. MP4/MOV/HEIC are not directly supported. Files go to MUSIC/PICTURE/VIDEO; existing names are rejected. Progress and confirmed save results are displayed. Each catalog holds at most 40 entries; updates may wait for video playback to end. Restart to rescan if the catalog queue was unavailable.
+
 The menu uses the matching gear icon. The Display orientation card has been removed. One scrollable page. The status block refreshes about once a second: Sensor (Online / Offline), Uptime, and Storage (the SD summary and the remaining KB of 8-bit heap). Below that are the auto-rotate switch, the accent button (Warm / Cool), and `Wi-Fi >`. The device line reads `BOX3 / ST7789 / CHSC5432`. K0 returns to the menu.
 
 When the sensor is offline the auto-rotate switch keeps its previous ON state and is greyed out, with `Sensor offline` beside it. Turning auto-rotate off stops the 100 ms pose sample, but the LVGL task still calls `board_accel_poll()` once a second as a health probe. Accent toggles between Warm and Cool, the rebuilt borders and sliders pick up the new colour, and the choice is written to NVS.
 
+Voice control and Phone control are runtime switches on this page. With no media module enabled the voice switch is disabled and reads `Needs a media module`, because the microphone shares the media audio hardware.
+
 Leaving this page deletes the 1-second timer, so that it cannot write to labels that have already been cleared.
+
+## Modules
+
+The last menu tile and the page header are both `Modules`; tap the header `<` or press K0 to return to the menu. The page lists six switches (`Modules` itself is not in the list and cannot be disabled):
+
+| Switch | One-line note |
+| --- | --- |
+| Setting | `Wi-Fi, voice, phone` |
+| Gallery | `SD pictures` |
+| Video | `AVI playback` |
+| Audio | `Music and speaker` |
+| Camera | `Preview and capture` |
+| Plans | `OpenCode Go usage` |
+
+The switch states are the saved module mask: Setting `1<<0`, Gallery `1<<1`, Video `1<<2`, Audio `1<<3`, Camera `1<<4`, Plans `1<<5`, all enabled by default (`0x3F`), stored in NVS `box3_set` under `mods` (u32). Ordinary changes are written back by the non-blocking settings worker. The fixed hint reads `Changes apply after restart.`; the primary `Restart now` button calls `settings_store_save_now()` to persist the current mask synchronously, then calls `esp_restart()`.
+
+A disabled module is skipped only on the next boot: when Setting and Plans are both off `wifi_init()` is skipped, when Gallery/Video/Audio/Camera are all off `media_start()` is skipped, and when Plans is off `plan_monitor_start()` is skipped. The menu hides the tile when it is next rebuilt and re-flows the remaining tiles. Turning only one media page off hides its entry; the four pages still share one media task. Voice control needs at least one media module because the microphone shares the media audio hardware, while voice and phone control still initialize at boot and stay idle.
 
 ## Gallery
 
@@ -66,16 +88,18 @@ Measured order of magnitude for one page rebuild (clear the screen, create the w
 
 ## Video
 
-A fullscreen black stage with no header. Entering the page starts the AVI at the current index (`media_view_request()` followed by `media_view_set_mode(MEDIA_VIEW_VIDEO)`), a 36×36 `<` chip in the top-left returns, and one status line sits at the bottom centre. That line reads `name  n/N`, appending `Paused` while paused; when nothing is playing it becomes the media task's `detail`, so a damaged file (`Not an AVI file` / `Cannot open video` / `Unsupported video` / `Cannot decode video`) and a finished one (`Ended, N frames`) are both visible. There is no playlist, progress bar, scrubbing, looping or separate volume:
+Video remains fullscreen and aspect-fitted, with a 36×36 touch Back button at the top-left. The filename appears at the top; a translucent bottom panel shows file index, playback/pause/error state, volume percentage and key hints. Title and controls hide after 2.5 seconds of inactivity during playback, and remain visible while paused, stopped, in error or holding K0 for selection. Text updates every 200 ms while the frame handshake retains its 5 ms polling interval.
 
-| Key | One action on press |
+| Action | Behaviour |
 | --- | --- |
-| K0 | play / pause (pressing it while stopped replays the current file from the start) |
-| K1 | previous file (selecting starts playing) |
-| K2 | next file (selecting starts playing) |
+| Short K0 (release before 400 ms) | Play/pause; replay the current file from the start when stopped |
+| K1 / K2 alone | Volume -/+ 5%, clamped to 0–100%; no hold repeat |
+| Hold K0 for at least 400 ms, then press K1 / K2 | Previous/next video, starting immediately; keep K0 held for further selections |
+| Release after a long press or chord | No additional play/pause action |
 
-As on Audio, these three keys have no short/long split: the debounced press fires once and holding or releasing does nothing more, so K0 never becomes Back. Returning is the `<` chip only. Taking the speaker pauses music, and neither the end of the video nor leaving the page resumes it (see [Media](media.md)); leaving the page stops playback at once and releases the picture buffers. The page rebinds new frames on its own 40 ms timer, so the display follows the file's frame interval (25 fps by default, up to about 25 fps), and the media task drops frames to keep the rhythm when decoding falls behind. With no card, an empty `/sdcard/VIDEO` or an undecodable file, the stage stays black and the status line states why.
+A side key pressed before K0 reaches the hold threshold neither changes volume nor selects a file, and suppresses the short-release action. Simultaneous side presses are ignored. Volume is shared with Audio and is not independently persisted. Both playing and paused loops service volume changes on the media task; codec/I2C time during pause is included in the playback clock correction.
 
+Entering starts the current AVI. Only the touch Back button returns; leaving stops video and does not resume music. Long filenames are ellipsized, and missing-card, empty-catalog, decoder-error and end states remain visible. No progress bar, seeking, looping or independent volume was added. Physical keys and layout still require device acceptance after flashing.
 ## Audio
 
 The page shows progress, elapsed/total time, track title, status, volume and key hints in that order. The title is a single 16 px bitmap line drawn by the media task (one glyph pipeline for Latin, Chinese and Japanese); a name that does not fit scrolls horizontally at 24 px/s and holds for 0.9 s at each end. The status line keeps a 4 px gap below the title line.
@@ -111,6 +135,7 @@ Plans, opened from the menu, has a single OpenCode Go row. The right side shows 
 - `components/ui/src/ui_shell.c`
 - `components/ui/src/ui_menu.c`
 - `components/ui/src/ui_home.c`
+- `components/ui/src/ui_modules.c`
 - `components/ui/src/ui_gallery.c`
 - `components/ui/src/ui_audio.c`
 - `components/ui/src/ui_camera.c`
@@ -121,3 +146,5 @@ Plans, opened from the menu, has a single OpenCode Go row. The right side shows 
 - `components/ui/src/ui_widgets.c`
 
 Back navigates one level: Wi-Fi password editor → network list → Setting → menu; usage → Plans → menu. Subscription keys are configured only through the paired phone dashboard.
+
+Pending settings and the active boot mask are separate: pages, menu entries and runtime controls use the boot snapshot until restart. A failed save keeps the selection and does not reboot; the error is scrolled into view for retry. If Audio was disabled at boot, media rejects audio commands before enqueueing (HTTP 409), leaving no pending page request. Video still uses the shared audio hardware.

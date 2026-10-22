@@ -49,7 +49,7 @@ static const char *orientation_name(board_orient_t orientation)
    Gallery: K0 short=back, K0 long=ask to delete the picture; K1/K2 short=prev/next, long=toggle zoom.
             While the prompt is up: K2 deletes the file, K0 or K1 cancels.
    Audio:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
-   Video:   K0=play/pause, K1=previous, K2=next (one action on press, no hold map)
+   Video:   K0 short=play/pause; K1/K2=volume; hold K0 then K1/K2=previous/next
    Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
             Home: K0=back */
@@ -130,7 +130,7 @@ static void keys_short(board_key_t key)
     }
 
     if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_HOME) {
+    if (ui_page == PAGE_HOME || ui_page == PAGE_MODULES) {
         if (key == BOARD_KEY_K0) keys_go_back();
         return;
     }
@@ -158,19 +158,6 @@ static void keys_short(board_key_t key)
         } else if (key == BOARD_KEY_K2) {
             ESP_LOGI(TAG, "Audio K2: next track");
             media_audio_next();
-        }
-        return;
-    }
-    if (ui_page == PAGE_VIDEO) {
-        if (key == BOARD_KEY_K0) {
-            ESP_LOGI(TAG, "Video K0: play/pause");
-            media_view_play_toggle();
-        } else if (key == BOARD_KEY_K1) {
-            ESP_LOGI(TAG, "Video K1: previous file");
-            media_view_step(-1);
-        } else if (key == BOARD_KEY_K2) {
-            ESP_LOGI(TAG, "Video K2: next file");
-            media_view_step(1);
         }
         return;
     }
@@ -217,6 +204,48 @@ static bool keys_long(board_key_t key)
     return false;
 }
 
+/* Video owns its chord state: K0 is deferred until release, and a chord can
+   never leak a short press or a volume change, even before the hold threshold. */
+static void keys_video(uint32_t down, uint32_t up, uint32_t level, int64_t now, bool active)
+{
+    static bool armed, held, chord;
+    static int64_t down_us;
+    const uint32_t k0 = BOARD_KEY_MASK(BOARD_KEY_K0);
+    const uint32_t k1 = BOARD_KEY_MASK(BOARD_KEY_K1);
+    const uint32_t k2 = BOARD_KEY_MASK(BOARD_KEY_K2);
+    if (!active) {
+        armed = held = chord = false;
+        return;
+    }
+    if (down & k0) {
+        armed = true;
+        held = chord = false;
+        down_us = now;
+    }
+    if (armed && (level & k0) && now - down_us >= UI_KEY_LONG_US) {
+        held = true;
+        ui_video_show_controls(true);
+    }
+    const uint32_t sides = down & (k1 | k2);
+    if (sides) {
+        const bool modifier = armed || ((level | down | up) & k0);
+        const int direction = sides == k1 ? -1 : sides == k2 ? 1 : 0;
+        if (modifier) {
+            chord = true;
+            if (armed && held && (level & k0) && direction) media_view_step(direction);
+            ui_video_show_controls(held);
+        } else if (direction) {
+            media_audio_set_volume(media_audio_volume() + direction * 5);
+            ui_video_show_controls(false);
+        }
+    }
+    if (armed && ((up & k0) || !(level & k0))) {
+        if (!chord && !held && now - down_us < UI_KEY_LONG_US) media_view_play_toggle();
+        armed = held = chord = false;
+        ui_video_show_controls(false);
+    }
+}
+
 void ui_keys_tick(void)
 {
     static uint32_t s_armed;
@@ -227,6 +256,12 @@ void ui_keys_tick(void)
     const uint32_t up = board_keys_released();
     const uint32_t level = board_keys_level();
     const int64_t now = esp_timer_get_time();
+
+    keys_video(down, up, level, now, ui_page == PAGE_VIDEO);
+    if (ui_page == PAGE_VIDEO) {
+        s_armed = s_long_done = 0;
+        return;
+    }
 
     /* Drain edges while the touch-only menu is shown. A held menu key must not
        carry an armed short/long action into the page opened by a touch. */
@@ -243,11 +278,11 @@ void ui_keys_tick(void)
         const int i = (int)key;
         const uint32_t bit = BOARD_KEY_MASK(key);
 
-        /* Audio and Video have fixed key functions, regardless of hold duration.
+        /* Audio has fixed key functions, regardless of hold duration.
            Trigger once on the debounced press; holding/releasing cannot change
            volume or turn K0 into Back. The header is the page's touch return
            control. */
-        if ((down & bit) && (ui_page == PAGE_AUDIO || ui_page == PAGE_VIDEO)) {
+        if ((down & bit) && ui_page == PAGE_AUDIO) {
             keys_short(key);
             s_armed &= ~bit;
             s_long_done &= ~bit;
@@ -417,9 +452,11 @@ static void settings_persist_tick(void)
 {
     static settings_t prior;
     static bool init;
-    settings_t now = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+    settings_t now = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan, .modules = ui_modules};
     if (!init) { prior = now; init = true; return; }
-    if (prior.auto_rotate == now.auto_rotate && prior.accent_cyan == now.accent_cyan) return;
+    if (prior.auto_rotate == now.auto_rotate && prior.accent_cyan == now.accent_cyan &&
+        prior.modules == now.modules)
+        return;
     if (settings_store_request_save(&now) == ESP_OK) prior = now;
 }
 
@@ -433,11 +470,13 @@ static void lvgl_task(void *arg)
     bool tracked_valid = false;
     while (true) {
         if (media_audio_page_requested()) {
-            if (ui_page != PAGE_AUDIO) {
-                ui_page = PAGE_AUDIO;
-                ui_rebuild_requested = true;
-                apply_pending();
-            } else media_audio_visible(true);
+            if (SETTINGS_MODULE_ON(ui_active_modules, SETTINGS_MODULE_AUDIO)) {
+                if (ui_page != PAGE_AUDIO) {
+                    ui_page = PAGE_AUDIO;
+                    ui_rebuild_requested = true;
+                    apply_pending();
+                } else media_audio_visible(true);
+            }
         }
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
@@ -513,12 +552,16 @@ static void lvgl_tick(void *arg)
     lv_tick_inc(2);
 }
 
-void ui_start(void)
+void ui_start(uint32_t active_modules)
 {
-    settings_t settings = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan};
+    ui_active_modules = active_modules;
+    ui_modules = active_modules;
+    settings_t settings = {.auto_rotate = ui_auto_rotate, .accent_cyan = ui_accent_cyan,
+                           .modules = active_modules};
     if (settings_store_load(&settings) == ESP_OK) {
         ui_auto_rotate = settings.auto_rotate;
         ui_accent_cyan = settings.accent_cyan;
+        ui_modules = settings.modules;
     }
 
     ESP_ERROR_CHECK((size_t)(_binary_menu_bg_320x240_rgb565_end - _binary_menu_bg_320x240_rgb565_start) ==
@@ -553,6 +596,7 @@ void ui_start(void)
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
         {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
         {"plans", _binary_icon_plans_rgb565a8_start, _binary_icon_plans_rgb565a8_end},
+        {"modules", _binary_icon_modules_rgb565a8_start, _binary_icon_modules_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {
         const size_t bytes = (size_t)(icon_assets[i].end - icon_assets[i].start);
@@ -600,7 +644,7 @@ void ui_start(void)
     lv_indev_set_read_cb(touch, board_touch_read);
     BaseType_t lvgl_started = xTaskCreate(lvgl_task, "lvgl", 10240, NULL, 5, NULL);
     if (lvgl_started != pdPASS) ESP_LOGE(TAG, "lvgl task not started");
-    ESP_LOGI(TAG, "Menu ready: six icon buttons; touch CHSC5432 at 0x2E; orientation auto=%s",
-             board_accel_ready() ? "on" : "off");
+    ESP_LOGI(TAG, "Menu ready: modules=0x%02x; touch CHSC5432 at 0x2E; orientation auto=%s",
+             (unsigned)ui_modules, board_accel_ready() ? "on" : "off");
     ESP_LOGI(TAG, "Free PSRAM heap: %zu bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
