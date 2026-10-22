@@ -481,6 +481,7 @@ static void lvgl_task(void *arg)
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
         ui_keys_tick();
+        ui_remote_tick();
         apply_pending();
         /* A frame the Video page just rebound is worth painting now: lv_timer_handler()
            alone would leave it dirty until the next LV_DEF_REFR_PERIOD (33 ms) tick,

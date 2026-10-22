@@ -16,7 +16,22 @@ static lv_obj_t *remote_switch;
 static lv_obj_t *remote_label;
 static lv_obj_t *remote_qr;
 static bool remote_scan_mode;
-static char remote_qr_address[48];
+static char remote_qr_address[72];
+
+/* Fragment stays in the browser; only the explicit pairing POST sends the PIN. */
+static bool remote_pairing_url(const remote_status_t *remote, char *out, size_t cap)
+{
+    if (!cap) return false;
+    out[0] = 0;
+    if (!remote->enabled || !remote->running || remote->paired ||
+        remote->error != ESP_OK || !remote->address[0] || strlen(remote->pin) != 6)
+        return false;
+    for (int i = 0; i < 6; ++i)
+        if (remote->pin[i] < '0' || remote->pin[i] > '9') return false;
+    int length = snprintf(out, cap, "%s/#pair=%s", remote->address, remote->pin);
+    if (length < 0 || (size_t)length >= cap) { out[0] = 0; return false; }
+    return true;
+}
 
 static void home_refresh(lv_timer_t *timer)
 {
@@ -55,14 +70,14 @@ static void home_refresh(lv_timer_t *timer)
         else lv_obj_remove_state(remote_switch, LV_STATE_CHECKED);
     }
     if (remote_qr) {
-        const bool ready = remote.enabled && remote.running &&
-                           remote.error == ESP_OK && remote.address[0];
+        char payload[sizeof(remote_qr_address)];
+        const bool ready = remote_pairing_url(&remote, payload, sizeof(payload));
         if (!ready) {
             lv_obj_add_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
-            remote_qr_address[0] = 0;
-        } else if (strcmp(remote_qr_address, remote.address)) {
-            if (lv_qrcode_update(remote_qr, remote.address, strlen(remote.address)) == LV_RESULT_OK) {
-                snprintf(remote_qr_address, sizeof(remote_qr_address), "%s", remote.address);
+            memset(remote_qr_address, 0, sizeof(remote_qr_address));
+        } else if (strcmp(remote_qr_address, payload)) {
+            if (lv_qrcode_update(remote_qr, payload, strlen(payload)) == LV_RESULT_OK) {
+                snprintf(remote_qr_address, sizeof(remote_qr_address), "%s", payload);
                 lv_obj_remove_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
@@ -281,7 +296,7 @@ void ui_create_home(void)
     lv_obj_add_event_cb(scan, remote_scan_event, LV_EVENT_CLICKED, NULL);
     y += 38;
     if (remote_scan_mode) {
-        lv_obj_t *hint = ui_label(body, "Same Wi-Fi: scan, then enter code", 14, UI_TEXT_MUTED);
+        lv_obj_t *hint = ui_label(body, "Same Wi-Fi: scan to pair", 14, UI_TEXT_MUTED);
         lv_obj_set_width(hint, content_w);
         lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
         lv_obj_set_pos(hint, margin, y);

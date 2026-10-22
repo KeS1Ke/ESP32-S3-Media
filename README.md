@@ -2,6 +2,8 @@
 
 **English** · [中文](README.zh-CN.md)
 
+**2026-10-22 phone-control update:** QR auto-pairing, remote camera startup/stop, device navigation/media/settings/Wi-Fi/module controls, browser audio conversion and a desktop video converter are implemented. ESP-IDF 5.5.5 build and host tests passed; hardware acceptance is pending. See [phone control](docs/en/mobile-control.md).
+
 A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. Seven tiles open **Setting, Gallery, Video, Audio, Camera, Plans and Modules**. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 ## Current features
@@ -108,6 +110,6 @@ Setting → Voice control enables local Mandarin command recognition. It default
 
 ## Phone control over Wi-Fi
 
-Enable Setting → Phone control, use **Scan QR** or open the displayed HTTP address, then enter the six-digit pairing code. The QR contains the address, not the pairing code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
+Enable Setting → Phone control and use **Scan QR** to pair automatically when the phone opens the scanned link. Alternatively, open the displayed HTTP address and enter the six-digit code. The QR carries the current code in a URL fragment, which the page removes before submitting the pairing request; it is hidden after pairing. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
 
 See the [resource lifecycle and ownership matrix (Chinese)](docs/资源生命周期.md) for on-demand allocation, cleanup, and shared services that remain active.

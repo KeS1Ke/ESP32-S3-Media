@@ -490,3 +490,9 @@ void ui_camera_release_resources(void)
     memset(&s_preview_dsc, 0, sizeof(s_preview_dsc));
     memset(&s_review_dsc, 0, sizeof(s_review_dsc));
 }
+
+unsigned ui_camera_remote_flags(void)
+{
+    return (s_mirror ? 1u : 0u) | (s_flip ? 2u : 0u) | (s_rotate ? 4u : 0u) |
+           (s_fill_mode ? 8u : 0u) | (s_review_on ? 16u : 0u);
+}

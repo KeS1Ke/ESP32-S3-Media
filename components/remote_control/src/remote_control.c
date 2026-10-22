@@ -1,5 +1,8 @@
 #include "remote_control.h"
 #include "remote_protocol.h"
+#include "remote_device.h"
+#include "wifi.h"
+#include <math.h>
 #include "resource_guard.h"
 #include "media.h"
 #include "voice_control.h"
@@ -194,6 +197,8 @@ static esp_err_t command(httpd_req_t *req)
     case REMOTE_VOICE_ON: accepted = voice_control_enable(true) == ESP_OK; break;
     case REMOTE_VOICE_OFF: accepted = voice_control_enable(false) == ESP_OK; break;
     case REMOTE_CAPTURE: accepted = media_camera_capture() == ESP_OK; break;
+    case REMOTE_CAMERA_ON: accepted = media_camera_remote(true) == ESP_OK; break;
+    case REMOTE_CAMERA_OFF: accepted = media_camera_remote(false) == ESP_OK; break;
     case REMOTE_INVALID: break;
     }
     xSemaphoreGive(lock);
@@ -239,7 +244,12 @@ static void upload_clear(void)
 static esp_err_t camera_preview(httpd_req_t *req)
 {
     if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
-    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool paired = authorized(req);
+    bool active = paired && media_camera_remote_refresh();
+    xSemaphoreGive(lock);
+    if (!paired) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    if (!active) return reply(req, "410 Gone", "{\"error\":\"camera_inactive\"}");
     camera_still_t still = {0};
     if (camera_capture_still(&still, 0) != ESP_OK)
         return reply(req, "409 Conflict", "{\"error\":\"camera_not_ready\"}");
@@ -431,6 +441,104 @@ static esp_err_t plan_list(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t device_snapshot(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    remote_device_state_t state;remote_device_snapshot(&state);
+    wifi_status_t wifi;wifi_get_status(&wifi);
+    uint32_t wifi_seq=0,scan_seq=0;wifi_command_t wifi_command=WIFI_CMD_SCAN;
+    esp_err_t wifi_error=ESP_OK,scan_error=ESP_OK;bool scanning=false;
+    wifi_request_status(&wifi_seq,&wifi_command,&wifi_error);
+    wifi_scan_status(&scan_seq,&scanning,&scan_error);
+    cJSON *json=cJSON_CreateObject();bool ok=json!=NULL;
+#define NUM(key,value) do { if(ok) ok=cJSON_AddNumberToObject(json,key,value)!=NULL; } while(0)
+#define BOOL(key,value) do { if(ok) ok=cJSON_AddBoolToObject(json,key,value)!=NULL; } while(0)
+#define STR(key,value) do { if(ok) ok=cJSON_AddStringToObject(json,key,value)!=NULL; } while(0)
+    BOOL("ready",state.ready);BOOL("busy",state.busy);NUM("sequence",state.sequence);NUM("error",state.error);
+    NUM("page",state.page);NUM("modules",state.modules);NUM("active_modules",state.active_modules);
+    BOOL("auto_rotate",state.auto_rotate);BOOL("accent_cyan",state.accent_cyan);BOOL("gallery_zoom",state.gallery_zoom);
+    NUM("camera_flags",state.camera_flags);NUM("view_index",state.view_index);NUM("view_count",state.view_count);
+    NUM("view_frame",state.view_frame);NUM("view_progress",state.view_progress);
+    BOOL("video_playing",state.video_playing);BOOL("video_paused",state.video_paused);
+    STR("view_name",state.view_name);STR("view_detail",state.view_detail);STR("delete_target",state.delete_target);
+    NUM("wifi_state",wifi.state);STR("wifi_ssid",wifi.ssid);NUM("wifi_rssi",wifi.rssi);NUM("wifi_error",wifi.error);
+    NUM("wifi_sequence",wifi_seq);NUM("wifi_command",wifi_command);NUM("wifi_command_error",wifi_error);
+    BOOL("wifi_scanning",scanning);NUM("scan_sequence",scan_seq);NUM("scan_error",scan_error);
+    plan_monitor_info_t plan;plan_monitor_info(&plan);
+    BOOL("usage_available",plan.has_snapshot);BOOL("usage_busy",plan.busy);NUM("usage_result",plan.result);
+    NUM("rolling",plan.snapshot.rolling.status==USAGE_WIN_UNKNOWN ? -1 : plan.snapshot.rolling.percent);
+    NUM("weekly",plan.snapshot.weekly.status==USAGE_WIN_UNKNOWN ? -1 : plan.snapshot.weekly.percent);
+    NUM("monthly",plan.snapshot.monthly.status==USAGE_WIN_UNKNOWN ? -1 : plan.snapshot.monthly.percent);
+#undef NUM
+#undef BOOL
+#undef STR
+    cJSON *list=ok ? cJSON_AddArrayToObject(json,"networks") : NULL;
+    ok=ok && list;
+    wifi_ap_t aps[24];int count=wifi_scan_results(aps,24);
+    for (int i=0;ok && i<count;++i) {
+        cJSON *item=cJSON_CreateObject();
+        if (!item) {ok=false;break;}
+        if (!cJSON_AddItemToArray(list,item)) {cJSON_Delete(item);ok=false;break;}
+        ok=cJSON_AddStringToObject(item,"ssid",aps[i].ssid) &&
+           cJSON_AddNumberToObject(item,"rssi",aps[i].rssi) && cJSON_AddBoolToObject(item,"secure",aps[i].secure);
+    }
+    char *body=ok ? cJSON_PrintUnformatted(json) : NULL;cJSON_Delete(json);
+    if (!body) return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");
+    esp_err_t result=paired_request(req) ? reply(req,"200 OK",body) : reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    free(body);return result;
+}
+
+static esp_err_t device_command(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    char body[1024];
+    esp_err_t read=body_read(req,body,sizeof(body));
+    if (read!=ESP_OK) {
+        plan_monitor_secure_zero(body,sizeof(body));
+        return reply(req,read==ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request","{\"error\":\"invalid_body\"}");
+    }
+    /* Reject embedded NUL and trailing JSON before interpreting credentials. */
+    const char *end=NULL;
+    cJSON *json=strlen(body)==req->content_len && !strstr(body,"\\u0000") ? cJSON_ParseWithOpts(body,&end,true) : NULL;
+    cJSON *action=cJSON_GetObjectItemCaseSensitive(json,"action");
+    cJSON *value=cJSON_GetObjectItemCaseSensitive(json,"value");
+    bool valid=cJSON_IsObject(json) && cJSON_IsString(action) &&
+        (!value || (cJSON_IsNumber(value) && isfinite(value->valuedouble) &&
+                    value->valuedouble>=0 && value->valuedouble<=63 && value->valuedouble==(int)value->valuedouble));
+    remote_device_request_t command={0};
+    command.value=value && cJSON_IsNumber(value) ? value->valueint : 0;
+    command.action=valid ? remote_device_parse(action->valuestring,command.value) : DEVICE_NONE;
+    valid=valid && command.action!=DEVICE_NONE;
+    bool disruptive=command.action==DEVICE_RESTART || command.action==DEVICE_WIFI_CONNECT ||
+        command.action==DEVICE_WIFI_OFF || command.action==DEVICE_WIFI_FORGET ||
+        command.action==DEVICE_REMOTE_OFF || command.action==DEVICE_GALLERY_DELETE || command.action==DEVICE_MODULE_MASK;
+    if (disruptive && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"confirm"))) valid=false;
+    if (command.action==DEVICE_WIFI_CONNECT) {
+        cJSON *ssid=cJSON_GetObjectItemCaseSensitive(json,"ssid"),*pass=cJSON_GetObjectItemCaseSensitive(json,"password");
+        if (!cJSON_IsString(ssid) || !cJSON_IsString(pass) || !ssid->valuestring[0] ||
+            strlen(ssid->valuestring)>=sizeof(command.ssid) || strlen(pass->valuestring)>=sizeof(command.password)) valid=false;
+        else {strcpy(command.ssid,ssid->valuestring);strcpy(command.password,pass->valuestring);}
+        if (cJSON_IsString(pass)) plan_monitor_secure_zero(pass->valuestring,strlen(pass->valuestring));
+    }
+    if (command.action==DEVICE_GALLERY_DELETE) {
+        cJSON *target=cJSON_GetObjectItemCaseSensitive(json,"target");
+        if (!cJSON_IsString(target) || !target->valuestring[0] || strlen(target->valuestring)>=sizeof(command.target)) valid=false;
+        else strcpy(command.target,target->valuestring);
+    }
+    cJSON_Delete(json);plan_monitor_secure_zero(body,sizeof(body));
+    if (!valid) {plan_monitor_secure_zero(&command,sizeof(command));return reply(req,"400 Bad Request","{\"error\":\"invalid_device_command\"}");}
+    uint32_t sequence=0;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    bool paired=authorized(req),accepted=paired && remote_device_submit(&command,&sequence);
+    xSemaphoreGive(lock);plan_monitor_secure_zero(&command,sizeof(command));
+    if (!paired) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    if (!accepted) return reply(req,"409 Conflict","{\"error\":\"device_busy\"}");
+    char response[64];snprintf(response,sizeof(response),"{\"accepted\":true,\"sequence\":%lu}",(unsigned long)sequence);
+    return reply(req,"202 Accepted",response);
+}
+
 static const remote_plan_t *find_plan_action(const char *uri, bool *clear)
 {
     for (size_t i = 0; i < sizeof(plans) / sizeof(plans[0]); ++i) {
@@ -490,7 +598,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 10;
+    cfg.max_uri_handlers = 12;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -502,6 +610,8 @@ static esp_err_t start_server(void)
         {.uri = "/", .method = HTTP_GET, .handler = root},
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
         {.uri = "/api/status", .method = HTTP_GET, .handler = snapshot},
+        {.uri = "/api/device", .method = HTTP_GET, .handler = device_snapshot},
+        {.uri = "/api/device", .method = HTTP_POST, .handler = device_command},
         {.uri = "/api/command", .method = HTTP_POST, .handler = command},
         {.uri = "/api/camera/frame", .method = HTTP_GET, .handler = camera_preview},
         {.uri = "/api/upload/start", .method = HTTP_POST, .handler = upload_start},
@@ -602,6 +712,8 @@ esp_err_t remote_control_enable(bool enabled)
     if (enabled != status.enabled) {
         ++generation;
         status.enabled = enabled;
+        (void)media_camera_remote(false);
+        remote_device_cancel();
         /* `running` describes the current session's listener only. Clear it here:
            the PIN and token are wiped below, but the previous httpd was still up
            until the worker stops it, and that window must not look authorized. */

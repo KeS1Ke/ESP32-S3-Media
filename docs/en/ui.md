@@ -38,7 +38,7 @@ The background is the user-provided wallpaper. Landscape uses 66×66 buttons on 
 
 ## Setting
 
-Enable `Phone control`, then tap `Scan QR` to show the current dashboard URL. Connect the phone to the same Wi-Fi, scan the code, and enter the six-digit pairing code displayed on the device. `Address mode` hides the QR code; manual URL entry remains available. The QR code follows address changes and is hidden while the service is off, has an error, or has no address. It contains only the URL, never the pairing code, and is released with the Setting page.
+Enable `Phone control`, then tap `Scan QR` to show the pairing URL. Connect the phone to the same Wi-Fi and open the scanned link to pair automatically. `Address mode` retains manual address and six-digit code entry. The QR uses `http://device-address:8080/#pair=six-digits`; the page removes the fragment before posting the code for verification. It follows address/code changes and is hidden after pairing or while the service is off, starting, in error, or without an address. It is released with the Setting page.
 
 The paired phone dashboard provides live view: open Camera on the device and enable preview on the phone. Hidden pages stop requesting frames; uploads pause preview. The shutter still saves photos on the SD card. Uploads support MP3/WAV/FLAC, JPG/JPEG/PNG/BMP and MJPEG AVI, from 1 byte to 128 MiB per file, with basenames up to 96 UTF-8 bytes. MP4/MOV/HEIC are not directly supported. Files go to MUSIC/PICTURE/VIDEO; existing names are rejected. Progress and confirmed save results are displayed. Each catalog holds at most 40 entries; updates may wait for video playback to end. Restart to rescan if the catalog queue was unavailable.
 

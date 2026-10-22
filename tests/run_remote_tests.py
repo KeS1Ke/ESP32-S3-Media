@@ -52,6 +52,9 @@ static void httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value)
 static int httpd_resp_sendstr(httpd_req_t *r,const char *body){snprintf(r->response,sizeof(r->response),"%s",body);return ESP_OK;}
 static bool interface_host(const char *key,char *host,size_t cap){snprintf(host,cap,"%s",!strcmp(key,"WIFI_STA_DEF")?"192.168.43.123:8080":"192.168.4.1:8080");return true;}
 typedef enum{MEDIA_AUDIO_PLAY,MEDIA_AUDIO_PAUSE,MEDIA_AUDIO_NEXT,MEDIA_AUDIO_PREV} media_audio_action_t;
+static void remote_device_cancel(void){}
+static int camera_remote;
+static int media_camera_remote(bool enabled){assert(held);camera_remote=enabled;return ESP_OK;}
 static int actions,volume,voice,captures; static bool accept=true;
 static bool media_audio_control(media_audio_action_t a){(void)a;assert(held);if(accept)++actions;return accept;}
 static void media_audio_set_volume(int v){assert(held);volume=v;}
@@ -107,11 +110,15 @@ int main(void){
     r=request("voice_on");r.auth=auth;command(&r);assert(voice==1);
     r=request("voice_off");r.auth=auth;command(&r);assert(voice==0);
     r=request("capture");r.auth=auth;command(&r);assert(captures==1);
+    r=request("camera_on");command(&r);assert(!strcmp(r.code,"401 Unauthorized")&&!camera_remote);
+    r.auth=auth;command(&r);assert(!strcmp(r.code,"202 Accepted")&&camera_remote);
+    r=request("camera_off");r.auth=auth;command(&r);assert(!camera_remote);
+    r=request("camera_on");r.auth=auth;command(&r);assert(camera_remote);
     r=request("volume=101");r.auth=auth;command(&r);assert(!strcmp(r.code,"400 Bad Request")&&volume==100);
     accept=false;r=request("next");r.auth=auth;command(&r);assert(!strcmp(r.code,"409 Conflict")&&actions==1);
     r=request("play");r.auth=auth;r.recv_limit=-1;command(&r);assert(!strcmp(r.code,"400 Bad Request"));
     r=request("play");r.auth="Bearer 0123456789abcdef0123456789abcdee";command(&r);assert(!strcmp(r.code,"401 Unauthorized"));
-    assert(remote_control_enable(false)==ESP_OK);assert(!status.enabled&&!status.paired&&!token[0]&&!status.pin[0]);
+    assert(remote_control_enable(false)==ESP_OK);assert(!status.enabled&&!status.paired&&!token[0]&&!status.pin[0]&&!camera_remote);
     r=request("play");r.auth=auth;command(&r);assert(!strcmp(r.code,"401 Unauthorized")&&actions==1);
     uint32_t stale=generation;
     remote_control_enable(true);
