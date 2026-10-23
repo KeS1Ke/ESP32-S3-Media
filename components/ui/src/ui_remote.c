@@ -18,6 +18,7 @@ static esp_err_t remote_execute(const remote_device_request_t *request)
 {
     remote_device_action_t action=request->action;
     switch (action) {
+    case DEVICE_WEATHER: return remote_open(PAGE_WEATHER,SETTINGS_MODULE_SETTING);
     case DEVICE_MENU: return remote_open(PAGE_MENU,0);
     case DEVICE_SETTING: return remote_open(PAGE_HOME,SETTINGS_MODULE_SETTING);
     case DEVICE_GALLERY: return remote_open(PAGE_GALLERY,SETTINGS_MODULE_GALLERY);

@@ -35,6 +35,15 @@
 <section class="card"><div class="feature-head"><div class="icon-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></div><div><h2>Wi-Fi 实时监控</h2><p id="captureCount">远程快门</p></div></div><p class="hint">连接同一 Wi-Fi 或手机热点并配对后，点击开启实时预览，即可远程启动摄像头，无需操作设备屏幕。预览不需要 SD 卡；拍照保存到设备 SD 卡。</p><canvas id="preview" class="preview" width="320" height="240" hidden aria-label="设备摄像头实时画面"></canvas><p id="previewStatus" class="fine">预览已关闭</p><button id="previewToggle" class="small-button" type="button">开启实时预览</button><div class="feature-footer"><span id="captureState">等待摄像头</span><button id="captureButton" class="small-button" type="button" data-cmd="capture">拍一张</button></div></section>
 </div>
 <section class="card upload-card"><h2>传到设备 SD 卡</h2><p class="hint">直接上传：MP3 / PCM16 WAV / FLAC、JPG / PNG / BMP、MJPEG AVI（每个文件最大 128 MiB）。M4A / AAC / OGG / Opus / WebA / AIFF 由手机转换为 WAV，支持情况取决于浏览器，限 16 MiB、5 分钟、单声道或双声道。MP4 / MOV / MKV / WebM 视频请先在电脑使用仓库 tools/prepare_media.py 转换，再传到手机上传。同名文件不会覆盖。</p><input id="uploadFile" type="file" accept=".mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.weba,.aiff,.aif,.jpg,.jpeg,.png,.bmp,.avi" aria-label="选择上传文件"><button id="uploadButton" class="small-button" type="button">上传文件</button><progress id="uploadProgress" max="100" value="0" aria-label="上传进度"></progress><p id="uploadStatus" class="fine" role="status">上传后加入对应媒体目录。每类最多显示 40 项；视频播放期间，列表更新可能延后。</p></section>
+<details id="weatherPanel" class="card subscription">
+<summary>天气预报 · 高德天气</summary>
+<p class="hint">ESP 通过 Wi-Fi 直接查询，无需自建服务器。填写高德 Web 服务类型 Key 和 6 位城市编码（adcode）；免费调用额度及开通条件以高德控制台为准。</p>
+<form id="weatherForm"><label for="weatherKey">高德 Key</label><input id="weatherKey" type="password" maxlength="32" autocomplete="off" placeholder="首次必填；留空保留已保存的 Key"><label for="weatherCity">城市编码</label><input id="weatherCity" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="例如 110101（东城区）"><button type="submit" class="small-button">保存并查询</button></form>
+<p id="weatherConfig" class="fine"></p>
+<div class="commands"><button id="weatherRefresh" type="button" class="small-button">刷新天气</button><button type="button" class="small-button" data-device="weather">设备显示天气</button><button id="weatherClear" type="button" class="small-button">清除天气配置</button></div>
+<p id="weatherStatus" class="fine" role="status"></p><p id="weatherCurrent" style="white-space:pre-line"></p><div id="weatherDays" style="white-space:pre-line"></div>
+<p class="fine">每 30 分钟更新，手动查询间隔至少 60 秒。每轮查询实况和预报各一次；手机查看缓存不会增加高德调用次数。数据来源：高德天气。</p>
+</details>
 <details id="aiPanel" class="card subscription">
 <summary>AI 语音控制音乐</summary>
 <p class="hint">配置后，点击录音并对 ESP 说话，最长 8 秒；也可在设备设置页点击 AI music。先关闭上方离线语音开关。支持播放、暂停、上一首、下一首和音量；暂不支持按歌名点播。</p>
@@ -115,8 +124,38 @@ const labels={play:'播放',pause:'暂停',next:'下一首',previous:'上一首'
 function message(text,error=false){$('notice').textContent=text;$('notice').classList.toggle('error',error)}
 function connection(ok){online=ok;$('badge').classList.toggle('online',ok);$('connection').textContent=ok?'设备已连接':token?'连接中断':'等待配对';$('controls').disabled=!ok||busy}
 function saveToken(value){if(!value){releaseAI();releasePrivacy();stopPreview();}token=value;try{value?sessionStorage.setItem('box3-token',value):sessionStorage.removeItem('box3-token')}catch{}}
-function pairedView(){$('aiKey').value='';$('aiAsrKey').value='';$('aiText').value='';$('aiTranscript').textContent='';$('aiReply').textContent='';aiDirty=false;aiSequence=null;$('wifiPassword').value='';deviceData=null;deviceSequence=0;modulesDirty=false;$('planKey').value='';planData=[];const paired=Boolean(token);$('pairCard').hidden=paired;$('dashboard').hidden=!paired;$('endpoint').textContent=location.host;connection(false)}
+function pairedView(){resetWeather();$('aiKey').value='';$('aiAsrKey').value='';$('aiText').value='';$('aiTranscript').textContent='';$('aiReply').textContent='';aiDirty=false;aiSequence=null;$('wifiPassword').value='';deviceData=null;deviceSequence=0;modulesDirty=false;$('planKey').value='';planData=[];const paired=Boolean(token);$('pairCard').hidden=paired;$('dashboard').hidden=!paired;$('endpoint').textContent=location.host;connection(false)}
 async function request(path,body,authenticated=true,extraHeaders={}){const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4000);try{const headers={...extraHeaders};if(authenticated)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']=body instanceof Blob?'application/octet-stream':'text/plain';const r=await fetch(path,{method:body===undefined?'GET':'POST',headers,body,signal:controller.signal,cache:'no-store'});const data=await r.json();if(!r.ok){const e=new Error(data.error||'request_failed');e.status=r.status;throw e}return data}finally{clearTimeout(timeout)}}
+let weatherLoading=false,weatherPending=false,weatherDirty=false,weatherEpoch=0;
+function resetWeather(){++weatherEpoch;weatherDirty=false;$('weatherKey').value='';$('weatherCity').value='';$('weatherConfig').textContent='';$('weatherCurrent').textContent='';$('weatherDays').textContent='';$('weatherStatus').textContent=''}
+async function loadWeather(){
+ if(!token||weatherLoading||weatherPending||document.hidden)return;
+ const session=token,epoch=weatherEpoch;weatherLoading=true;
+ try{
+  const w=await request('/api/weather');if(session!==token||epoch!==weatherEpoch)return;
+  if(!weatherDirty)$('weatherCity').value=w.adcode||'';
+  $('weatherConfig').textContent=w.configured?'Key 已保存（不回显）':'尚未配置 Key 和城市';
+  $('weatherRefresh').disabled=w.busy||!w.configured;
+  const error=w.api_code&&w.api_code!==10000?'高德错误码 '+w.api_code+'，请检查 Key、权限、额度及城市编码':w.http_status&&w.http_status!==200?'HTTP '+w.http_status:'请检查设备联网和配置';
+  $('weatherStatus').textContent=w.busy?'正在查询天气…':w.error?'更新失败：'+error+(w.has_data?'；以下为上次数据':''):w.stale?'以下为上次数据，等待更新':w.has_data?'天气已更新':'等待配置或首次查询';
+  $('weatherCurrent').textContent=w.has_data?`${w.province} ${w.city}\n${w.weather} ${w.temperature}℃ · 湿度 ${w.humidity}%\n${w.winddirection}风 ${w.windpower}级\n实况发布时间：${w.reporttime}\n预报发布时间：${w.forecast_time}`:'';
+  $('weatherDays').textContent=w.has_data?w.days.map(d=>`${d.date} 星期${d.week}\n白天：${d.dayweather} ${d.daytemp}℃ · ${d.daywind}风 ${d.daypower}级\n夜间：${d.nightweather} ${d.nighttemp}℃ · ${d.nightwind}风 ${d.nightpower}级`).join('\n\n'):'';
+ }catch(e){if(session===token&&epoch===weatherEpoch){$('weatherStatus').textContent='读取天气失败，等待恢复';if(e.status===401)handleFailure(e)}}
+ finally{weatherLoading=false}
+}
+async function weatherAction(action,fields={}){
+ if(!token||weatherPending)return;
+ const session=token,epoch=++weatherEpoch;weatherPending=true;let failure='';
+ try{await request('/api/weather',JSON.stringify({action,...fields}));if(session===token&&epoch===weatherEpoch)weatherDirty=false}
+ catch(e){if(session===token&&epoch===weatherEpoch){failure=e.status===429?'请稍后再试，刷新间隔至少 60 秒':e.status===400?'请填写 32 位高德 Key 和 6 位城市编码':'操作失败，请检查网络、配置或等待当前查询结束';if(e.status===401)handleFailure(e)}}
+ finally{fields.key='';weatherPending=false;if(session===token&&epoch===weatherEpoch){await loadWeather();if(failure)$('weatherStatus').textContent=failure}}
+}
+$('weatherPanel').addEventListener('toggle',()=>{if($('weatherPanel').open)loadWeather()});
+$('weatherCity').addEventListener('input',()=>{weatherDirty=true});
+$('weatherForm').addEventListener('submit',async e=>{e.preventDefault();const fields={key:$('weatherKey').value.trim(),adcode:$('weatherCity').value.trim()};$('weatherKey').value='';await weatherAction('configure',fields)});
+$('weatherRefresh').addEventListener('click',()=>weatherAction('refresh'));
+$('weatherClear').addEventListener('click',()=>{if(globalThis.confirm('清除天气 Key、城市设置和缓存？'))weatherAction('clear',{confirm:true})});
+
 let aiLoading=false,aiPending=false,aiBusy=false,aiDirty=false,aiSequence=null,aiEpoch=0;
 const aiPhases=['就绪','ESP 正在录音（最长 8 秒）','语音转文字中','AI 理解中','本轮完成','本轮失败','正在取消'];
 async function loadAI(){
@@ -185,7 +224,7 @@ setInterval(()=>{if(privacyOn&&!document.hidden)setPrivacy('heartbeat')},3000);
 function time(ms){const sec=Math.max(0,Math.floor(ms/1000));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')}
 function render(s){const previous=last;last=s;$('playState').textContent=s.state===1?'正在播放':s.state===2?'已暂停':'待播放';$('track').textContent=s.tracks?'曲目 '+String(s.track).padStart(2,'0')+' / '+String(s.tracks).padStart(2,'0'):'还没有可播放的音乐';$('trackHint').textContent=s.sd_ready?'SD CARD · 本地音乐':'未检测到 SD 卡';$('elapsed').textContent=time(s.position_ms);$('duration').textContent=time(s.duration_ms);$('progress').max=Math.max(1,s.duration_ms);$('progress').value=Math.min(Math.max(0,s.position_ms),Math.max(1,s.duration_ms));if(!volumeEditing){$('volume').value=s.volume;$('volumeValue').textContent=s.volume+'%'}$('voiceSwitch').setAttribute('aria-checked',String(s.voice_enabled));$('voiceState').textContent=['麦克风已关闭','正在启动…','正在聆听','正在关闭…','语音出错，请重试'][s.voice_state]||'语音状态未知';$('captureButton').disabled=s.capture_busy||!s.sd_ready||!s.camera_ready;$('captureState').textContent=s.capture_busy?'正在保存…':s.camera_ready?'摄像头已就绪':'请先开启实时预览';$('captureCount').textContent='本次已保存 '+s.capture_count+' 张';if(previous&&s.capture_seq!==previous.capture_seq)message(s.capture_error?'照片保存失败，请检查 SD 卡。':'照片已保存到设备 SD 卡。',Boolean(s.capture_error));if(previous&&s.voice_state===4&&previous.voice_state!==4)message('语音启动或采集失败，请在设备检查模型与麦克风。',true)}
 function handleFailure(e){connection(false);if(e.status===401){saveToken('');last=null;pairedView();message('配对已失效，请在设备重新开启 Phone control。',true)}else message('暂时连不上 BOX3。请保持热点 / Wi-Fi 开启，正在尝试恢复。',true)}
-async function poll(){if(!token||polling||document.hidden||busy||uploading)return;polling=true;const session=token;try{const s=await request('/api/status');if(token!==session)return;const recovering=!online;connection(true);if(recovering)message('已连接。每次操作后会同步设备的实际状态。');render(s);if($('plansPanel').open)await loadPlans();if($('devicePanel').open)await loadDevice();if($('aiPanel').open)await loadAI()}catch(e){if(token===session)handleFailure(e)}finally{polling=false}}
+async function poll(){if(!token||polling||document.hidden||busy||uploading)return;polling=true;const session=token;try{const s=await request('/api/status');if(token!==session)return;const recovering=!online;connection(true);if(recovering)message('已连接。每次操作后会同步设备的实际状态。');render(s);if($('plansPanel').open)await loadPlans();if($('devicePanel').open)await loadDevice();if($('aiPanel').open)await loadAI();if($('weatherPanel').open)await loadWeather()}catch(e){if(token===session)handleFailure(e)}finally{polling=false}}
 async function send(command){if(!online||busy)return;busy=true;const session=token;$('controls').disabled=true;try{await request('/api/command',command);if(token!==session)return;message(command==='capture'?'拍照请求已接收，等待保存结果。':(labels[command]||'音量调整')+'请求已接收。')}catch(e){if(token!==session)return;if(e.status===409)message('设备暂不可用或正在忙，请检查 SD 卡；拍照需先打开 Camera 页。',true);else if(e.status===400)message('指令未被设备接受，请刷新页面后重试。',true);else handleFailure(e)}finally{busy=false;$('controls').disabled=!online;if(token===session)await poll()}}
 function renderPlan(){
  const plan=planData.find(p=>p.id===$('planSelect').value);
@@ -233,7 +272,7 @@ async function loadDevice(){
  deviceLoading=true;const session=token;
  try{
   const s=await request('/api/device');if(token!==session)return;deviceData=s;
-  const pages={0:'主菜单',1:'设置',2:'图库',3:'音乐',5:'相机',6:'Wi-Fi',7:'订阅',8:'用量详情',9:'视频',10:'模块'};
+  const pages={0:'主菜单',1:'设置',2:'图库',3:'音乐',5:'相机',6:'Wi-Fi',7:'订阅',8:'用量详情',9:'视频',10:'模块',11:'天气'};
   $('deviceState').textContent=s.ready?'设备页面：'+(pages[s.page]||'未知')+(s.busy?' · 正在处理指令':''):'设备界面尚未就绪';
   $('mediaState').textContent=s.view_count?`${s.view_index+1} / ${s.view_count} · ${s.view_name} · ${s.view_detail}`:'当前页面没有选中的媒体';
   $('displayState').textContent=`自动旋转：${s.auto_rotate?'开':'关'} · 主题：${s.accent_cyan?'冷色':'暖色'} · 图库：${s.gallery_zoom?'放大':'适应'} · 相机：${s.camera_flags&1?'镜像 ':''}${s.camera_flags&2?'上下翻转 ':''}${s.camera_flags&4?'旋转90° ':''}${s.camera_flags&8?'填充':'适应'}${s.camera_flags&16?' · 回看中':''}`;

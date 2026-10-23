@@ -30,7 +30,7 @@ typedef int esp_err_t;
 static void plan_monitor_secure_zero(void *p,size_t n){volatile unsigned char *s=p;while(n--)*s++=0;}
 '''
 UI = r'''
-typedef enum {PAGE_MENU,PAGE_HOME,PAGE_GALLERY,PAGE_AUDIO,PAGE_SETTINGS,PAGE_CAMERA,PAGE_WIFI,PAGE_PLANS,PAGE_USAGE,PAGE_VIDEO,PAGE_MODULES} ui_page_t;
+typedef enum {PAGE_MENU,PAGE_HOME,PAGE_GALLERY,PAGE_AUDIO,PAGE_SETTINGS,PAGE_CAMERA,PAGE_WIFI,PAGE_PLANS,PAGE_USAGE,PAGE_VIDEO,PAGE_MODULES,PAGE_WEATHER} ui_page_t;
 #define SETTINGS_MODULE_SETTING 1u
 #define SETTINGS_MODULE_GALLERY 2u
 #define SETTINGS_MODULE_VIDEO 4u
@@ -94,6 +94,7 @@ int main(void){
  ui_active_modules=0;execute(DEVICE_GALLERY,0,ESP_ERR_INVALID_STATE);assert(ui_page==PAGE_MENU);
  execute(DEVICE_MODULES,0,0);assert(ui_page==PAGE_MODULES);ui_active_modules=63;
  execute(DEVICE_GALLERY_NEXT,0,ESP_ERR_INVALID_STATE);assert(!steps);
+ execute(DEVICE_WEATHER,0,0);assert(ui_page==PAGE_WEATHER);
  execute(DEVICE_GALLERY,0,0);assert(ui_page==PAGE_GALLERY);
  execute(DEVICE_GALLERY_NEXT,0,0);assert(steps==1);
  execute(DEVICE_GALLERY_ZOOM,1,0);assert(ui_gallery_zoom);

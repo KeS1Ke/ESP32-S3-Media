@@ -1,4 +1,5 @@
 #include "board.h"
+#include "weather.h"
 #include "ai_control.h"
 #include "esp_log.h"
 #include "resource_guard.h"
@@ -56,5 +57,7 @@ void app_main(void)
     if (voice_control_init() != ESP_OK) ESP_LOGW(TAG, "voice control unavailable");
     if (ai_control_init() != ESP_OK) ESP_LOGW(TAG, "AI control unavailable");
     if (remote_control_init() != ESP_OK) ESP_LOGW(TAG, "phone control unavailable");
+    if (SETTINGS_MODULE_ON(settings.modules, SETTINGS_MODULE_SETTING) && weather_init() != ESP_OK)
+        ESP_LOGW(TAG, "weather unavailable");
     ui_start(settings.modules);
 }

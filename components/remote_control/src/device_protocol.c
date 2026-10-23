@@ -4,7 +4,7 @@
 remote_device_action_t remote_device_parse(const char *name, int value)
 {
     static const struct {const char *name; remote_device_action_t action; int max;} actions[] = {
-        {"menu",DEVICE_MENU,0},{"setting",DEVICE_SETTING,0},{"gallery",DEVICE_GALLERY,0},
+        {"weather",DEVICE_WEATHER,0},{"menu",DEVICE_MENU,0},{"setting",DEVICE_SETTING,0},{"gallery",DEVICE_GALLERY,0},
         {"video",DEVICE_VIDEO,0},{"audio",DEVICE_AUDIO,0},{"camera",DEVICE_CAMERA,0},
         {"wifi",DEVICE_WIFI,0},{"plans",DEVICE_PLANS,0},{"usage",DEVICE_USAGE,0},
         {"modules",DEVICE_MODULES,0},{"back",DEVICE_BACK,0},

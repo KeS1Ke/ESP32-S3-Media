@@ -130,7 +130,7 @@ static void keys_short(board_key_t key)
     }
 
     if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_HOME || ui_page == PAGE_MODULES) {
+    if (ui_page == PAGE_HOME || ui_page == PAGE_MODULES || ui_page == PAGE_WEATHER) {
         if (key == BOARD_KEY_K0) keys_go_back();
         return;
     }

@@ -8,7 +8,7 @@ source = r'''
 #include <stdbool.h>
 #include <stdio.h>
 enum {PAGE_MENU,PAGE_HOME,PAGE_GALLERY,PAGE_AUDIO,PAGE_SETTINGS,PAGE_CAMERA,
-      PAGE_WIFI,PAGE_PLANS,PAGE_USAGE};
+      PAGE_WIFI,PAGE_PLANS,PAGE_USAGE,PAGE_WEATHER};
 static int ui_page=PAGE_MENU;
 static bool ui_rebuild_requested, editor;
 static bool ui_wifi_back(void){if(!editor)return false;editor=false;return true;}
@@ -20,6 +20,7 @@ int main(void){
  ui_page=PAGE_WIFI;editor=true;ui_go_back();assert(ui_page==PAGE_WIFI&&!editor&&!ui_rebuild_requested);
  ui_go_back();assert(ui_page==PAGE_HOME&&ui_rebuild_requested);
  ui_go_back();assert(ui_page==PAGE_MENU);
+ ui_page=PAGE_WEATHER;ui_go_back();assert(ui_page==PAGE_HOME);
  ui_page=PAGE_USAGE;ui_go_back();assert(ui_page==PAGE_PLANS);
  ui_go_back();assert(ui_page==PAGE_MENU);
  const int pages[]={PAGE_GALLERY,PAGE_AUDIO,PAGE_CAMERA,PAGE_HOME,PAGE_SETTINGS};

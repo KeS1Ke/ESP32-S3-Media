@@ -20,9 +20,11 @@ typedef enum {
     PAGE_PLANS = 7,
     PAGE_USAGE = 8,
     PAGE_VIDEO = 9,
-    PAGE_MODULES = 10
+    PAGE_MODULES = 10,
+    PAGE_WEATHER = 11
 } ui_page_t;
 
+void ui_create_weather(void);
 void ui_go_back(void);
 bool ui_wifi_back(void);
 

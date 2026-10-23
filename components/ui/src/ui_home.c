@@ -160,6 +160,11 @@ static void remote_scan_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
+static void weather_event(lv_event_t *event)
+{
+    (void)event; ui_page=PAGE_WEATHER; ui_rebuild_requested=true;
+}
+
 void ui_create_home(void)
 {
     if (ui_home_timer) {
@@ -275,6 +280,11 @@ void ui_create_home(void)
     lv_obj_t *wifi = ui_button(body, "Wi-Fi >", content_w, 40);
     lv_obj_set_pos(wifi, margin, y);
     lv_obj_add_event_cb(wifi, wifi_event, LV_EVENT_CLICKED, NULL);
+    y += 44;
+
+    lv_obj_t *weather = ui_button(body, "Weather >", content_w, 40);
+    lv_obj_set_pos(weather, margin, y);
+    lv_obj_add_event_cb(weather, weather_event, LV_EVENT_CLICKED, NULL);
     y += 44;
 
     lv_obj_t *voice_title = ui_label(body, "Voice control", 14, UI_TEXT);

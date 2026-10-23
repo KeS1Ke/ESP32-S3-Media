@@ -1,6 +1,7 @@
 #include "remote_control.h"
 #include "board.h"
 #include "ai_control.h"
+#include "weather.h"
 #include "remote_protocol.h"
 #include "remote_device.h"
 #include "wifi.h"
@@ -564,6 +565,71 @@ static esp_err_t plan_list(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t weather_get(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    weather_status_t s; weather_snapshot(&s);
+    cJSON *root=cJSON_CreateObject(); bool ok=root!=NULL;
+#define STR(obj,key,value) do { if(ok) ok=cJSON_AddStringToObject(obj,key,value)!=NULL; } while(0)
+#define NUM(key,value) do { if(ok) ok=cJSON_AddNumberToObject(root,key,value)!=NULL; } while(0)
+#define BOOL(key,value) do { if(ok) ok=cJSON_AddBoolToObject(root,key,value)!=NULL; } while(0)
+    BOOL("configured",s.configured); BOOL("busy",s.busy); BOOL("has_data",s.has_data); BOOL("stale",s.stale);
+    NUM("error",s.error); NUM("api_code",s.api_code); NUM("http_status",s.http_status);
+    NUM("sequence",s.sequence); NUM("age_seconds",s.age_seconds); STR(root,"adcode",s.adcode);
+    STR(root,"city",s.data.city); STR(root,"province",s.data.province); STR(root,"reporttime",s.data.reporttime);
+    STR(root,"forecast_time",s.data.forecast_time); STR(root,"weather",s.data.weather);
+    STR(root,"temperature",s.data.temperature); STR(root,"humidity",s.data.humidity);
+    STR(root,"winddirection",s.data.winddirection); STR(root,"windpower",s.data.windpower);
+    cJSON *days=ok?cJSON_AddArrayToObject(root,"days"):NULL; ok=ok && days;
+    for (int i=0;ok && i<s.data.day_count;++i) {
+        const weather_day_t *d=&s.data.days[i]; cJSON *item=cJSON_CreateObject();
+        if (!item || !cJSON_AddItemToArray(days,item)) { cJSON_Delete(item);ok=false;break; }
+        STR(item,"date",d->date); STR(item,"week",d->week);
+        STR(item,"dayweather",d->dayweather); STR(item,"nightweather",d->nightweather);
+        STR(item,"daytemp",d->daytemp); STR(item,"nighttemp",d->nighttemp);
+        STR(item,"daywind",d->daywind); STR(item,"nightwind",d->nightwind);
+        STR(item,"daypower",d->daypower); STR(item,"nightpower",d->nightpower);
+    }
+#undef STR
+#undef NUM
+#undef BOOL
+    char *body=ok?cJSON_PrintUnformatted(root):NULL; cJSON_Delete(root);
+    if (!body) return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");
+    esp_err_t err=paired_request(req)?reply(req,"200 OK",body):reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    free(body); return err;
+}
+static esp_err_t weather_post(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    char body[256]; esp_err_t read=body_read(req,body,sizeof(body));
+    if (read!=ESP_OK) {
+        plan_monitor_secure_zero(body,sizeof(body));
+        return reply(req,"400 Bad Request","{\"error\":\"invalid_body\"}");
+    }
+    cJSON *json=strlen(body)==req->content_len && !strstr(body,"\\u0000")?cJSON_ParseWithOpts(body,NULL,true):NULL;
+    cJSON *action=cJSON_GetObjectItemCaseSensitive(json,"action");
+    cJSON *key=cJSON_GetObjectItemCaseSensitive(json,"key");
+    cJSON *city=cJSON_GetObjectItemCaseSensitive(json,"adcode");
+    esp_err_t err=ESP_ERR_INVALID_ARG;
+    xSemaphoreTake(lock,portMAX_DELAY); bool paired=authorized(req);
+    if (paired && cJSON_IsString(action)) {
+        if (!strcmp(action->valuestring,"configure") && cJSON_IsString(key) && cJSON_IsString(city))
+            err=weather_configure(key->valuestring,city->valuestring);
+        else if (!strcmp(action->valuestring,"refresh")) err=weather_refresh();
+        else if (!strcmp(action->valuestring,"clear") && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"confirm"))) err=weather_clear();
+    }
+    xSemaphoreGive(lock);
+    if (cJSON_IsString(key)) plan_monitor_secure_zero(key->valuestring,strlen(key->valuestring));
+    cJSON_Delete(json); plan_monitor_secure_zero(body,sizeof(body));
+    if (!paired) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    if (err==ESP_ERR_TIMEOUT) return reply(req,"429 Too Many Requests","{\"error\":\"weather_cooldown\"}");
+    if (err==ESP_ERR_INVALID_ARG) return reply(req,"400 Bad Request","{\"error\":\"invalid_weather_config\"}");
+    if (err!=ESP_OK) return reply(req,"409 Conflict","{\"error\":\"weather_unavailable\"}");
+    return reply(req,"202 Accepted","{\"accepted\":true}");
+}
+
 static esp_err_t device_snapshot(httpd_req_t *req)
 {
     if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
@@ -721,7 +787,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 15;
+    cfg.max_uri_handlers = 17;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -732,6 +798,8 @@ static esp_err_t start_server(void)
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = root},
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
+        {.uri = "/api/weather", .method = HTTP_GET, .handler = weather_get},
+        {.uri = "/api/weather", .method = HTTP_POST, .handler = weather_post},
         {.uri = "/api/ai", .method = HTTP_GET, .handler = ai_snapshot},
         {.uri = "/api/ai", .method = HTTP_POST, .handler = ai_command},
         {.uri = "/api/privacy", .method = HTTP_POST, .handler = privacy},

@@ -256,6 +256,16 @@ const response=(status,data)=>responses.push({status,data});
  response(200,{...ai,busy:true,phase:1});await evaluate('loadAI()');
  response(202,{accepted:true});get('disconnect').events.click();assert.equal(JSON.parse(requests.at(-1).options.body).action,'cancel');
  assert.equal(get('aiTranscript').textContent,'');assert.equal(get('aiReply').textContent,'');
+ // Weather configuration never echoes a key; renderer uses textContent for provider strings.
+ evaluate("saveToken('weather-session');pairedView()");
+ const weather={configured:true,busy:false,has_data:true,stale:false,error:0,api_code:10000,http_status:200,adcode:'110101',province:'北京',city:'东城区',weather:'晴',temperature:'-2',humidity:'45',winddirection:'北',windpower:'≤3',reporttime:'2026-10-23 10:00:00',forecast_time:'2026-10-23 08:00:00',days:[{date:'2026-10-23',week:'5',dayweather:'<script>bad</script>',nightweather:'雨',daytemp:'12',nighttemp:'2',daywind:'北',nightwind:'南',daypower:'3',nightpower:'3'}]};
+ response(200,weather);await evaluate('loadWeather()');assert.equal(get('weatherCity').value,'110101');assert.match(get('weatherCurrent').textContent,/-2℃/);assert.match(get('weatherDays').textContent,/<script>/);
+ get('weatherCity').value='310101';get('weatherCity').events.input();response(200,weather);await evaluate('loadWeather()');assert.equal(get('weatherCity').value,'310101');
+ get('weatherKey').value='0123456789abcdef0123456789abcdef';response(202,{accepted:true});response(200,{...weather,has_data:false,adcode:'310101'});
+ await get('weatherForm').events.submit({preventDefault(){}});assert.equal(get('weatherKey').value,'');assert.equal(JSON.parse(requests.at(-2).options.body).adcode,'310101');assert.equal(get('weatherCurrent').textContent,'');
+ response(429,{error:'weather_cooldown'});response(200,weather);await evaluate("weatherAction('refresh')");assert.match(get('weatherStatus').textContent,/60/);
+ response(200,{...weather,stale:true,error:-1,api_code:10003});await evaluate('loadWeather()');assert.match(get('weatherStatus').textContent,/10003/);assert.match(get('weatherStatus').textContent,/上次数据/);
+ let resolveWeather;responses.push(()=>new Promise(resolve=>{resolveWeather=resolve}));const oldWeather=evaluate('loadWeather()');evaluate("saveToken('');pairedView()");resolveWeather({ok:true,status:200,json:async()=>weather});await oldWeather;assert.equal(get('weatherCurrent').textContent,'');assert.equal(get('weatherCity').value,'');
  assert.equal(responses.length,0);
  console.log('PASS web behavior: pairing, authenticated commands, actual status, errors, disconnect/recovery, stale responses, RGB565 preview, chunked upload and cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1});
