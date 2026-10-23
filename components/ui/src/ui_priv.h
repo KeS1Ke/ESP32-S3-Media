@@ -20,9 +20,11 @@ typedef enum {
     PAGE_PLANS = 7,
     PAGE_USAGE = 8,
     PAGE_VIDEO = 9,
-    PAGE_MODULES = 10
+    PAGE_MODULES = 10,
+    PAGE_WEATHER = 11
 } ui_page_t;
 
+void ui_create_weather(void);
 void ui_go_back(void);
 bool ui_wifi_back(void);
 
@@ -200,3 +202,6 @@ extern const uint8_t _binary_icon_plans_rgb565a8_start[];
 extern const uint8_t _binary_icon_plans_rgb565a8_end[];
 
 void ui_camera_release_resources(void);
+
+void ui_remote_tick(void);
+unsigned ui_camera_remote_flags(void);

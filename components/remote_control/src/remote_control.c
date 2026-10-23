@@ -1,5 +1,11 @@
 #include "remote_control.h"
+#include "board.h"
+#include "ai_control.h"
+#include "weather.h"
 #include "remote_protocol.h"
+#include "remote_device.h"
+#include "wifi.h"
+#include <math.h>
 #include "resource_guard.h"
 #include "media.h"
 #include "voice_control.h"
@@ -27,6 +33,22 @@ static uint32_t generation;
 static char token[33];
 static unsigned bad_pins;
 static int64_t locked_until;
+/* Volatile lease: never persisted, never renewed by unrelated HTTP traffic. */
+static int64_t privacy_until;
+static bool privacy_dark, privacy_uncertain;
+
+/* Caller holds lock. Retry a failed restore on every worker tick. */
+static esp_err_t privacy_update(void)
+{
+    bool dark = status.enabled && status.running && status.paired &&
+                privacy_until > esp_timer_get_time();
+    if (!dark) privacy_until = 0;
+    if (dark == privacy_dark && !privacy_uncertain) return ESP_OK;
+    esp_err_t err = board_lcd_backlight(!dark);
+    privacy_uncertain = err != ESP_OK;
+    if (err == ESP_OK) privacy_dark = dark;
+    return err;
+}
 static httpd_handle_t server;
 extern const char remote_html_start[] asm("_binary_remote_html_start");
 extern const char remote_html_end[] asm("_binary_remote_html_end");
@@ -139,6 +161,36 @@ static esp_err_t pair(httpd_req_t *req)
     return reply(req, code, error);
 }
 
+/* Only this authenticated endpoint may request or renew screen privacy. */
+static esp_err_t privacy(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool ok = authorized(req);
+    xSemaphoreGive(lock);
+    if (!ok) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    char body[16];
+    if (body_read(req, body, sizeof(body)) != ESP_OK ||
+        (strcmp(body, "on") && strcmp(body, "off") && strcmp(body, "heartbeat")) ||
+        strlen(body) != req->content_len)
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_body\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (!authorized(req)) {
+        xSemaphoreGive(lock);
+        return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    }
+    int64_t now = esp_timer_get_time();
+    if (!strcmp(body, "on") || (!strcmp(body, "heartbeat") && privacy_until > now))
+        privacy_until = now + 15000000;
+    else privacy_until = 0;
+    esp_err_t err = privacy_update();
+    bool dark = privacy_dark;
+    if (err != ESP_OK) privacy_until = 0; /* Never black out later after a failed request. */
+    xSemaphoreGive(lock);
+    if (err != ESP_OK) return reply(req, "503 Service Unavailable", "{\"error\":\"backlight_failed\"}");
+    return reply(req, "200 OK", dark ? "{\"privacy\":true}" : "{\"privacy\":false}");
+}
+
 static esp_err_t snapshot(httpd_req_t *req)
 {
     if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
@@ -194,6 +246,8 @@ static esp_err_t command(httpd_req_t *req)
     case REMOTE_VOICE_ON: accepted = voice_control_enable(true) == ESP_OK; break;
     case REMOTE_VOICE_OFF: accepted = voice_control_enable(false) == ESP_OK; break;
     case REMOTE_CAPTURE: accepted = media_camera_capture() == ESP_OK; break;
+    case REMOTE_CAMERA_ON: accepted = media_camera_remote(true) == ESP_OK; break;
+    case REMOTE_CAMERA_OFF: accepted = media_camera_remote(false) == ESP_OK; break;
     case REMOTE_INVALID: break;
     }
     xSemaphoreGive(lock);
@@ -221,6 +275,81 @@ static bool paired_request(httpd_req_t *req)
     return ok;
 }
 
+static esp_err_t ai_snapshot(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    ai_config_t *config=calloc(1,sizeof(*config));
+    ai_status_t *state=calloc(1,sizeof(*state));
+    if (!config || !state) {free(config);free(state);return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");}
+    ai_control_snapshot(state,config);
+    cJSON *json=cJSON_CreateObject();
+    bool ok=json && cJSON_AddBoolToObject(json,"busy",state->busy) &&
+        cJSON_AddBoolToObject(json,"has_key",state->has_key) && cJSON_AddBoolToObject(json,"has_asr_key",state->has_asr_key) &&
+        cJSON_AddNumberToObject(json,"phase",state->phase) && cJSON_AddNumberToObject(json,"sequence",state->sequence) &&
+        cJSON_AddNumberToObject(json,"error",state->error) && cJSON_AddNumberToObject(json,"http_status",state->http_status) &&
+        cJSON_AddStringToObject(json,"transcript",state->transcript) && cJSON_AddStringToObject(json,"reply",state->reply) &&
+        cJSON_AddStringToObject(json,"endpoint",config->endpoint) && cJSON_AddStringToObject(json,"model",config->model) &&
+        cJSON_AddStringToObject(json,"asr_endpoint",config->asr_endpoint) && cJSON_AddStringToObject(json,"asr_model",config->asr_model);
+    char *body=ok ? cJSON_PrintUnformatted(json) : NULL;cJSON_Delete(json);
+    plan_monitor_secure_zero(config,sizeof(*config));free(config);free(state);
+    if (!body) return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");
+    esp_err_t err=paired_request(req) ? reply(req,"200 OK",body) : reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    plan_monitor_secure_zero(body,strlen(body));free(body);return err;
+}
+static bool ai_config_field(cJSON *json,const char *name,char *out,size_t size)
+{
+    cJSON *value=cJSON_GetObjectItemCaseSensitive(json,name);
+    if (!cJSON_IsString(value) || strlen(value->valuestring)>=size) return false;
+    strcpy(out,value->valuestring);return true;
+}
+static esp_err_t ai_command(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    char *body=calloc(1,3072);
+    ai_config_t *config=calloc(1,sizeof(*config));
+    if (!body || !config) {free(body);free(config);return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");}
+    esp_err_t err=body_read(req,body,3072);
+    cJSON *json=err==ESP_OK && strlen(body)==req->content_len && !strstr(body,"\\u0000") ? cJSON_ParseWithOpts(body,NULL,true) : NULL;
+    cJSON *action=cJSON_GetObjectItemCaseSensitive(json,"action");
+    cJSON *text=cJSON_GetObjectItemCaseSensitive(json,"text");
+    bool valid=cJSON_IsObject(json) && cJSON_IsString(action);
+    if (valid && !strcmp(action->valuestring,"configure")) {
+        valid=ai_config_field(json,"endpoint",config->endpoint,sizeof(config->endpoint)) &&
+            ai_config_field(json,"model",config->model,sizeof(config->model)) &&
+            ai_config_field(json,"key",config->key,sizeof(config->key)) &&
+            ai_config_field(json,"asr_endpoint",config->asr_endpoint,sizeof(config->asr_endpoint)) &&
+            ai_config_field(json,"asr_model",config->asr_model,sizeof(config->asr_model)) &&
+            ai_config_field(json,"asr_key",config->asr_key,sizeof(config->asr_key));
+    }
+    bool paired=false;
+    if (valid) {
+        xSemaphoreTake(lock,portMAX_DELAY);paired=authorized(req);
+        err=ESP_ERR_INVALID_ARG;
+        if (paired) {
+            const char *a=action->valuestring;
+            if (!strcmp(a,"configure")) err=ai_control_configure(config);
+            else if (!strcmp(a,"record")) err=ai_control_submit(NULL);
+            else if (!strcmp(a,"text") && cJSON_IsString(text)) err=ai_control_submit(text->valuestring);
+            else if (!strcmp(a,"stop")) {ai_control_stop_recording();err=ESP_OK;}
+            else if (!strcmp(a,"cancel")) {ai_control_cancel();err=ESP_OK;}
+            else if (!strcmp(a,"clear") && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"confirm"))) err=ai_control_clear();
+        }
+        xSemaphoreGive(lock);
+    } else err=ESP_ERR_INVALID_ARG;
+    /* cJSON duplicates strings: wipe credentials in both copies. */
+    for(cJSON *field=json ? json->child : NULL;field;field=field->next)
+        if(cJSON_IsString(field)) plan_monitor_secure_zero(field->valuestring,strlen(field->valuestring));
+    cJSON_Delete(json);plan_monitor_secure_zero(body,3072);free(body);
+    plan_monitor_secure_zero(config,sizeof(*config));free(config);
+    if (valid && !paired) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    if (err==ESP_ERR_INVALID_ARG || err==ESP_ERR_INVALID_SIZE) return reply(req,"400 Bad Request","{\"error\":\"invalid_ai_request\"}");
+    if (err==ESP_ERR_INVALID_STATE) return reply(req,"409 Conflict","{\"error\":\"ai_busy_or_not_configured\"}");
+    if (err!=ESP_OK) return reply(req,"503 Service Unavailable","{\"error\":\"ai_unavailable\"}");
+    return reply(req,"202 Accepted","{\"accepted\":true}");
+}
+
 /* HTTP task owns upload state; worker cleans it only after httpd_stop joins. */
 #define UPLOAD_LIMIT (128U * 1024U * 1024U)
 #define UPLOAD_CHUNK (32U * 1024U)
@@ -239,7 +368,12 @@ static void upload_clear(void)
 static esp_err_t camera_preview(httpd_req_t *req)
 {
     if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
-    if (!paired_request(req)) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool paired = authorized(req);
+    bool active = paired && media_camera_remote_refresh();
+    xSemaphoreGive(lock);
+    if (!paired) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    if (!active) return reply(req, "410 Gone", "{\"error\":\"camera_inactive\"}");
     camera_still_t still = {0};
     if (camera_capture_still(&still, 0) != ESP_OK)
         return reply(req, "409 Conflict", "{\"error\":\"camera_not_ready\"}");
@@ -431,6 +565,169 @@ static esp_err_t plan_list(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t weather_get(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    weather_status_t s; weather_snapshot(&s);
+    cJSON *root=cJSON_CreateObject(); bool ok=root!=NULL;
+#define STR(obj,key,value) do { if(ok) ok=cJSON_AddStringToObject(obj,key,value)!=NULL; } while(0)
+#define NUM(key,value) do { if(ok) ok=cJSON_AddNumberToObject(root,key,value)!=NULL; } while(0)
+#define BOOL(key,value) do { if(ok) ok=cJSON_AddBoolToObject(root,key,value)!=NULL; } while(0)
+    BOOL("configured",s.configured); BOOL("busy",s.busy); BOOL("has_data",s.has_data); BOOL("stale",s.stale);
+    NUM("error",s.error); NUM("api_code",s.api_code); NUM("http_status",s.http_status);
+    NUM("sequence",s.sequence); NUM("age_seconds",s.age_seconds); STR(root,"adcode",s.adcode);
+    STR(root,"city",s.data.city); STR(root,"province",s.data.province); STR(root,"reporttime",s.data.reporttime);
+    STR(root,"forecast_time",s.data.forecast_time); STR(root,"weather",s.data.weather);
+    STR(root,"temperature",s.data.temperature); STR(root,"humidity",s.data.humidity);
+    STR(root,"winddirection",s.data.winddirection); STR(root,"windpower",s.data.windpower);
+    cJSON *days=ok?cJSON_AddArrayToObject(root,"days"):NULL; ok=ok && days;
+    for (int i=0;ok && i<s.data.day_count;++i) {
+        const weather_day_t *d=&s.data.days[i]; cJSON *item=cJSON_CreateObject();
+        if (!item || !cJSON_AddItemToArray(days,item)) { cJSON_Delete(item);ok=false;break; }
+        STR(item,"date",d->date); STR(item,"week",d->week);
+        STR(item,"dayweather",d->dayweather); STR(item,"nightweather",d->nightweather);
+        STR(item,"daytemp",d->daytemp); STR(item,"nighttemp",d->nighttemp);
+        STR(item,"daywind",d->daywind); STR(item,"nightwind",d->nightwind);
+        STR(item,"daypower",d->daypower); STR(item,"nightpower",d->nightpower);
+    }
+#undef STR
+#undef NUM
+#undef BOOL
+    char *body=ok?cJSON_PrintUnformatted(root):NULL; cJSON_Delete(root);
+    if (!body) return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");
+    esp_err_t err=paired_request(req)?reply(req,"200 OK",body):reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    free(body); return err;
+}
+static esp_err_t weather_post(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    char body[256]; esp_err_t read=body_read(req,body,sizeof(body));
+    if (read!=ESP_OK) {
+        plan_monitor_secure_zero(body,sizeof(body));
+        return reply(req,"400 Bad Request","{\"error\":\"invalid_body\"}");
+    }
+    cJSON *json=strlen(body)==req->content_len && !strstr(body,"\\u0000")?cJSON_ParseWithOpts(body,NULL,true):NULL;
+    cJSON *action=cJSON_GetObjectItemCaseSensitive(json,"action");
+    cJSON *key=cJSON_GetObjectItemCaseSensitive(json,"key");
+    cJSON *city=cJSON_GetObjectItemCaseSensitive(json,"adcode");
+    esp_err_t err=ESP_ERR_INVALID_ARG;
+    xSemaphoreTake(lock,portMAX_DELAY); bool paired=authorized(req);
+    if (paired && cJSON_IsString(action)) {
+        if (!strcmp(action->valuestring,"configure") && cJSON_IsString(key) && cJSON_IsString(city))
+            err=weather_configure(key->valuestring,city->valuestring);
+        else if (!strcmp(action->valuestring,"refresh")) err=weather_refresh();
+        else if (!strcmp(action->valuestring,"clear") && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"confirm"))) err=weather_clear();
+    }
+    xSemaphoreGive(lock);
+    if (cJSON_IsString(key)) plan_monitor_secure_zero(key->valuestring,strlen(key->valuestring));
+    cJSON_Delete(json); plan_monitor_secure_zero(body,sizeof(body));
+    if (!paired) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    if (err==ESP_ERR_TIMEOUT) return reply(req,"429 Too Many Requests","{\"error\":\"weather_cooldown\"}");
+    if (err==ESP_ERR_INVALID_ARG) return reply(req,"400 Bad Request","{\"error\":\"invalid_weather_config\"}");
+    if (err!=ESP_OK) return reply(req,"409 Conflict","{\"error\":\"weather_unavailable\"}");
+    return reply(req,"202 Accepted","{\"accepted\":true}");
+}
+
+static esp_err_t device_snapshot(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    remote_device_state_t state;remote_device_snapshot(&state);
+    wifi_status_t wifi;wifi_get_status(&wifi);
+    uint32_t wifi_seq=0,scan_seq=0;wifi_command_t wifi_command=WIFI_CMD_SCAN;
+    esp_err_t wifi_error=ESP_OK,scan_error=ESP_OK;bool scanning=false;
+    wifi_request_status(&wifi_seq,&wifi_command,&wifi_error);
+    wifi_scan_status(&scan_seq,&scanning,&scan_error);
+    cJSON *json=cJSON_CreateObject();bool ok=json!=NULL;
+#define NUM(key,value) do { if(ok) ok=cJSON_AddNumberToObject(json,key,value)!=NULL; } while(0)
+#define BOOL(key,value) do { if(ok) ok=cJSON_AddBoolToObject(json,key,value)!=NULL; } while(0)
+#define STR(key,value) do { if(ok) ok=cJSON_AddStringToObject(json,key,value)!=NULL; } while(0)
+    BOOL("ready",state.ready);BOOL("busy",state.busy);NUM("sequence",state.sequence);NUM("error",state.error);
+    NUM("page",state.page);NUM("modules",state.modules);NUM("active_modules",state.active_modules);
+    BOOL("auto_rotate",state.auto_rotate);BOOL("accent_cyan",state.accent_cyan);BOOL("gallery_zoom",state.gallery_zoom);
+    NUM("camera_flags",state.camera_flags);NUM("view_index",state.view_index);NUM("view_count",state.view_count);
+    NUM("view_frame",state.view_frame);NUM("view_progress",state.view_progress);
+    BOOL("video_playing",state.video_playing);BOOL("video_paused",state.video_paused);
+    STR("view_name",state.view_name);STR("view_detail",state.view_detail);STR("delete_target",state.delete_target);
+    NUM("wifi_state",wifi.state);STR("wifi_ssid",wifi.ssid);NUM("wifi_rssi",wifi.rssi);NUM("wifi_error",wifi.error);
+    NUM("wifi_sequence",wifi_seq);NUM("wifi_command",wifi_command);NUM("wifi_command_error",wifi_error);
+    BOOL("wifi_scanning",scanning);NUM("scan_sequence",scan_seq);NUM("scan_error",scan_error);
+    plan_monitor_info_t plan;plan_monitor_info(&plan);
+    BOOL("usage_available",plan.has_snapshot);BOOL("usage_busy",plan.busy);NUM("usage_result",plan.result);
+    NUM("rolling",plan.snapshot.rolling.status==USAGE_WIN_UNKNOWN ? -1 : plan.snapshot.rolling.percent);
+    NUM("weekly",plan.snapshot.weekly.status==USAGE_WIN_UNKNOWN ? -1 : plan.snapshot.weekly.percent);
+    NUM("monthly",plan.snapshot.monthly.status==USAGE_WIN_UNKNOWN ? -1 : plan.snapshot.monthly.percent);
+#undef NUM
+#undef BOOL
+#undef STR
+    cJSON *list=ok ? cJSON_AddArrayToObject(json,"networks") : NULL;
+    ok=ok && list;
+    wifi_ap_t aps[24];int count=wifi_scan_results(aps,24);
+    for (int i=0;ok && i<count;++i) {
+        cJSON *item=cJSON_CreateObject();
+        if (!item) {ok=false;break;}
+        if (!cJSON_AddItemToArray(list,item)) {cJSON_Delete(item);ok=false;break;}
+        ok=cJSON_AddStringToObject(item,"ssid",aps[i].ssid) &&
+           cJSON_AddNumberToObject(item,"rssi",aps[i].rssi) && cJSON_AddBoolToObject(item,"secure",aps[i].secure);
+    }
+    char *body=ok ? cJSON_PrintUnformatted(json) : NULL;cJSON_Delete(json);
+    if (!body) return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");
+    esp_err_t result=paired_request(req) ? reply(req,"200 OK",body) : reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    free(body);return result;
+}
+
+static esp_err_t device_command(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    char body[1024];
+    esp_err_t read=body_read(req,body,sizeof(body));
+    if (read!=ESP_OK) {
+        plan_monitor_secure_zero(body,sizeof(body));
+        return reply(req,read==ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request","{\"error\":\"invalid_body\"}");
+    }
+    /* Reject embedded NUL and trailing JSON before interpreting credentials. */
+    const char *end=NULL;
+    cJSON *json=strlen(body)==req->content_len && !strstr(body,"\\u0000") ? cJSON_ParseWithOpts(body,&end,true) : NULL;
+    cJSON *action=cJSON_GetObjectItemCaseSensitive(json,"action");
+    cJSON *value=cJSON_GetObjectItemCaseSensitive(json,"value");
+    bool valid=cJSON_IsObject(json) && cJSON_IsString(action) &&
+        (!value || (cJSON_IsNumber(value) && isfinite(value->valuedouble) &&
+                    value->valuedouble>=0 && value->valuedouble<=63 && value->valuedouble==(int)value->valuedouble));
+    remote_device_request_t command={0};
+    command.value=value && cJSON_IsNumber(value) ? value->valueint : 0;
+    command.action=valid ? remote_device_parse(action->valuestring,command.value) : DEVICE_NONE;
+    valid=valid && command.action!=DEVICE_NONE;
+    bool disruptive=command.action==DEVICE_RESTART || command.action==DEVICE_WIFI_CONNECT ||
+        command.action==DEVICE_WIFI_OFF || command.action==DEVICE_WIFI_FORGET ||
+        command.action==DEVICE_REMOTE_OFF || command.action==DEVICE_GALLERY_DELETE || command.action==DEVICE_MODULE_MASK;
+    if (disruptive && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"confirm"))) valid=false;
+    if (command.action==DEVICE_WIFI_CONNECT) {
+        cJSON *ssid=cJSON_GetObjectItemCaseSensitive(json,"ssid"),*pass=cJSON_GetObjectItemCaseSensitive(json,"password");
+        if (!cJSON_IsString(ssid) || !cJSON_IsString(pass) || !ssid->valuestring[0] ||
+            strlen(ssid->valuestring)>=sizeof(command.ssid) || strlen(pass->valuestring)>=sizeof(command.password)) valid=false;
+        else {strcpy(command.ssid,ssid->valuestring);strcpy(command.password,pass->valuestring);}
+        if (cJSON_IsString(pass)) plan_monitor_secure_zero(pass->valuestring,strlen(pass->valuestring));
+    }
+    if (command.action==DEVICE_GALLERY_DELETE) {
+        cJSON *target=cJSON_GetObjectItemCaseSensitive(json,"target");
+        if (!cJSON_IsString(target) || !target->valuestring[0] || strlen(target->valuestring)>=sizeof(command.target)) valid=false;
+        else strcpy(command.target,target->valuestring);
+    }
+    cJSON_Delete(json);plan_monitor_secure_zero(body,sizeof(body));
+    if (!valid) {plan_monitor_secure_zero(&command,sizeof(command));return reply(req,"400 Bad Request","{\"error\":\"invalid_device_command\"}");}
+    uint32_t sequence=0;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    bool paired=authorized(req),accepted=paired && remote_device_submit(&command,&sequence);
+    xSemaphoreGive(lock);plan_monitor_secure_zero(&command,sizeof(command));
+    if (!paired) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    if (!accepted) return reply(req,"409 Conflict","{\"error\":\"device_busy\"}");
+    char response[64];snprintf(response,sizeof(response),"{\"accepted\":true,\"sequence\":%lu}",(unsigned long)sequence);
+    return reply(req,"202 Accepted",response);
+}
+
 static const remote_plan_t *find_plan_action(const char *uri, bool *clear)
 {
     for (size_t i = 0; i < sizeof(plans) / sizeof(plans[0]); ++i) {
@@ -490,7 +787,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 10;
+    cfg.max_uri_handlers = 17;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -501,7 +798,14 @@ static esp_err_t start_server(void)
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = root},
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
+        {.uri = "/api/weather", .method = HTTP_GET, .handler = weather_get},
+        {.uri = "/api/weather", .method = HTTP_POST, .handler = weather_post},
+        {.uri = "/api/ai", .method = HTTP_GET, .handler = ai_snapshot},
+        {.uri = "/api/ai", .method = HTTP_POST, .handler = ai_command},
+        {.uri = "/api/privacy", .method = HTTP_POST, .handler = privacy},
         {.uri = "/api/status", .method = HTTP_GET, .handler = snapshot},
+        {.uri = "/api/device", .method = HTTP_GET, .handler = device_snapshot},
+        {.uri = "/api/device", .method = HTTP_POST, .handler = device_command},
         {.uri = "/api/command", .method = HTTP_POST, .handler = command},
         {.uri = "/api/camera/frame", .method = HTTP_GET, .handler = camera_preview},
         {.uri = "/api/upload/start", .method = HTTP_POST, .handler = upload_start},
@@ -538,7 +842,7 @@ static void server_ready(uint32_t session, esp_err_t err, const char *new_token,
 static bool retire_if_idle(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool idle = !status.enabled && !server;
+    bool idle = !status.enabled && !server && !privacy_dark && !privacy_uncertain;
     if (idle) worker = NULL;
     xSemaphoreGive(lock);
     return idle;
@@ -550,6 +854,7 @@ static void remote_worker(void *arg)
     uint32_t active_generation = 0;
     for (;;) {
         xSemaphoreTake(lock, portMAX_DELAY);
+        (void)privacy_update();
         bool enabled = status.enabled;
         uint32_t session = generation;
         xSemaphoreGive(lock);
@@ -582,7 +887,7 @@ static void remote_worker(void *arg)
             vTaskDelete(NULL);
             return;
         }
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
     }
 }
 
@@ -602,6 +907,11 @@ esp_err_t remote_control_enable(bool enabled)
     if (enabled != status.enabled) {
         ++generation;
         status.enabled = enabled;
+        privacy_until = 0;
+        (void)privacy_update();
+        (void)media_camera_remote(false);
+        remote_device_cancel();
+        ai_control_cancel();
         /* `running` describes the current session's listener only. Clear it here:
            the PIN and token are wiped below, but the previous httpd was still up
            until the worker stops it, and that window must not look authorized. */

@@ -42,6 +42,8 @@ i2c_master_dev_handle_t board_aw9523(void);
 void board_i2c_lock(void);
 void board_i2c_unlock(void);
 esp_lcd_panel_handle_t board_lcd_panel(void);
+/* AW9523 P1_0 is active-low. Preserves camera, codec and touch rails. */
+esp_err_t board_lcd_backlight(bool enabled);
 
 void board_lcd_bind(lv_display_t *display);
 void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels);

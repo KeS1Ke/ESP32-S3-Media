@@ -1,5 +1,6 @@
 #include "ui_priv.h"
 #include "voice_control.h"
+#include "ai_control.h"
 #include "remote_control.h"
 
 #include <stdio.h>
@@ -10,13 +11,29 @@
 #include "esp_timer.h"
 
 static const char *TAG = "box3_menu";
+static lv_obj_t *ai_label;
 static lv_obj_t *voice_switch;
 static lv_obj_t *voice_label;
 static lv_obj_t *remote_switch;
 static lv_obj_t *remote_label;
 static lv_obj_t *remote_qr;
 static bool remote_scan_mode;
-static char remote_qr_address[48];
+static char remote_qr_address[72];
+
+/* Fragment stays in the browser; only the explicit pairing POST sends the PIN. */
+static bool remote_pairing_url(const remote_status_t *remote, char *out, size_t cap)
+{
+    if (!cap) return false;
+    out[0] = 0;
+    if (!remote->enabled || !remote->running || remote->paired ||
+        remote->error != ESP_OK || !remote->address[0] || strlen(remote->pin) != 6)
+        return false;
+    for (int i = 0; i < 6; ++i)
+        if (remote->pin[i] < '0' || remote->pin[i] > '9') return false;
+    int length = snprintf(out, cap, "%s/#pair=%s", remote->address, remote->pin);
+    if (length < 0 || (size_t)length >= cap) { out[0] = 0; return false; }
+    return true;
+}
 
 static void home_refresh(lv_timer_t *timer)
 {
@@ -25,6 +42,8 @@ static void home_refresh(lv_timer_t *timer)
     for (int i = 0; i < 3; ++i) {
         if (!ui_home_labels[i]) return;
     }
+    ai_status_t ai;ai_control_snapshot(&ai,NULL);
+    if (ai_label) ui_set_text(ai_label,ai_control_phase_text(ai.phase));
     voice_status_t voice;
     voice_control_status(&voice);
     const bool media_module = SETTINGS_MODULE_ON(ui_active_modules, SETTINGS_MODULES_MEDIA);
@@ -55,14 +74,14 @@ static void home_refresh(lv_timer_t *timer)
         else lv_obj_remove_state(remote_switch, LV_STATE_CHECKED);
     }
     if (remote_qr) {
-        const bool ready = remote.enabled && remote.running &&
-                           remote.error == ESP_OK && remote.address[0];
+        char payload[sizeof(remote_qr_address)];
+        const bool ready = remote_pairing_url(&remote, payload, sizeof(payload));
         if (!ready) {
             lv_obj_add_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
-            remote_qr_address[0] = 0;
-        } else if (strcmp(remote_qr_address, remote.address)) {
-            if (lv_qrcode_update(remote_qr, remote.address, strlen(remote.address)) == LV_RESULT_OK) {
-                snprintf(remote_qr_address, sizeof(remote_qr_address), "%s", remote.address);
+            memset(remote_qr_address, 0, sizeof(remote_qr_address));
+        } else if (strcmp(remote_qr_address, payload)) {
+            if (lv_qrcode_update(remote_qr, payload, strlen(payload)) == LV_RESULT_OK) {
+                snprintf(remote_qr_address, sizeof(remote_qr_address), "%s", payload);
                 lv_obj_remove_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(lv_obj_get_parent(remote_qr), LV_OBJ_FLAG_HIDDEN);
@@ -100,6 +119,14 @@ static void accent_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
+static void ai_event(lv_event_t *event)
+{
+    (void)event;
+    ai_status_t state;ai_control_snapshot(&state,NULL);
+    if (state.busy) ai_control_cancel();
+    else if (ai_control_submit(NULL)!=ESP_OK && ai_label) ui_set_text(ai_label,"Check Wi-Fi / keys on phone");
+}
+
 static void voice_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
@@ -133,12 +160,18 @@ static void remote_scan_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
+static void weather_event(lv_event_t *event)
+{
+    (void)event; ui_page=PAGE_WEATHER; ui_rebuild_requested=true;
+}
+
 void ui_create_home(void)
 {
     if (ui_home_timer) {
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
+    ai_label = NULL;
     voice_switch = NULL;
     voice_label = NULL;
     remote_switch = NULL;
@@ -249,6 +282,11 @@ void ui_create_home(void)
     lv_obj_add_event_cb(wifi, wifi_event, LV_EVENT_CLICKED, NULL);
     y += 44;
 
+    lv_obj_t *weather = ui_button(body, "Weather >", content_w, 40);
+    lv_obj_set_pos(weather, margin, y);
+    lv_obj_add_event_cb(weather, weather_event, LV_EVENT_CLICKED, NULL);
+    y += 44;
+
     lv_obj_t *voice_title = ui_label(body, "Voice control", 14, UI_TEXT);
     lv_obj_set_pos(voice_title, margin, y);
     voice_label = ui_label(body, "Mic off", 14, UI_TEXT_MUTED);
@@ -262,6 +300,15 @@ void ui_create_home(void)
         lv_obj_add_state(voice_switch, LV_STATE_DISABLED);
     lv_obj_add_event_cb(voice_switch, voice_event, LV_EVENT_VALUE_CHANGED, NULL);
     y += 44;
+
+    lv_obj_t *ai_button = ui_button(body, "AI music: talk / cancel", content_w, 36);
+    lv_obj_set_pos(ai_button, margin, y);
+    lv_obj_add_event_cb(ai_button, ai_event, LV_EVENT_CLICKED, NULL);
+    y += 40;
+    ai_label = ui_label(body, "Configure AI + ASR on phone", 14, UI_TEXT_MUTED);
+    lv_obj_set_pos(ai_label, margin, y);
+    lv_obj_set_width(ai_label, content_w);
+    y += 32;
 
     lv_obj_t *remote_title = ui_label(body, "Phone control", 14, UI_TEXT);
     lv_obj_set_pos(remote_title, margin, y + 4);
@@ -281,7 +328,7 @@ void ui_create_home(void)
     lv_obj_add_event_cb(scan, remote_scan_event, LV_EVENT_CLICKED, NULL);
     y += 38;
     if (remote_scan_mode) {
-        lv_obj_t *hint = ui_label(body, "Same Wi-Fi: scan, then enter code", 14, UI_TEXT_MUTED);
+        lv_obj_t *hint = ui_label(body, "Same Wi-Fi: scan to pair", 14, UI_TEXT_MUTED);
         lv_obj_set_width(hint, content_w);
         lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
         lv_obj_set_pos(hint, margin, y);

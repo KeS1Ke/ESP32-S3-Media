@@ -29,7 +29,8 @@ remote_command_t remote_parse(const char *body, size_t length, int *value)
     static const struct { const char *text; remote_command_t command; } allowed[] = {
         {"play", REMOTE_PLAY}, {"pause", REMOTE_PAUSE}, {"next", REMOTE_NEXT},
         {"previous", REMOTE_PREVIOUS}, {"voice_on", REMOTE_VOICE_ON},
-        {"voice_off", REMOTE_VOICE_OFF}, {"capture", REMOTE_CAPTURE}
+        {"voice_off", REMOTE_VOICE_OFF}, {"capture", REMOTE_CAPTURE},
+        {"camera_on", REMOTE_CAMERA_ON}, {"camera_off", REMOTE_CAMERA_OFF}
     };
     if (!body || !value) return REMOTE_INVALID;
     for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); ++i) {

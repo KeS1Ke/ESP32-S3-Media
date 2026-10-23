@@ -1,5 +1,7 @@
 # Offline voice control
 
+An optional [AI music voice module](ai-voice-control.md) adds user-configured AI/ASR and on-demand natural-language input. This page describes the existing offline recognizer; the two paths exclusively own the microphone.
+
 [中文](../语音控制.md)
 
 Enable **Voice control** on Home and wait for **Listening**. Say the Mandarin commands 播放 (play), 暂停 (pause), 下一首 (next) or 上一首 (previous), without a wake word. The switch defaults off after every boot and is not persisted. Listening continues outside Home until disabled. Recognition runs locally; raw audio is neither uploaded nor saved to the SD card.
@@ -14,7 +16,7 @@ The ATK_DNESP32S3B3 V1.0 schematic connects MK1 to ES7210 MIC1 (I²C 0x40), DIN 
 
 Dependencies are pinned to `espressif/esp-sr` 2.0.1 and `espressif/esp_codec_dev` 1.6.2. The ES7210 uses the maintained codec driver; partial-init cleanup follows its Apache-2.0 `es7210_stop()` standby sequence. See dependencies for model/library licenses. ADC access shares the board I²C lock and never power-cycles the DAC rail.
 
-A dedicated worker loads models, captures and recognizes. UI callbacks only change requested state. A generation counter invalidates results from an earlier listening session. Confidence must be at least 0.80, with a 1.2-second interval after a successfully queued command. Off immediately blocks new submissions; queued media commands finish. `Stopping...` remains visible until teardown; shutdown failures report an error. Off releases models/buffers and disables RX/ADC, while shared TX clocks remain available to playback.
+A dedicated worker loads models, captures and recognizes. UI callbacks only change requested state. A generation counter invalidates results from an earlier listening session. Confidence must be at least 0.60 (the current source setting), with a 1.2-second interval after a successfully queued command. Off immediately blocks new submissions; queued media commands finish. `Stopping...` remains visible until teardown; shutdown failures report an error. Off releases models/buffers and disables RX/ADC, while shared TX clocks remain available to playback.
 
 RX DMA adds about 16 KiB of data plus descriptors; the voice task uses an 8 KiB stack. Enabled recognition also uses model PSRAM and input/frame buffers. Actual peak memory and coexistence with Wi-Fi/camera require hardware measurements.
 

@@ -2,6 +2,8 @@
 
 **English** · [中文](README.zh-CN.md)
 
+**2026-10-22 phone-control update:** QR auto-pairing, remote camera startup/stop, device navigation/media/settings/Wi-Fi/module controls, browser audio conversion and a desktop video converter are implemented. ESP-IDF 5.5.5 build and host tests passed; hardware acceptance is pending. See [phone control](docs/en/mobile-control.md).
+
 A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. Seven tiles open **Setting, Gallery, Video, Audio, Camera, Plans and Modules**. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.
 
 ## Current features
@@ -38,7 +40,7 @@ Portrait (240×320):
 
 > Illustrations use the firmware's artwork and are scaled **2× nearest-neighbour**. Current device screenshots have not yet been captured.
 
-`main/main.c` reports startup resources, then starts the board, settings store, Wi-Fi, media, plan monitor, voice control, phone control and UI. Wi-Fi, media and the plan monitor are conditional on the saved module mask; every other step always runs.
+`main/main.c` reports startup resources, then starts the board, settings store, Wi-Fi, media, plan monitor, voice control, AI control, phone control, weather and UI. Wi-Fi, media, the plan monitor and weather are conditional on the saved module mask; every other step always runs. Weather follows the Setting module.
 
 ```mermaid
 flowchart LR
@@ -49,7 +51,8 @@ flowchart LR
   wifi --> media["media_start — any media block"]
   media --> plan["plan_monitor_start — Plans"]
   plan --> voice["voice_control_init"]
-  voice --> remote["remote_control_init"]
+  voice --> ai["ai_control_init"]
+  ai --> remote["remote_control_init"]
   remote --> ui["ui_start"]
 ```
 
@@ -108,6 +111,14 @@ Setting → Voice control enables local Mandarin command recognition. It default
 
 ## Phone control over Wi-Fi
 
-Enable Setting → Phone control, use **Scan QR** or open the displayed HTTP address, then enter the six-digit pairing code. The QR contains the address, not the pairing code. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
+Enable Setting → Phone control and use **Scan QR** to pair automatically when the phone opens the scanned link. Alternatively, open the displayed HTTP address and enter the six-digit code. The QR carries the current code in a URL fragment, which the page removes before submitting the pairing request; it is hidden after pairing. Works with a shared router or a phone hotspot that permits local client access. See [setup and validation limits](docs/en/mobile-control.md).
 
 See the [resource lifecycle and ownership matrix (Chinese)](docs/资源生命周期.md) for on-demand allocation, cleanup, and shared services that remain active.
+
+## AI music voice control
+
+User-configured AI/ASR services support on-demand board microphone input and local play/pause/track/volume control, with a text fallback and phone-readable results. The requested OpenCode Go text preset does not provide ASR, and its coding-agent use restrictions may require a different provider. See [setup and verification limits](docs/en/ai-voice-control.md) · [中文](docs/AI语音控制.md). Firmware and mocked tests pass; live providers and hardware remain unverified.
+
+## Weather forecast
+
+Setting → Weather and the paired phone display Amap live conditions and day/night forecasts. Configure your Web service Key and city adcode from the phone; no server is needed. Cached updates run every 30 minutes with manual refresh protection. See [setup and validation limits](docs/en/weather.md) · [中文](docs/天气预报.md).

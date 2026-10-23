@@ -1655,7 +1655,7 @@ void media_view_step(int delta)
     submit_command(delta >= 0 ? MEDIA_COMMAND_VIEW_NEXT : MEDIA_COMMAND_VIEW_PREV, true);
 }
 
-bool media_view_delete(void)
+bool media_view_delete_target(const char *expected_path)
 {
     bool rejected = false;
     uint32_t dropped = 0;
@@ -1668,7 +1668,8 @@ bool media_view_delete(void)
     index = indexes[KIND_PICTURE];
     count = counts[KIND_PICTURE];
     if (view_armed == 0 || mode != MEDIA_VIEW_PICTURE || pending_delete || count <= 0 || index < 0 || index >= count ||
-        !path_on_card(list_of(KIND_PICTURE)[index].path)) {
+        !path_on_card(list_of(KIND_PICTURE)[index].path) ||
+        (expected_path && strcmp(expected_path, list_of(KIND_PICTURE)[index].path))) {
         portEXIT_CRITICAL(&command_mux);
         return false;
     }
@@ -1690,9 +1691,45 @@ bool media_view_delete(void)
     return !rejected;
 }
 
+bool media_view_delete(void) { return media_view_delete_target(NULL); }
+
+void media_view_delete_target_copy(char *out, size_t capacity)
+{
+    if (!out || !capacity) return;
+    out[0] = 0;
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return;
+    portENTER_CRITICAL(&command_mux);
+    int index = indexes[KIND_PICTURE];
+    if (view_armed && mode == MEDIA_VIEW_PICTURE && !pending_delete &&
+        index >= 0 && index < counts[KIND_PICTURE]) {
+        const char *path = list_of(KIND_PICTURE)[index].path;
+        if (strlen(path) < capacity) memcpy(out, path, strlen(path) + 1);
+    }
+    portEXIT_CRITICAL(&command_mux);
+}
+
 void media_view_page(int delta)
 {
     submit_command(delta >= 0 ? MEDIA_COMMAND_VIEW_PAGE_NEXT : MEDIA_COMMAND_VIEW_PAGE_PREV, false);
+}
+
+bool media_video_control(bool play)
+{
+    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return false;
+    portENTER_CRITICAL(&command_mux);
+    if (!media_sd_ready() || !view_armed || mode != MEDIA_VIEW_VIDEO || counts[KIND_VIDEO] <= 0) {
+        portEXIT_CRITICAL(&command_mux);
+        return false;
+    }
+    if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&video_pause, play ? 0 : 1, __ATOMIC_RELEASE);
+    } else {
+        want_video = play;
+        want_video_epoch = view_epoch;
+        __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
+    }
+    portEXIT_CRITICAL(&command_mux);
+    return true;
 }
 
 void media_view_play_toggle(void)

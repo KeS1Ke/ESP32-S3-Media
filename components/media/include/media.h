@@ -96,8 +96,13 @@ void media_view_step(int delta);
    already waiting, or the queue rejects it. Leaving the page does not cancel
    a delete that was accepted. */
 bool media_view_delete(void);
+/* Compare the exact selected path under the catalog lock before queueing delete. */
+bool media_view_delete_target(const char *expected_path);
+void media_view_delete_target_copy(char *out, size_t capacity);
 void media_view_page(int delta);
 void media_view_play_toggle(void);
+/* Explicit phone playback state, applied under the same lock as video startup. */
+bool media_video_control(bool play);
 void media_view_halt(void);
 /* UI reports which frame id it currently displays, or -1 when none. The media
    task will not overwrite the buffer holding that id. */
@@ -138,5 +143,9 @@ typedef struct {
     int count;
 } media_camera_info_t;
 void media_camera_visible(bool visible);
+/* Remote preview has a 15-second renewable lease, independent of the LCD page.
+   Lifecycle remains owned by the media task. Stop never closes a visible page. */
+esp_err_t media_camera_remote(bool enabled);
+bool media_camera_remote_refresh(void);
 esp_err_t media_camera_capture(void);
 void media_camera_info(media_camera_info_t *out);

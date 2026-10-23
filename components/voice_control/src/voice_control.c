@@ -22,6 +22,7 @@ static SemaphoreHandle_t lock;
 static TaskHandle_t worker;
 static voice_status_t status;
 static uint32_t generation;
+static bool capture_claimed;
 
 static bool current(uint32_t session)
 {
@@ -279,6 +280,7 @@ esp_err_t voice_control_enable(bool enabled)
 {
     if (!lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(lock, portMAX_DELAY);
+    if (enabled && capture_claimed) { xSemaphoreGive(lock); return ESP_ERR_INVALID_STATE; }
     if (status.enabled != enabled || status.state == VOICE_ERROR) {
         ++generation;
         status.enabled = enabled;
@@ -320,4 +322,18 @@ const char *voice_control_state_text(voice_state_t state)
     case VOICE_ERROR: return "Voice error - retry";
     }
     return "Voice error";
+}
+
+bool voice_control_capture_claim(void)
+{
+    if (!lock) return false;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    bool ok=!capture_claimed && !worker && !status.enabled && status.state==VOICE_OFF;
+    if (ok) capture_claimed=true;
+    xSemaphoreGive(lock);return ok;
+}
+void voice_control_capture_release(void)
+{
+    if (!lock) return;
+    xSemaphoreTake(lock,portMAX_DELAY);capture_claimed=false;xSemaphoreGive(lock);
 }

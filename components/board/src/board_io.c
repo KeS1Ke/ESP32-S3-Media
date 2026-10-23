@@ -53,6 +53,12 @@ static esp_err_t aw_update_mask(uint8_t reg, uint8_t set_bits, uint8_t clear_bit
     return err;
 }
 
+esp_err_t board_lcd_backlight(bool enabled)
+{
+    if (!aw) return ESP_ERR_INVALID_STATE;
+    return aw_update_mask(0x03, enabled ? 0 : 1U, enabled ? 1U : 0);
+}
+
 /* Cold-boot I2C glitches can NAK the first AW9523 access. Retry each read-modify-write
    with a bus clear in between; if it still fails, stop the boot: without the expander
    there is no backlight, no touch reset and no codec power, so a reset loop is the
