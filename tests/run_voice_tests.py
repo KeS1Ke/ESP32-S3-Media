@@ -62,6 +62,7 @@ typedef struct { bool enabled; voice_state_t state; int last_command; esp_err_t 
 typedef enum { MEDIA_AUDIO_PLAY, MEDIA_AUDIO_PAUSE, MEDIA_AUDIO_NEXT, MEDIA_AUDIO_PREV } media_audio_action_t;
 static voice_status_t status;
 static uint32_t generation;
+static bool capture_claimed;
 static int stop_result, stop_calls;
 static esp_err_t audio_input_stop(void) { assert(!held); ++stop_calls; return stop_result; }
 static int submitted;
@@ -69,7 +70,7 @@ static media_audio_action_t action;
 static bool queue_ok = true;
 static bool media_audio_control(media_audio_action_t value) { assert(held); if (!queue_ok) return false; action=value; ++submitted; return true; }
 '''
-    for name in ['current', 'publish', 'stop_input', 'finish_stop', 'dispatch', 'retire_if_idle', 'voice_control_enable', 'voice_control_status']:
+    for name in ['current', 'publish', 'stop_input', 'finish_stop', 'dispatch', 'retire_if_idle', 'voice_control_enable', 'voice_control_status', 'voice_control_capture_claim', 'voice_control_capture_release']:
         source += '\n' + function('components/voice_control/src/voice_control.c', name)
     return source + r'''
 int main(void) {
@@ -124,6 +125,13 @@ int main(void) {
     assert(!retire_if_idle());
     voice_control_enable(false);finish_stop(generation);
     assert(retire_if_idle() && worker == 0);
+    assert(voice_control_capture_claim());
+    assert(!voice_control_capture_claim());
+    assert(voice_control_enable(true)==ESP_ERR_INVALID_STATE);
+    voice_control_capture_release();
+    assert(voice_control_enable(true)==ESP_OK);
+    assert(!voice_control_capture_claim());
+    voice_control_enable(false);finish_stop(generation);assert(retire_if_idle());
     create_ok = false;
     assert(voice_control_enable(true) == ESP_ERR_NO_MEM);
     assert(!status.enabled && status.state == VOICE_ERROR && !worker);

@@ -35,6 +35,25 @@
 <section class="card"><div class="feature-head"><div class="icon-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></div><div><h2>Wi-Fi 实时监控</h2><p id="captureCount">远程快门</p></div></div><p class="hint">连接同一 Wi-Fi 或手机热点并配对后，点击开启实时预览，即可远程启动摄像头，无需操作设备屏幕。预览不需要 SD 卡；拍照保存到设备 SD 卡。</p><canvas id="preview" class="preview" width="320" height="240" hidden aria-label="设备摄像头实时画面"></canvas><p id="previewStatus" class="fine">预览已关闭</p><button id="previewToggle" class="small-button" type="button">开启实时预览</button><div class="feature-footer"><span id="captureState">等待摄像头</span><button id="captureButton" class="small-button" type="button" data-cmd="capture">拍一张</button></div></section>
 </div>
 <section class="card upload-card"><h2>传到设备 SD 卡</h2><p class="hint">直接上传：MP3 / PCM16 WAV / FLAC、JPG / PNG / BMP、MJPEG AVI（每个文件最大 128 MiB）。M4A / AAC / OGG / Opus / WebA / AIFF 由手机转换为 WAV，支持情况取决于浏览器，限 16 MiB、5 分钟、单声道或双声道。MP4 / MOV / MKV / WebM 视频请先在电脑使用仓库 tools/prepare_media.py 转换，再传到手机上传。同名文件不会覆盖。</p><input id="uploadFile" type="file" accept=".mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.weba,.aiff,.aif,.jpg,.jpeg,.png,.bmp,.avi" aria-label="选择上传文件"><button id="uploadButton" class="small-button" type="button">上传文件</button><progress id="uploadProgress" max="100" value="0" aria-label="上传进度"></progress><p id="uploadStatus" class="fine" role="status">上传后加入对应媒体目录。每类最多显示 40 项；视频播放期间，列表更新可能延后。</p></section>
+<details id="aiPanel" class="card subscription">
+<summary>AI 语音控制音乐</summary>
+<p class="hint">配置后，点击录音并对 ESP 说话，最长 8 秒；也可在设备设置页点击 AI music。先关闭上方离线语音开关。支持播放、暂停、上一首、下一首和音量；暂不支持按歌名点播。</p>
+<p class="fine">录音发送给你配置的语音转文字（ASR）服务，识别文字发送给 AI。默认 OpenCode Go 只用于文字理解；其服务主要面向编程代理，能否用于此场景取决于服务限制。ASR 需要单独配置兼容的接口和密钥。</p>
+<form id="aiConfigForm">
+<label for="aiEndpoint">AI Chat Completions 完整 HTTPS 地址</label><input id="aiEndpoint" type="url" maxlength="255" value="https://opencode.ai/inference/go/openai/v1/chat/completions" required>
+<label for="aiModel">AI 模型</label><input id="aiModel" maxlength="63" value="glm-5.3-flash" required>
+<label for="aiKey">AI API Key</label><input id="aiKey" type="password" autocomplete="off" maxlength="256" placeholder="填写自己的密钥；留空保留同地址的已有密钥">
+<label for="aiAsrEndpoint">ASR Audio Transcriptions 完整 HTTPS 地址</label><input id="aiAsrEndpoint" type="url" maxlength="255" placeholder="你的服务地址，例如 https://服务商/v1/audio/transcriptions">
+<label for="aiAsrModel">ASR 模型</label><input id="aiAsrModel" maxlength="63" value="whisper-1">
+<label for="aiAsrKey">ASR API Key</label><input id="aiAsrKey" type="password" autocomplete="off" maxlength="256" placeholder="语音转文字服务的密钥">
+<div class="actions"><button type="submit" class="small-button">保存 AI 配置</button><button id="aiClear" type="button" class="small-button">清除配置与密钥</button></div>
+</form><p id="aiConfigState" class="fine"></p>
+<div class="actions"><button id="aiRecord" type="button" class="small-button">用 ESP 麦克风录音</button><button id="aiStop" type="button" class="small-button">结束录音并发送</button><button id="aiCancel" type="button" class="small-button">取消本轮</button></div>
+<form id="aiTextForm"><label for="aiText">文字对话 / 手机输入法语音输入</label><input id="aiText" maxlength="170" placeholder="例如：帮我放音乐，或音量调到 30" required><button type="submit" class="small-button">发送给 AI</button></form>
+<label><input id="aiSpeak" type="checkbox">用手机朗读结果（浏览器支持时）</label>
+<p id="aiStatus" class="subscription-status" role="status">展开后读取 AI 状态</p><p id="aiTranscript" class="hint"></p><p id="aiReply" class="hint"></p>
+<p class="fine">点击录音才采集声音；不开启持续监听。切后台或退出时尝试取消本轮。密钥保存在设备，网页不保存或回显。设备需联网访问所选服务；订阅或 ASR 可能计费。黑屏隐私仅关闭设备背光，不停止你主动开启的录音。</p>
+</details>
 <details id="plansPanel" class="card subscription">
 <summary>订阅监视与密钥配置</summary>
 <p class="hint">密钥保存在 BOX3，用于自动查询订阅用量。已保存的密钥不会回显到手机。</p>
@@ -83,7 +102,7 @@
 <div class="device-row"><div><strong>ESP32-S3 · BOX3</strong><p id="endpoint"></p></div><button id="disconnect" type="button" class="link-button">退出配对</button></div>
 <p class="fine">使用可信的 Wi-Fi / 热点。本地 HTTP 连接不加密；外放声音可能影响语音识别。</p>
 </div>
-<footer><span>BOX3 / PERSONAL DEVICE CONTROL</span><span>本地连接 · 无需云端</span></footer>
+<footer><span>BOX3 / PERSONAL DEVICE CONTROL</span><span>本地遥控 · AI 需联网</span></footer>
 </div>
 <script>
 'use strict';
@@ -95,9 +114,56 @@ try{token=sessionStorage.getItem('box3-token')||''}catch{}
 const labels={play:'播放',pause:'暂停',next:'下一首',previous:'上一首',capture:'拍照',voice_on:'开启语音',voice_off:'关闭语音'};
 function message(text,error=false){$('notice').textContent=text;$('notice').classList.toggle('error',error)}
 function connection(ok){online=ok;$('badge').classList.toggle('online',ok);$('connection').textContent=ok?'设备已连接':token?'连接中断':'等待配对';$('controls').disabled=!ok||busy}
-function saveToken(value){if(!value){releasePrivacy();stopPreview();}token=value;try{value?sessionStorage.setItem('box3-token',value):sessionStorage.removeItem('box3-token')}catch{}}
-function pairedView(){$('wifiPassword').value='';deviceData=null;deviceSequence=0;modulesDirty=false;$('planKey').value='';planData=[];const paired=Boolean(token);$('pairCard').hidden=paired;$('dashboard').hidden=!paired;$('endpoint').textContent=location.host;connection(false)}
+function saveToken(value){if(!value){releaseAI();releasePrivacy();stopPreview();}token=value;try{value?sessionStorage.setItem('box3-token',value):sessionStorage.removeItem('box3-token')}catch{}}
+function pairedView(){$('aiKey').value='';$('aiAsrKey').value='';$('aiText').value='';$('aiTranscript').textContent='';$('aiReply').textContent='';aiDirty=false;aiSequence=null;$('wifiPassword').value='';deviceData=null;deviceSequence=0;modulesDirty=false;$('planKey').value='';planData=[];const paired=Boolean(token);$('pairCard').hidden=paired;$('dashboard').hidden=!paired;$('endpoint').textContent=location.host;connection(false)}
 async function request(path,body,authenticated=true,extraHeaders={}){const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4000);try{const headers={...extraHeaders};if(authenticated)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']=body instanceof Blob?'application/octet-stream':'text/plain';const r=await fetch(path,{method:body===undefined?'GET':'POST',headers,body,signal:controller.signal,cache:'no-store'});const data=await r.json();if(!r.ok){const e=new Error(data.error||'request_failed');e.status=r.status;throw e}return data}finally{clearTimeout(timeout)}}
+let aiLoading=false,aiPending=false,aiBusy=false,aiDirty=false,aiSequence=null,aiEpoch=0;
+const aiPhases=['就绪','ESP 正在录音（最长 8 秒）','语音转文字中','AI 理解中','本轮完成','本轮失败','正在取消'];
+async function loadAI(){
+ if(!token||aiLoading||aiPending||document.hidden)return;
+ const session=token,epoch=aiEpoch;aiLoading=true;
+ try{
+  const a=await request('/api/ai');if(session!==token||epoch!==aiEpoch)return;aiBusy=a.busy;
+  $('aiConfigState').textContent='AI 密钥：'+(a.has_key?'已配置':'未配置')+'；ASR 密钥：'+(a.has_asr_key?'已配置':'未配置');
+  if(!aiDirty){$('aiEndpoint').value=a.endpoint;$('aiModel').value=a.model;$('aiAsrEndpoint').value=a.asr_endpoint;$('aiAsrModel').value=a.asr_model}
+  $('aiStatus').textContent=(aiPhases[a.phase]||'未知状态')+(a.error?'；'+(a.http_status===401?'密钥无效':a.http_status===403?'服务拒绝访问或订阅无权限':a.http_status===429?'额度或频率受限':a.error===259?'请关闭离线语音，检查音乐模块和 SD 卡':a.http_status?'服务响应或格式错误（HTTP '+a.http_status+'）':'检查网络、配置、录音长度与设备资源'):'');
+  $('aiTranscript').textContent=a.transcript?'识别 / 输入：'+a.transcript:'';$('aiReply').textContent=a.reply||'';
+  $('aiRecord').disabled=a.busy||!a.has_key||!a.has_asr_key||!a.asr_endpoint;
+  $('aiStop').disabled=a.phase!==1;$('aiCancel').disabled=!a.busy;
+  if(aiSequence!==null&&a.sequence!==aiSequence&&a.phase===4&&a.reply&&$('aiSpeak').checked&&globalThis.speechSynthesis&&globalThis.SpeechSynthesisUtterance){
+   speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(a.reply);utterance.lang='zh-CN';speechSynthesis.speak(utterance);
+  }
+  aiSequence=a.sequence;
+ }catch(e){if(session===token){$('aiStatus').textContent='读取 AI 状态失败，等待连接恢复';if(e.status===401)handleFailure(e)}}
+ finally{aiLoading=false}
+}
+async function aiAction(action,fields={}){
+ if(!online||aiPending)return;
+ const session=token,epoch=++aiEpoch;let failure='';aiPending=true;
+ try{
+  await request('/api/ai',JSON.stringify({action,...fields}));if(token!==session||epoch!==aiEpoch)return;
+  if(action==='configure')aiDirty=false;
+  if(action==='record'||action==='text')aiBusy=true;
+  $('aiStatus').textContent=action==='configure'?'配置已保存':action==='clear'?'配置已清除':'请求已接收';
+ }catch(e){if(token===session&&epoch===aiEpoch){failure=e.status===409?'设备忙，或缺少密钥 / 网络；请等待本轮结束后再试。':e.status===400?'输入无效：检查 HTTPS 地址、模型与文本长度。':'请求失败，请检查设备连接。';if(e.status===401)handleFailure(e)}}
+ finally{fields.key='';fields.asr_key='';aiPending=false;if(token===session&&epoch===aiEpoch){await loadAI();if(failure)$('aiStatus').textContent=failure}}
+}
+function releaseAI(){
+ ++aiEpoch;
+ if(token&&(aiBusy||aiPending))fetch('/api/ai',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'text/plain'},body:JSON.stringify({action:'cancel'}),keepalive:true,cache:'no-store'}).catch(()=>{});
+ aiBusy=false;globalThis.speechSynthesis?.cancel();
+}
+$('aiPanel').addEventListener('toggle',()=>{if($('aiPanel').open)loadAI()});
+for(const id of ['aiEndpoint','aiModel','aiAsrEndpoint','aiAsrModel'])$(id).addEventListener('input',()=>{aiDirty=true});
+$('aiConfigForm').addEventListener('submit',async event=>{
+ event.preventDefault();const fields={endpoint:$('aiEndpoint').value.trim(),model:$('aiModel').value.trim(),key:$('aiKey').value.trim(),asr_endpoint:$('aiAsrEndpoint').value.trim(),asr_model:$('aiAsrModel').value.trim(),asr_key:$('aiAsrKey').value.trim()};
+ $('aiKey').value='';$('aiAsrKey').value='';await aiAction('configure',fields);
+});
+$('aiClear').addEventListener('click',()=>{if(globalThis.confirm('清除 AI 和 ASR 配置及密钥？'))aiAction('clear',{confirm:true})});
+$('aiRecord').addEventListener('click',()=>aiAction('record'));
+$('aiStop').addEventListener('click',()=>aiAction('stop'));
+$('aiCancel').addEventListener('click',()=>aiAction('cancel'));
+$('aiTextForm').addEventListener('submit',async event=>{event.preventDefault();const text=$('aiText').value.trim();if(text){$('aiText').value='';await aiAction('text',{text})}});
 let privacyOn=false,privacyPending=false,privacyEpoch=0;
 function renderPrivacy(on){privacyOn=on;$('privacySwitch').setAttribute('aria-checked',String(on));$('privacyState').textContent=on?'设备屏幕已关闭':'设备屏幕正常显示'}
 async function setPrivacy(action){
@@ -119,7 +185,7 @@ setInterval(()=>{if(privacyOn&&!document.hidden)setPrivacy('heartbeat')},3000);
 function time(ms){const sec=Math.max(0,Math.floor(ms/1000));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')}
 function render(s){const previous=last;last=s;$('playState').textContent=s.state===1?'正在播放':s.state===2?'已暂停':'待播放';$('track').textContent=s.tracks?'曲目 '+String(s.track).padStart(2,'0')+' / '+String(s.tracks).padStart(2,'0'):'还没有可播放的音乐';$('trackHint').textContent=s.sd_ready?'SD CARD · 本地音乐':'未检测到 SD 卡';$('elapsed').textContent=time(s.position_ms);$('duration').textContent=time(s.duration_ms);$('progress').max=Math.max(1,s.duration_ms);$('progress').value=Math.min(Math.max(0,s.position_ms),Math.max(1,s.duration_ms));if(!volumeEditing){$('volume').value=s.volume;$('volumeValue').textContent=s.volume+'%'}$('voiceSwitch').setAttribute('aria-checked',String(s.voice_enabled));$('voiceState').textContent=['麦克风已关闭','正在启动…','正在聆听','正在关闭…','语音出错，请重试'][s.voice_state]||'语音状态未知';$('captureButton').disabled=s.capture_busy||!s.sd_ready||!s.camera_ready;$('captureState').textContent=s.capture_busy?'正在保存…':s.camera_ready?'摄像头已就绪':'请先开启实时预览';$('captureCount').textContent='本次已保存 '+s.capture_count+' 张';if(previous&&s.capture_seq!==previous.capture_seq)message(s.capture_error?'照片保存失败，请检查 SD 卡。':'照片已保存到设备 SD 卡。',Boolean(s.capture_error));if(previous&&s.voice_state===4&&previous.voice_state!==4)message('语音启动或采集失败，请在设备检查模型与麦克风。',true)}
 function handleFailure(e){connection(false);if(e.status===401){saveToken('');last=null;pairedView();message('配对已失效，请在设备重新开启 Phone control。',true)}else message('暂时连不上 BOX3。请保持热点 / Wi-Fi 开启，正在尝试恢复。',true)}
-async function poll(){if(!token||polling||document.hidden||busy||uploading)return;polling=true;const session=token;try{const s=await request('/api/status');if(token!==session)return;const recovering=!online;connection(true);if(recovering)message('已连接。每次操作后会同步设备的实际状态。');render(s);if($('plansPanel').open)await loadPlans();if($('devicePanel').open)await loadDevice()}catch(e){if(token===session)handleFailure(e)}finally{polling=false}}
+async function poll(){if(!token||polling||document.hidden||busy||uploading)return;polling=true;const session=token;try{const s=await request('/api/status');if(token!==session)return;const recovering=!online;connection(true);if(recovering)message('已连接。每次操作后会同步设备的实际状态。');render(s);if($('plansPanel').open)await loadPlans();if($('devicePanel').open)await loadDevice();if($('aiPanel').open)await loadAI()}catch(e){if(token===session)handleFailure(e)}finally{polling=false}}
 async function send(command){if(!online||busy)return;busy=true;const session=token;$('controls').disabled=true;try{await request('/api/command',command);if(token!==session)return;message(command==='capture'?'拍照请求已接收，等待保存结果。':(labels[command]||'音量调整')+'请求已接收。')}catch(e){if(token!==session)return;if(e.status===409)message('设备暂不可用或正在忙，请检查 SD 卡；拍照需先打开 Camera 页。',true);else if(e.status===400)message('指令未被设备接受，请刷新页面后重试。',true);else handleFailure(e)}finally{busy=false;$('controls').disabled=!online;if(token===session)await poll()}}
 function renderPlan(){
  const plan=planData.find(p=>p.id===$('planSelect').value);
@@ -352,8 +418,8 @@ $('volume').addEventListener('input',()=>{volumeEditing=true;$('volumeValue').te
 $('volume').addEventListener('change',()=>{volumeEditing=false;send('volume='+$('volume').value)});
 $('volume').addEventListener('blur',()=>{volumeEditing=false});
 $('disconnect').addEventListener('click',()=>{saveToken('');last=null;pairedView();message('已退出。再次配对请在设备关闭再开启 Phone control；正在播放的音乐和语音开关不受影响。')});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){releasePrivacy();stopPreview();}else poll()});
-globalThis.addEventListener('pagehide',releasePrivacy);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){releaseAI();releasePrivacy();stopPreview();}else poll()});
+globalThis.addEventListener('pagehide',()=>{releaseAI();releasePrivacy()});
 startPairingPage();timer=setInterval(poll,1500);setInterval(previewFrame,350);
 </script>
 </body></html>

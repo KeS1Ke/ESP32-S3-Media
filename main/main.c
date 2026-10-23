@@ -1,4 +1,5 @@
 #include "board.h"
+#include "ai_control.h"
 #include "esp_log.h"
 #include "resource_guard.h"
 #include "media.h"
@@ -53,6 +54,7 @@ void app_main(void)
     /* Voice and phone control start idle and are enabled from Setting at
        runtime, so they cost only a mutex here and are not module-gated. */
     if (voice_control_init() != ESP_OK) ESP_LOGW(TAG, "voice control unavailable");
+    if (ai_control_init() != ESP_OK) ESP_LOGW(TAG, "AI control unavailable");
     if (remote_control_init() != ESP_OK) ESP_LOGW(TAG, "phone control unavailable");
     ui_start(settings.modules);
 }

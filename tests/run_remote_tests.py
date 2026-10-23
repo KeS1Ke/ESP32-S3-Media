@@ -57,6 +57,7 @@ static int httpd_resp_sendstr(httpd_req_t *r,const char *body){snprintf(r->respo
 static bool interface_host(const char *key,char *host,size_t cap){snprintf(host,cap,"%s",!strcmp(key,"WIFI_STA_DEF")?"192.168.43.123:8080":"192.168.4.1:8080");return true;}
 typedef enum{MEDIA_AUDIO_PLAY,MEDIA_AUDIO_PAUSE,MEDIA_AUDIO_NEXT,MEDIA_AUDIO_PREV} media_audio_action_t;
 static void remote_device_cancel(void){}
+static void ai_control_cancel(void){}
 static int camera_remote;
 static int media_camera_remote(bool enabled){assert(held);camera_remote=enabled;return ESP_OK;}
 static int actions,volume,voice,captures; static bool accept=true;

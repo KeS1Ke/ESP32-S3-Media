@@ -1,5 +1,6 @@
 #include "ui_priv.h"
 #include "voice_control.h"
+#include "ai_control.h"
 #include "remote_control.h"
 
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include "esp_timer.h"
 
 static const char *TAG = "box3_menu";
+static lv_obj_t *ai_label;
 static lv_obj_t *voice_switch;
 static lv_obj_t *voice_label;
 static lv_obj_t *remote_switch;
@@ -40,6 +42,8 @@ static void home_refresh(lv_timer_t *timer)
     for (int i = 0; i < 3; ++i) {
         if (!ui_home_labels[i]) return;
     }
+    ai_status_t ai;ai_control_snapshot(&ai,NULL);
+    if (ai_label) ui_set_text(ai_label,ai_control_phase_text(ai.phase));
     voice_status_t voice;
     voice_control_status(&voice);
     const bool media_module = SETTINGS_MODULE_ON(ui_active_modules, SETTINGS_MODULES_MEDIA);
@@ -115,6 +119,14 @@ static void accent_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
+static void ai_event(lv_event_t *event)
+{
+    (void)event;
+    ai_status_t state;ai_control_snapshot(&state,NULL);
+    if (state.busy) ai_control_cancel();
+    else if (ai_control_submit(NULL)!=ESP_OK && ai_label) ui_set_text(ai_label,"Check Wi-Fi / keys on phone");
+}
+
 static void voice_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
@@ -154,6 +166,7 @@ void ui_create_home(void)
         lv_timer_delete(ui_home_timer);
         ui_home_timer = NULL;
     }
+    ai_label = NULL;
     voice_switch = NULL;
     voice_label = NULL;
     remote_switch = NULL;
@@ -277,6 +290,15 @@ void ui_create_home(void)
         lv_obj_add_state(voice_switch, LV_STATE_DISABLED);
     lv_obj_add_event_cb(voice_switch, voice_event, LV_EVENT_VALUE_CHANGED, NULL);
     y += 44;
+
+    lv_obj_t *ai_button = ui_button(body, "AI music: talk / cancel", content_w, 36);
+    lv_obj_set_pos(ai_button, margin, y);
+    lv_obj_add_event_cb(ai_button, ai_event, LV_EVENT_CLICKED, NULL);
+    y += 40;
+    ai_label = ui_label(body, "Configure AI + ASR on phone", 14, UI_TEXT_MUTED);
+    lv_obj_set_pos(ai_label, margin, y);
+    lv_obj_set_width(ai_label, content_w);
+    y += 32;
 
     lv_obj_t *remote_title = ui_label(body, "Phone control", 14, UI_TEXT);
     lv_obj_set_pos(remote_title, margin, y + 4);

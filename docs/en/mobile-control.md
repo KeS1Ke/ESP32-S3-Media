@@ -133,3 +133,7 @@ ESP-IDF 5.5.5 full and final incremental `idf.py --no-ccache build` passed. `box
 The paired phone can opt into screen blackout using the privacy switch. This turns off the LCD backlight only, preserving camera/audio power and remote control. It is not saved in settings. A dedicated heartbeat renews a 15-second lease every 3 seconds. Logout, page exit and backgrounding attempt immediate release; lost notifications or Wi-Fi loss fall back to device-side expiry. Reconnection does not automatically black out the screen again. Disabling Phone control, rotating the session or rebooting restores the backlight.
 
 Authenticated `POST /api/privacy` accepts `on`, `off`, or `heartbeat`; the response reports the applied `privacy` state. Expired heartbeats cannot reacquire a lease. I2C failures return 503 and restoration is retried. Hardware acceptance remains required: toggle while playing/streaming, logout, background, close the browser, disconnect Wi-Fi, and reconnect after expiry.
+
+## AI music voice control
+
+The paired console now configures separate AI/ASR credentials, starts/stops/cancels board recording, accepts text, shows transcription/results and optionally reads replies on the phone. See [setup and validation limits](ai-voice-control.md). The OpenCode Go preset is a text provider; board voice input needs separate ASR.

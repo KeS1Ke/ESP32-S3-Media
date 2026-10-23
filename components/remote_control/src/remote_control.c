@@ -1,5 +1,6 @@
 #include "remote_control.h"
 #include "board.h"
+#include "ai_control.h"
 #include "remote_protocol.h"
 #include "remote_device.h"
 #include "wifi.h"
@@ -271,6 +272,81 @@ static bool paired_request(httpd_req_t *req)
     bool ok = authorized(req);
     xSemaphoreGive(lock);
     return ok;
+}
+
+static esp_err_t ai_snapshot(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    ai_config_t *config=calloc(1,sizeof(*config));
+    ai_status_t *state=calloc(1,sizeof(*state));
+    if (!config || !state) {free(config);free(state);return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");}
+    ai_control_snapshot(state,config);
+    cJSON *json=cJSON_CreateObject();
+    bool ok=json && cJSON_AddBoolToObject(json,"busy",state->busy) &&
+        cJSON_AddBoolToObject(json,"has_key",state->has_key) && cJSON_AddBoolToObject(json,"has_asr_key",state->has_asr_key) &&
+        cJSON_AddNumberToObject(json,"phase",state->phase) && cJSON_AddNumberToObject(json,"sequence",state->sequence) &&
+        cJSON_AddNumberToObject(json,"error",state->error) && cJSON_AddNumberToObject(json,"http_status",state->http_status) &&
+        cJSON_AddStringToObject(json,"transcript",state->transcript) && cJSON_AddStringToObject(json,"reply",state->reply) &&
+        cJSON_AddStringToObject(json,"endpoint",config->endpoint) && cJSON_AddStringToObject(json,"model",config->model) &&
+        cJSON_AddStringToObject(json,"asr_endpoint",config->asr_endpoint) && cJSON_AddStringToObject(json,"asr_model",config->asr_model);
+    char *body=ok ? cJSON_PrintUnformatted(json) : NULL;cJSON_Delete(json);
+    plan_monitor_secure_zero(config,sizeof(*config));free(config);free(state);
+    if (!body) return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");
+    esp_err_t err=paired_request(req) ? reply(req,"200 OK",body) : reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    plan_monitor_secure_zero(body,strlen(body));free(body);return err;
+}
+static bool ai_config_field(cJSON *json,const char *name,char *out,size_t size)
+{
+    cJSON *value=cJSON_GetObjectItemCaseSensitive(json,name);
+    if (!cJSON_IsString(value) || strlen(value->valuestring)>=size) return false;
+    strcpy(out,value->valuestring);return true;
+}
+static esp_err_t ai_command(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req,"403 Forbidden","{\"error\":\"host\"}");
+    if (!paired_request(req)) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    char *body=calloc(1,3072);
+    ai_config_t *config=calloc(1,sizeof(*config));
+    if (!body || !config) {free(body);free(config);return reply(req,"503 Service Unavailable","{\"error\":\"low_memory\"}");}
+    esp_err_t err=body_read(req,body,3072);
+    cJSON *json=err==ESP_OK && strlen(body)==req->content_len && !strstr(body,"\\u0000") ? cJSON_ParseWithOpts(body,NULL,true) : NULL;
+    cJSON *action=cJSON_GetObjectItemCaseSensitive(json,"action");
+    cJSON *text=cJSON_GetObjectItemCaseSensitive(json,"text");
+    bool valid=cJSON_IsObject(json) && cJSON_IsString(action);
+    if (valid && !strcmp(action->valuestring,"configure")) {
+        valid=ai_config_field(json,"endpoint",config->endpoint,sizeof(config->endpoint)) &&
+            ai_config_field(json,"model",config->model,sizeof(config->model)) &&
+            ai_config_field(json,"key",config->key,sizeof(config->key)) &&
+            ai_config_field(json,"asr_endpoint",config->asr_endpoint,sizeof(config->asr_endpoint)) &&
+            ai_config_field(json,"asr_model",config->asr_model,sizeof(config->asr_model)) &&
+            ai_config_field(json,"asr_key",config->asr_key,sizeof(config->asr_key));
+    }
+    bool paired=false;
+    if (valid) {
+        xSemaphoreTake(lock,portMAX_DELAY);paired=authorized(req);
+        err=ESP_ERR_INVALID_ARG;
+        if (paired) {
+            const char *a=action->valuestring;
+            if (!strcmp(a,"configure")) err=ai_control_configure(config);
+            else if (!strcmp(a,"record")) err=ai_control_submit(NULL);
+            else if (!strcmp(a,"text") && cJSON_IsString(text)) err=ai_control_submit(text->valuestring);
+            else if (!strcmp(a,"stop")) {ai_control_stop_recording();err=ESP_OK;}
+            else if (!strcmp(a,"cancel")) {ai_control_cancel();err=ESP_OK;}
+            else if (!strcmp(a,"clear") && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"confirm"))) err=ai_control_clear();
+        }
+        xSemaphoreGive(lock);
+    } else err=ESP_ERR_INVALID_ARG;
+    /* cJSON duplicates strings: wipe credentials in both copies. */
+    for(cJSON *field=json ? json->child : NULL;field;field=field->next)
+        if(cJSON_IsString(field)) plan_monitor_secure_zero(field->valuestring,strlen(field->valuestring));
+    cJSON_Delete(json);plan_monitor_secure_zero(body,3072);free(body);
+    plan_monitor_secure_zero(config,sizeof(*config));free(config);
+    if (valid && !paired) return reply(req,"401 Unauthorized","{\"error\":\"pair_required\"}");
+    if (err==ESP_ERR_INVALID_ARG || err==ESP_ERR_INVALID_SIZE) return reply(req,"400 Bad Request","{\"error\":\"invalid_ai_request\"}");
+    if (err==ESP_ERR_INVALID_STATE) return reply(req,"409 Conflict","{\"error\":\"ai_busy_or_not_configured\"}");
+    if (err!=ESP_OK) return reply(req,"503 Service Unavailable","{\"error\":\"ai_unavailable\"}");
+    return reply(req,"202 Accepted","{\"accepted\":true}");
 }
 
 /* HTTP task owns upload state; worker cleans it only after httpd_stop joins. */
@@ -645,7 +721,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 13;
+    cfg.max_uri_handlers = 15;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -656,6 +732,8 @@ static esp_err_t start_server(void)
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = root},
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
+        {.uri = "/api/ai", .method = HTTP_GET, .handler = ai_snapshot},
+        {.uri = "/api/ai", .method = HTTP_POST, .handler = ai_command},
         {.uri = "/api/privacy", .method = HTTP_POST, .handler = privacy},
         {.uri = "/api/status", .method = HTTP_GET, .handler = snapshot},
         {.uri = "/api/device", .method = HTTP_GET, .handler = device_snapshot},
@@ -765,6 +843,7 @@ esp_err_t remote_control_enable(bool enabled)
         (void)privacy_update();
         (void)media_camera_remote(false);
         remote_device_cancel();
+        ai_control_cancel();
         /* `running` describes the current session's listener only. Clear it here:
            the PIN and token are wiped below, but the previous httpd was still up
            until the worker stops it, and that window must not look authorized. */
