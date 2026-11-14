@@ -1,4 +1,4 @@
-idf_component_register(SRCS "src/ui_weather.c" "src/weather_font.c" "src/ui_remote.c" "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" "src/ui_home.c" "src/ui_modules.c"
+idf_component_register(SRCS "src/ui_weather.c" "src/weather_font.c" "src/ui_reminder.c" "src/ui_remote.c" "src/ui_state.c" "src/ui_widgets.c" "src/ui_menu.c" "src/ui_home.c" "src/ui_modules.c"
                             "src/ui_gallery.c" "src/ui_audio.c" "src/ui_video.c" "src/ui_camera.c" "src/ui_plans.c" "src/ui_usage.c" "src/ui_wifi.c" "src/ui_shell.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"

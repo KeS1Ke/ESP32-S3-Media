@@ -137,3 +137,19 @@ Authenticated `POST /api/privacy` accepts `on`, `off`, or `heartbeat`; the respo
 ## AI music voice control
 
 The paired console now configures separate AI/ASR credentials, starts/stops/cancels board recording, accepts text, shows transcription/results and optionally reads replies on the phone. See [setup and validation limits](ai-voice-control.md). The OpenCode Go preset is a text provider; board voice input needs separate ASR.
+
+## DSH completion reminders
+
+[reminder-dsh](https://github.com/KeS1Ke/reminder-dsh) can use the current Phone control pairing session. Connect the device and backend computer to the same LAN, or join a computer hotspot. Enter the board address and six-digit code in DSH Notifications, pair, then send a test. The existing single-client pairing and credential lifetime apply: either the computer or phone uses that session, and board restart or Phone control reset requires pairing again.
+
+Authenticated `POST /api/reminder` uses the existing Host/Origin/Bearer guards and accepts a JSON body smaller than 1024 bytes:
+
+```json
+{"version":1,"type":"task.completed","id":"unique-completion-id","title":"Task finished","message":"Tests passed.","sound":true}
+```
+
+`id` is 1–64 ASCII letters/digits/`-`/`_`; title is 1–128 UTF-8 bytes, message 0–384, with no control characters; sound is a boolean. A queued item returns 202 with `accepted:true, duplicate:false`. Retries of one of sixteen recent ids return 202 with `duplicate:true`, even after display. A full four-slot queue returns 409 without consuming the id. Body timeout is 408, malformed input 400 and expired pairing 401.
+
+The LVGL task displays each item on its top layer for 10 seconds or until **Dismiss / Next**, preserving it across page rebuilds and rotation. Turning Phone control off clears pending items and dismisses the popup. A 0.6-second two-note chime mixes through the existing I2S writer, preserving paused music and requiring no SD sound file. It needs initialized media hardware and uses the media volume. A missing speaker still permits text plus `Speaker unavailable`. Screen privacy remains effective.
+
+Run `tests/run_reminder_tests.py` for production protocol/queue/HTTP/tone/output-loop host tests. RTOS scheduling, touch layout, Wi-Fi latency and speaker volume still require hardware acceptance. Delivery while the computer sleeps or board is offline is not guaranteed; the plugin uses bounded retries.

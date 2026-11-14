@@ -1,5 +1,9 @@
 # 媒体命令契约测试
 
+## DSH Wi-Fi 完成提醒
+
+`CJSON_SRC=/path/to/cJSON python3 tests/run_reminder_tests.py` 编译并执行实际提醒解析、FIFO、去重、混音核心与 HTTP handler；也可由 `IDF_PATH` 提供 cJSON。覆盖中文与长度/UTF-8 边界、重复消息不再入队、队列满不消耗 ID、关闭服务清空队列、Host/Origin/Bearer、接收中撤销和 408 超时、提示音双声道/饱和及结束后不改变 PCM。需要 Python 3 与 C17 编译器，不替代 RTOS 调度、真实扬声器和 Wi-Fi 验收。
+
 > 2026-10-15：以下 Windows 集成入口依赖已于 `8a9f1cb` 删除的 `simulator/`，当前树无法运行。保留为历史说明；可运行的独立测试见下方。
 
 在 Windows 安装 Visual Studio C++ Build Tools，并先构建 ESP-IDF 工程取得锁定的 LVGL 头文件，然后从固件根运行：

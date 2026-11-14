@@ -1,4 +1,4 @@
-idf_component_register(SRCS "src/media.c" "src/media_command_queue.c" "src/audio_out.c" "src/audio_input.c" "src/audio_dec.c" "src/picture.c"
+idf_component_register(SRCS "src/media.c" "src/media_command_queue.c" "src/audio_out.c" "src/notification_tone.c" "src/audio_input.c" "src/audio_dec.c" "src/picture.c"
                             "src/video.c" "src/text_draw.c" "src/capture.c" "src/camera_control.c"
                             "third_party/tjpgd/tjpgd.c" "third_party/pngle/pngle.c"
                             "third_party/pngle/miniz.c"

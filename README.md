@@ -2,6 +2,8 @@
 
 **English** · [中文](README.zh-CN.md)
 
+**DSH completion reminders:** Pair [reminder-dsh](https://github.com/KeS1Ke/reminder-dsh) over a shared Wi-Fi or computer hotspot. Enable **Setting → Phone control → Address mode** on the board, then enter its address and six-digit code in DSH **Settings → Notifications → ESP32 Wi-Fi completion reminders**. Click **Pair and enable**, then **Send test reminder**. Completed main-session tasks show a Chinese title/excerpt and play a two-note chime. Enable a media module and nonzero media volume; no SD sound file is required. Re-pair after a board restart or Phone control reset. The existing pairing session is used by either computer or phone. Hardware display, Wi-Fi latency and speaker acceptance remain pending.
+
 **2026-10-22 phone-control update:** QR auto-pairing, remote camera startup/stop, device navigation/media/settings/Wi-Fi/module controls, browser audio conversion and a desktop video converter are implemented. ESP-IDF 5.5.5 build and host tests passed; hardware acceptance is pending. See [phone control](docs/en/mobile-control.md).
 
 A rotatable menu for the ALIENTEK ESP32-S3-BOX3, built with ESP-IDF 5.5.5 and LVGL 9.2.0. Seven tiles open **Setting, Gallery, Video, Audio, Camera, Plans and Modules**. The screen follows the SC7A20H gravity vector across landscape, portrait and their inverted poses.

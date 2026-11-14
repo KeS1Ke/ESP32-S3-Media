@@ -1,4 +1,5 @@
 #include "remote_control.h"
+#include "remote_reminder.h"
 #include "board.h"
 #include "ai_control.h"
 #include "weather.h"
@@ -189,6 +190,31 @@ static esp_err_t privacy(httpd_req_t *req)
     xSemaphoreGive(lock);
     if (err != ESP_OK) return reply(req, "503 Service Unavailable", "{\"error\":\"backlight_failed\"}");
     return reply(req, "200 OK", dark ? "{\"privacy\":true}" : "{\"privacy\":false}");
+}
+
+static esp_err_t reminder(httpd_req_t *req)
+{
+    if (!host_allowed(req)) return reply(req, "403 Forbidden", "{\"error\":\"host\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool ok = authorized(req);
+    xSemaphoreGive(lock);
+    if (!ok) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    char body[1024];
+    remote_reminder_t item;
+    esp_err_t err = body_read(req, body, sizeof(body));
+    if (err != ESP_OK) return reply(req, err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request", "{\"error\":\"invalid_body\"}");
+    if (!remote_reminder_parse(body, req->content_len, &item))
+        return reply(req, "400 Bad Request", "{\"error\":\"invalid_reminder\"}");
+    xSemaphoreTake(lock, portMAX_DELAY);
+    ok = authorized(req);
+    reminder_result_t result = ok ? remote_reminder_submit(&item) : REMINDER_INVALID;
+    xSemaphoreGive(lock);
+    memset(body, 0, sizeof(body));
+    memset(&item, 0, sizeof(item));
+    if (!ok) return reply(req, "401 Unauthorized", "{\"error\":\"pair_required\"}");
+    if (result == REMINDER_BUSY) return reply(req, "409 Conflict", "{\"error\":\"reminder_queue_full\"}");
+    return reply(req, "202 Accepted", result == REMINDER_DUPLICATE ?
+        "{\"accepted\":true,\"duplicate\":true}" : "{\"accepted\":true,\"duplicate\":false}");
 }
 
 static esp_err_t snapshot(httpd_req_t *req)
@@ -787,7 +813,7 @@ static esp_err_t start_server(void)
     cfg.server_port = REMOTE_PORT;
     cfg.ctrl_port = 32769; /* Provisioning uses the default 32768. */
     cfg.max_open_sockets = 3;
-    cfg.max_uri_handlers = 17;
+    cfg.max_uri_handlers = 18;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 6144;
     cfg.lru_purge_enable = true;
@@ -798,6 +824,7 @@ static esp_err_t start_server(void)
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = root},
         {.uri = "/api/pair", .method = HTTP_POST, .handler = pair},
+        {.uri = "/api/reminder", .method = HTTP_POST, .handler = reminder},
         {.uri = "/api/weather", .method = HTTP_GET, .handler = weather_get},
         {.uri = "/api/weather", .method = HTTP_POST, .handler = weather_post},
         {.uri = "/api/ai", .method = HTTP_GET, .handler = ai_snapshot},
@@ -911,6 +938,7 @@ esp_err_t remote_control_enable(bool enabled)
         (void)privacy_update();
         (void)media_camera_remote(false);
         remote_device_cancel();
+        remote_reminder_clear();
         ai_control_cancel();
         /* `running` describes the current session's listener only. Clear it here:
            the PIN and token are wiped below, but the previous httpd was still up

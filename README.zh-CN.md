@@ -2,6 +2,8 @@
 
 [English](README.md) · **中文**
 
+**DSH 任务完成提醒：** 可与 [reminder-dsh](https://github.com/KeS1Ke/reminder-dsh) 通过 Wi-Fi 联动。将设备连接电脑热点或同一局域网，在 **Setting → Phone control → Address mode** 查看地址及六位码，再到电脑 DSH **设置 → 通知 → ESP32 Wi-Fi 完成提醒** 点击 **配对并启用**、**发送测试提醒**。任务成功完成后显示会话标题、最终回复摘录并播放两声提示音。至少启用一个媒体模块并调高媒体音量；提示音不需要 SD 卡文件。设备重启或重开 Phone control 后需重新配对，此配对会话供电脑或手机中的一个使用。实机屏幕、Wi-Fi 延迟与扬声器仍待验收。
+
 **2026-10-22 手机控制更新：** 已实现扫码自动配对、手机启停摄像头、页面/媒体/设置/Wi-Fi/模块遥控、浏览器音频转换和电脑视频转码工具。ESP-IDF 5.5.5 构建与宿主测试通过，真机验收待完成。见[手机控制说明](docs/手机控制.md)。
 
 基于 ESP-IDF 5.5.5 与 LVGL 9.2.0 的正点原子 ESP32-S3-BOX3 固件。七个图块分别打开 **Setting、Gallery、Video、Audio、Camera、Plans、Modules**，屏幕随 SC7A20H 的重力方向在横屏、竖屏及各自的反向之间切换。

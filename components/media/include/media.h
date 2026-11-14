@@ -14,6 +14,10 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw, bool a
    check as media_sd_ready(): no card still previews, only saving fails. */
 bool media_ready(void);
 bool media_sd_ready(void);
+/* Nonblocking chime mixed by the existing output task. Works without an SD card;
+   does not resume paused music. false when the speaker was not initialized.
+   Uses the existing media volume (zero remains silent). */
+bool media_notification_sound(void);
 /* Queue a completed upload for append on the media task (no index reordering).
    false: pending slot unavailable; the saved file remains discoverable on boot. */
 bool media_import_file(const char *path);

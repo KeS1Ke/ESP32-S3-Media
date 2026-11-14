@@ -1,5 +1,6 @@
 #include "media_internal.h"
 #include "audio_input_internal.h"
+#include "notification_tone.h"
 
 #include <string.h>
 
@@ -94,6 +95,27 @@ static void audio_out_task(void *arg);
    DMA ring drains (~46 ms) and the speaker goes quiet, while the PCM ring keeps its
    contents so resuming continues exactly where it left off. */
 static volatile bool out_active;
+static portMUX_TYPE notification_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool notification_pending;
+
+bool media_notification_sound(void)
+{
+    if (!ready || !out_task) return false;
+    portENTER_CRITICAL(&notification_lock);
+    notification_pending = true;
+    portEXIT_CRITICAL(&notification_lock);
+    xTaskNotifyGive(out_task);
+    return true;
+}
+
+static bool notification_take(void)
+{
+    portENTER_CRITICAL(&notification_lock);
+    bool pending = notification_pending;
+    notification_pending = false;
+    portEXIT_CRITICAL(&notification_lock);
+    return pending;
+}
 
 /* --- Starvation sentinel ----------------------------------------------------------
    The DMA ring (4 x 512 frames, ~46 ms) is the last buffer before the DAC and the only
@@ -607,18 +629,27 @@ static void audio_out_task(void *arg)
     (void)arg;
     /* i2s_channel_write copies this CPU staging area into its internal DMA ring. */
     static EXT_RAM_BSS_ATTR int16_t stage[AUDIO_STAGE_BYTES / sizeof(int16_t)];
+    notification_tone_t tone = { .frame = UINT32_MAX };
     while (true) {
-        if (!out_active || !ready || !tx) {
+        if (notification_take()) notification_tone_start(&tone);
+        const bool ringing = notification_tone_active(&tone);
+        if ((!out_active && !ringing) || !ready || !tx) {
             /* Also the idle wait: a start or a resume notifies this task, so the first
                buffer goes out without waiting for the next poll. */
             xTaskNotifyWait(0, 0, NULL, portMAX_DELAY);
             continue;
         }
-        const size_t got = xStreamBufferReceive(pcm_ring, stage, sizeof(stage), pdMS_TO_TICKS(50));
+        size_t got = out_active ? xStreamBufferReceive(pcm_ring, stage, sizeof(stage),
+            ringing ? 0 : pdMS_TO_TICKS(50)) : 0;
+        if (got < sizeof(int16_t) * 2 && ringing) {
+            got = sizeof(stage);
+            memset(stage, 0, sizeof(stage));
+        }
         /* Nothing buffered: stay quiet. The DMA ring drains into silence (auto_clear)
            and resumes the moment the producer catches up. */
         if (got < sizeof(int16_t) * 2) continue;
         const size_t framed = got & ~(size_t)(sizeof(int16_t) * 2 - 1);
+        notification_tone_mix(&tone, stage, framed / (sizeof(int16_t) * 2));
         dma_feed(stage, framed);
     }
 }
