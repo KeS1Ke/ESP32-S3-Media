@@ -19,13 +19,12 @@ static const menu_entry_t menu_entries[] = {
     {SETTINGS_MODULE_VIDEO, PAGE_VIDEO, _binary_icon_video_rgb565a8_start},
     {SETTINGS_MODULE_AUDIO, PAGE_AUDIO, _binary_icon_audio_rgb565a8_start},
     {SETTINGS_MODULE_CAMERA, PAGE_CAMERA, _binary_icon_camera_rgb565a8_start},
-    {SETTINGS_MODULE_PLANS, PAGE_PLANS, _binary_icon_plans_rgb565a8_start},
 };
 #define MENU_ENTRY_COUNT (int)(sizeof(menu_entries) / sizeof(menu_entries[0]))
 /* One tile per block plus the Modules tile. */
 #define MENU_MAX (MENU_ENTRY_COUNT + 1)
 
-/* One image per button. The art is an iOS-style app tile -- gradient, squircle,
+/* One image per button. The art is a Material 3 app tile -- gradient, squircle,
    white Material-like glyph and a baked drop shadow -- composited by
    assets/icons/make_icons.py into 66x66 RGB565A8 blobs and embedded through
    EMBED_FILES. The picture *is* the button: ui_create_menu() keeps the button
@@ -48,10 +47,9 @@ static void menu_event(lv_event_t *event)
     ui_rebuild_requested = true;
 }
 
-/* Landscape: one row up to four tiles, otherwise two rows (4+3 for seven).
-   Portrait: two columns, one to four rows, inside a dock that shrinks with the
-   number of visible blocks. Tile pitch is 74 px in both orientations, which
-   keeps four 66 px tiles inside 320 px and four 74 px buttons inside 320 px. */
+/* Landscape: one row up to four tiles, otherwise two rows (3+3 for six).
+   Portrait: two columns, one to three rows centered below the 26 px top
+   At-a-Glance pill bar (horizontal pitch 74 px, vertical pitch 68 px). */
 static void menu_place(lv_obj_t *button, int index, int count, bool portrait)
 {
     if (portrait) {
@@ -61,7 +59,7 @@ static void menu_place(lv_obj_t *button, int index, int count, bool portrait)
         const int in_row = count - first < 2 ? count - first : 2;
         const int col = index - first;
         const int x = ((2 * col) - (in_row - 1)) * 37;
-        const int y = row * 74 - (rows - 1) * 37;
+        const int y = row * 68 - (rows - 1) * 34 + 14;
         lv_obj_align(button, LV_ALIGN_CENTER, x, y);
         return;
     }
@@ -78,6 +76,40 @@ static void menu_place(lv_obj_t *button, int index, int count, bool portrait)
     lv_obj_align(button, LV_ALIGN_BOTTOM_MID, x, in_top ? -82 : -12);
 }
 
+static void create_top_pill(lv_obj_t *screen)
+{
+    lv_obj_t *pill = lv_obj_create(screen);
+    lv_obj_remove_style_all(pill);
+    lv_obj_set_size(pill, ui_screen_w - 24, 26);
+    lv_obj_align(pill, LV_ALIGN_TOP_MID, 0, 6);
+    lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(UI_SCRIM_BG), 0);
+    lv_obj_set_style_bg_opa(pill, (lv_opa_t)191, 0);
+    lv_obj_set_style_border_width(pill, 1, 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(UI_SCRIM_BORDER), 0);
+    lv_obj_set_style_border_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    ui_google_dots(pill, 5, 7, LV_ALIGN_LEFT_MID, 10, 0);
+
+    lv_obj_t *brand = ui_label(pill, "Google BOX3", 12, 0xFFFFFF);
+    lv_obj_align(brand, LV_ALIGN_LEFT_MID, 42, 0);
+
+    /* ui_wifi_status_icon_create paints light-surface colors (UI_ACCENT/UI_TEXT/muted grey),
+       so mount it on a compact white status chip for crisp contrast inside the dark pill. */
+    lv_obj_t *wifi_chip = lv_obj_create(pill);
+    lv_obj_remove_style_all(wifi_chip);
+    lv_obj_set_size(wifi_chip, 28, 18);
+    lv_obj_align(wifi_chip, LV_ALIGN_RIGHT_MID, -6, 0);
+    lv_obj_set_style_radius(wifi_chip, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(wifi_chip, lv_color_hex(UI_PANEL), 0);
+    lv_obj_set_style_bg_opa(wifi_chip, LV_OPA_90, 0);
+    lv_obj_clear_flag(wifi_chip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *wifi_icon = ui_wifi_status_icon_create(wifi_chip);
+    lv_obj_center(wifi_icon);
+}
+
 void ui_create_menu(void)
 {
     lv_obj_t *screen = lv_screen_active();
@@ -87,7 +119,7 @@ void ui_create_menu(void)
     lv_obj_set_style_bg_grad_dir(screen, LV_GRAD_DIR_NONE, 0);
 
     static lv_image_dsc_t background;
-    /* User-supplied wallpaper (assets/menu-bg-*.rgb565); no dark wash — art is
+    /* User-supplied wallpaper (assets/menu-bg-*.rgb565); no dark wash -- art is
        already dark space and a wash muddies the accretion-disk glow. Icon tiles
        stay readable on their own opaque squircle art. */
     ui_bind_rgb565(&background,
@@ -99,6 +131,8 @@ void ui_create_menu(void)
     lv_obj_set_size(image, ui_screen_w, ui_screen_h);
     lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
     lv_obj_move_background(image);
+
+    create_top_pill(screen);
 
     /* Collect the visible tiles: enabled blocks in desktop order, Modules last. */
     const uint8_t *blobs[MENU_MAX];
@@ -114,26 +148,9 @@ void ui_create_menu(void)
     ++count;
 
     const bool portrait = ui_screen_h > ui_screen_w;
-    lv_obj_t *parent = screen;
-    if (portrait) {
-        const int rows = (count + 1) / 2;
-        lv_obj_t *dock = lv_obj_create(screen);
-        lv_obj_set_size(dock, 196, rows * 74 + 4);
-        lv_obj_align(dock, LV_ALIGN_BOTTOM_MID, 0, -8);
-        lv_obj_set_style_radius(dock, 24, 0);
-        lv_obj_set_style_bg_color(dock, lv_color_hex(UI_MENU_DOCK_BG), 0);
-        lv_obj_set_style_bg_opa(dock, LV_OPA_40, 0);
-        lv_obj_set_style_border_color(dock, lv_color_hex(UI_MENU_DOCK_BORDER), 0);
-        lv_obj_set_style_border_opa(dock, LV_OPA_40, 0);
-        lv_obj_set_style_border_width(dock, 1, 0);
-        lv_obj_set_style_pad_all(dock, 0, 0);
-        lv_obj_clear_flag(dock, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(dock, LV_OBJ_FLAG_SCROLLABLE);
-        parent = dock;
-    }
     for (int i = 0; i < count; ++i) {
-        lv_obj_t *button = lv_button_create(parent);
-        lv_obj_set_size(button, portrait ? 74 : 66, portrait ? 74 : 66);
+        lv_obj_t *button = lv_button_create(screen);
+        lv_obj_set_size(button, portrait ? 74 : 66, 66);
         menu_place(button, i, count, portrait);
         /* The button is the touch target only: background, border and shadow all
            stay off so the tile picture is the entire visual. */

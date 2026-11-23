@@ -10,7 +10,6 @@ static const char *TAG = "box3_menu";
 void ui_gallery_show_placeholder(void)
 {
     const bool portrait = ui_screen_h > ui_screen_w;
-    if (!ui_gallery_image) return;
     ui_bind_rgb565(&ui_gallery_image_dsc,
                    (const uint16_t *)(portrait ? _binary_school_240x320_rgb565_start : _binary_school_320x240_rgb565_start),
                    portrait ? BOARD_LCD_NATIVE_WIDTH : BOARD_LCD_WIDTH,
@@ -41,8 +40,8 @@ void ui_create_gallery(void)
     const int box_h = ui_screen_h;
     const bool portrait = ui_screen_h > ui_screen_w;
 
-    /* Black stage — no header, no tool strip. */
-    lv_obj_set_style_bg_color(ui_root, lv_color_hex(0x000000), 0);
+    /* Dark stage -- no header, no tool strip. */
+    lv_obj_set_style_bg_color(ui_root, lv_color_hex(0x0E1116), 0);
     lv_obj_set_style_bg_grad_dir(ui_root, LV_GRAD_DIR_NONE, 0);
     lv_obj_set_style_bg_opa(ui_root, LV_OPA_COVER, 0);
 
@@ -56,14 +55,10 @@ void ui_create_gallery(void)
     lv_obj_set_size(ui_gallery_image, ui_gallery_image_dsc.header.w, ui_gallery_image_dsc.header.h);
     ui_gallery_apply_scale();
 
-    /* Tiny counter overlay only — no Prev/Next/Zoom/Info touch chrome. */
-    ui_gallery_status = ui_label(ui_root, "", 14, 0xEEEEEE);
-    lv_obj_set_style_bg_color(ui_gallery_status, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(ui_gallery_status, LV_OPA_50, 0);
-    lv_obj_set_style_pad_hor(ui_gallery_status, 6, 0);
-    lv_obj_set_style_pad_ver(ui_gallery_status, 2, 0);
-    lv_obj_set_style_radius(ui_gallery_status, 4, 0);
-    lv_obj_align(ui_gallery_status, LV_ALIGN_BOTTOM_MID, 0, -6);
+    /* Floating Google Photos pill badge -- no Prev/Next/Zoom/Info touch chrome. */
+    ui_gallery_status = ui_label(ui_root, "", 12, 0xF1F3F4);
+    ui_pill_overlay(ui_gallery_status, LV_OPA_80, LV_RADIUS_CIRCLE, 12, 4);
+    lv_obj_align(ui_gallery_status, LV_ALIGN_BOTTOM_MID, 0, -8);
 
     ui_gallery_shown_frame = -1;
     media_view_request(box_w, box_h);

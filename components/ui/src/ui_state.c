@@ -31,23 +31,9 @@ lv_timer_t *ui_camera_timer;
 lv_obj_t *ui_home_labels[3];
 bool ui_rebuild_requested;
 
-void ui_go_back(void)
-{
-    if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_WIFI && ui_wifi_back()) return;
-    switch (ui_page) {
-    case PAGE_WEATHER:
-    case PAGE_WIFI: ui_page = PAGE_HOME; break;
-    case PAGE_USAGE: ui_page = PAGE_PLANS; break;
-    default: ui_page = PAGE_MENU; break;
-    }
-    ui_rebuild_requested = true;
-}
-
 void ui_create_for_page(ui_page_t page)
 {
     switch (page) {
-    case PAGE_WEATHER: ui_create_weather(); break;
     case PAGE_HOME: ui_create_home(); break;
     case PAGE_MODULES: ui_create_modules(); break;
     case PAGE_GALLERY: ui_create_gallery(); break;
@@ -55,13 +41,7 @@ void ui_create_for_page(ui_page_t page)
     case PAGE_CAMERA: ui_create_camera(); break;
     case PAGE_VIDEO: ui_create_video(); break;
     case PAGE_WIFI: ui_create_wifi(); break;
-    case PAGE_PLANS: ui_create_plans(); break;
-    case PAGE_USAGE: ui_create_usage(); break;
-    case PAGE_SETTINGS: ui_create_home(); break;
     case PAGE_MENU:
     default: break;
     }
 }
-
-lv_obj_t *ui_settings_auto_switch;
-lv_obj_t *ui_home_titles[3];

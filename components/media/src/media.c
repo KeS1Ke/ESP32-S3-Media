@@ -1,6 +1,7 @@
 #include "media.h"
 #include "media_internal.h"
 #include "media_command_queue.h"
+#include "media_audio_policy.h"
 #include "board.h"
 
 #include <dirent.h>
@@ -19,6 +20,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "box3_media";
 #define MEDIA_MAX_ITEMS 40
@@ -58,10 +60,6 @@ static bool codec_ready;
 /* Set only after media_start() allocated every buffer and the media task was
    created. Stays false on OOM or task-create failure so the UI can show it. */
 static volatile int media_ok;
-static volatile int volume_percent = 25;
-/* The volume slider runs in the LVGL task and must not block it on I2C: it
-   stores the target value and raises this flag for the media task to apply. */
-static volatile int volume_dirty;
 static int audio_state;
 static int audio_index;
 static audio_file_t *audio;
@@ -92,15 +90,15 @@ static volatile int frame_id;
 /* Keep buffer, dimensions and serial in one snapshot across both cores. Only
    these few metadata accesses run under the lock; decoding stays outside it. */
 static portMUX_TYPE frame_mux = portMUX_INITIALIZER_UNLOCKED;
-/* Guards the Audio title pixels together with their box and id. The media task
-   renders into the back buffer outside this lock and commits front/box/id under
-   it; the UI copies the front buffer under the same lock. That is what makes a
-   continuously republished marquee safe: the flip cannot land between the UI's
-   geometry read and its memcpy (which would hand it half old, half new pixels),
-   and a copy that does not fit fails before touching the caller's buffer, which
-   is the image LVGL is displaying. No SD or font access runs inside it: the
-   glyph cells are already decoded. */
-static portMUX_TYPE title_mux = portMUX_INITIALIZER_UNLOCKED;
+/* A task mutex keeps the front buffer pinned during the PSRAM copy, with
+   interrupts enabled. Both the media task and the UI can take it. */
+static StaticSemaphore_t title_mutex_storage;
+static SemaphoreHandle_t title_mutex;
+/* Publish a coherent status copy without exposing the decoder, catalog or
+   strings being updated by the media task. */
+static portMUX_TYPE status_mux = portMUX_INITIALIZER_UNLOCKED;
+static media_audio_info_t audio_status = {.detail = "No SD card"};
+static media_view_info_t view_status = {.detail = "No SD card"};
 /* Which frame id each of the two frame buffers currently holds, published with
    the frame itself. Together with ui_bound_frame it lets the media task skip a
    buffer the UI is still scanning out (see wait_frame_buffer()). */
@@ -133,9 +131,9 @@ static volatile int box_serial;
 static volatile int video_stop;
 static volatile int video_pause;
 static volatile int video_active;
-static volatile int mode;
-static volatile int text_page;
-static volatile int text_pages = 1;
+static int view_mode;
+static int text_page;
+static int text_pages = 1;
 static int decoded_serial = -1;
 static volatile int view_armed;
 /* Staged by the media task with the epoch of the view command that requested
@@ -249,20 +247,25 @@ static int compare_items(const void *left, const void *right)
 static void add_file(int kind, const char *dir, const char *name)
 {
     if (__atomic_load_n(&counts[kind], __ATOMIC_ACQUIRE) >= MEDIA_MAX_ITEMS) return;
-    item_t *item = &list_of(kind)[counts[kind]];
-    int wrote = snprintf(item->path, sizeof(item->path), "%s/%s", dir, name);
-    if (wrote > 0 && wrote < (int)sizeof(item->path)) {
-        __atomic_fetch_add(&counts[kind], 1, __ATOMIC_RELEASE);
+    char full[288];
+    int wrote = snprintf(full, sizeof(full), "%s/%s", dir, name);
+    if (wrote <= 0 || wrote >= (int)sizeof(full)) {
+        /* The file is dropped from the catalog, so say so instead of leaving the
+           user wondering where it went (rate limited: one mount can overflow many). */
+        static int64_t last_warn = -10000000;
+        int64_t now = esp_timer_get_time();
+        if (now - last_warn > 5000000) {
+            last_warn = now;
+            ESP_LOGW(TAG, "path too long, skipped: %s/%s", dir, name);
+        }
         return;
     }
-    /* The file is dropped from the catalog, so say so instead of leaving the
-       user wondering where it went (rate limited: one mount can overflow many). */
-    static int64_t last_warn = -10000000;
-    int64_t now = esp_timer_get_time();
-    if (now - last_warn > 5000000) {
-        last_warn = now;
-        ESP_LOGW(TAG, "path too long, skipped: %s/%s", dir, name);
+    portENTER_CRITICAL(&command_mux);
+    if (counts[kind] < MEDIA_MAX_ITEMS) {
+        memcpy(list_of(kind)[counts[kind]].path, full, (size_t)wrote + 1);
+        __atomic_fetch_add(&counts[kind], 1, __ATOMIC_RELEASE);
     }
+    portEXIT_CRITICAL(&command_mux);
 }
 
 static void scan_dir(const char *dir)
@@ -307,18 +310,18 @@ static const char *audio_title_text(void)
 
 /* Draw one viewport of the prepared line and publish it. Only the media task
    calls this, so it is the single writer of the title buffers; the back buffer is
-   the one the UI is not copying, and it only becomes the front under title_mux. */
+   the one the UI is not copying, and it only becomes the front under title_mutex. */
 static void audio_title_paint(int width, int offset)
 {
     if (!audio_title_line || !audio_title[0] || !audio_title[1]) return;
     int front = __atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE);
-    int back = (front == 0 || front == 1) ? 1 - front : 0;
+    int back = 1 - front;
     text_title_render(audio_title_line, audio_title[back], width, TEXT_TITLE_LINE_H, offset);
-    portENTER_CRITICAL(&title_mux);
+    xSemaphoreTake(title_mutex, portMAX_DELAY);
     __atomic_store_n(&audio_title_front_w, width, __ATOMIC_RELEASE);
     __atomic_store_n(&audio_title_front, back, __ATOMIC_RELEASE);
     __atomic_fetch_add(&audio_title_id, 1, __ATOMIC_RELEASE);
-    portEXIT_CRITICAL(&title_mux);
+    xSemaphoreGive(title_mutex);
 }
 
 /* The box the next draw uses, normalised the same way media_title_area() and the
@@ -338,7 +341,6 @@ static int audio_title_box(void)
    not spin on it. */
 static bool audio_title_ensure(const char *title)
 {
-    if (!title) return false;
     if (strcmp(title, audio_title_source) == 0) return false;
     const int64_t now = esp_timer_get_time();
     if (audio_title_fail_us && now - audio_title_fail_us < 2000000) return false;
@@ -503,7 +505,7 @@ static bool open_audio_index(int index, bool flush)
     if (!sd_ready || counts[KIND_AUDIO] <= 0 || !codec_ready) return false;
     if (index < 0) index = counts[KIND_AUDIO] - 1;
     if (index >= counts[KIND_AUDIO]) index = 0;
-    __atomic_store_n(&audio_index, index, __ATOMIC_RELEASE);
+    audio_index = index;
     audio = audio_file_open(list_of(KIND_AUDIO)[audio_index].path);
     /* The title is rendered by tick_audio_title() on the NEXT pass, not here: this
        function runs on the same task that feeds the speaker, so every millisecond spent
@@ -523,12 +525,13 @@ static bool open_audio_index(int index, bool flush)
 
 static void audio_slice(void)
 {
-    if (audio_state != 1) return;
-    if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
-        /* Explicit play asks LVGL to open Audio. Wait for its acknowledgement
-           before decoding; once shown, leaving pauses just like local playback. */
-        if (__atomic_load_n(&audio_page_request, __ATOMIC_ACQUIRE)) return;
-        set_audio_state(2);
+    const media_audio_slice_t slice = media_audio_decide_slice(
+        (media_player_state_t)audio_state,
+        __atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&audio_page_request, __ATOMIC_ACQUIRE));
+    if (slice == MEDIA_AUDIO_SKIP_SLICE) return;
+    if (slice == MEDIA_AUDIO_PAUSE_SLICE) {
+        set_audio_state(MEDIA_PLAYER_PAUSED);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
         return;
     }
@@ -593,7 +596,7 @@ bool media_should_yield(void)
         sole_step = true;
     }
     portEXIT_CRITICAL(&command_mux);
-    if (sole_step && prefetch_running && prefetch_target >= 0 && mode == MEDIA_VIEW_PICTURE) {
+    if (sole_step && prefetch_running && prefetch_target >= 0 && media_view_get() == MEDIA_VIEW_PICTURE) {
         int count = counts[KIND_PICTURE];
         if (count > 1) {
             int want = head.kind == MEDIA_COMMAND_VIEW_NEXT ? (indexes[KIND_PICTURE] + 1) % count
@@ -634,53 +637,106 @@ void media_idle_slice(void)
     vTaskDelay(1);
 }
 
-static void take_audio_cmd(int cmd)
+static void take_audio_cmd(media_command_kind_t command)
 {
-    if (cmd == 0) return;
-    if (!sd_ready) {
-        /* Consumed and refused: leaving the slot set for the card that shows up
-           later would replay the command against a catalog the user never saw. */
-        snprintf(audio_detail, sizeof(audio_detail), "No SD card");
-        return;
-    }
-    if (!codec_ready) {
-        snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
-        return;
-    }
-    if (counts[KIND_AUDIO] <= 0) {
-        snprintf(audio_detail, sizeof(audio_detail), "No music");
-        return;
-    }
-    if (cmd == 2 || cmd == 3) {
-        int delta = cmd == 2 ? 1 : counts[KIND_AUDIO] - 1;
-        bool was_playing = audio_state == 1;
-        /* The user asked for this track: drop what is queued for the old one instead
-           of playing it on for another ring's worth. */
-        open_audio_index((audio_index + delta) % counts[KIND_AUDIO], true);
-        set_audio_state(was_playing && audio ? 1 : 0);
-        if (!was_playing) snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
-        return;
-    }
-    if (cmd == 4 && !__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE))
-        __atomic_store_n(&audio_page_request, 1, __ATOMIC_RELEASE);
-    else if (cmd == 1 || cmd == 5)
+    const media_player_state_t previous = (media_player_state_t)audio_state;
+    const media_audio_decision_t decision = media_audio_decide_command(
+        command, sd_ready, codec_ready, counts[KIND_AUDIO], audio_index, previous,
+        __atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE));
+    if (decision.page == MEDIA_AUDIO_PAGE_DISMISS) {
         __atomic_store_n(&audio_page_request, 0, __ATOMIC_RELEASE);
-    if ((cmd == 4 && audio_state == 1) || (cmd == 5 && audio_state != 1)) return;
-    if (audio_state == 1) {
-        set_audio_state(2);
+    }
+    switch (decision.effect) {
+    case MEDIA_AUDIO_KEEP:
+        if (decision.page == MEDIA_AUDIO_PAGE_REQUEST) {
+            __atomic_store_n(&audio_page_request, 1, __ATOMIC_RELEASE);
+        }
+        break;
+    case MEDIA_AUDIO_NO_CARD:
+        snprintf(audio_detail, sizeof(audio_detail), "No SD card");
+        break;
+    case MEDIA_AUDIO_NO_CODEC:
+        snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
+        break;
+    case MEDIA_AUDIO_NO_TRACK:
+        snprintf(audio_detail, sizeof(audio_detail), "No music");
+        break;
+    case MEDIA_AUDIO_SELECT: {
+        /* Drop queued audio for an explicit track change at the first new PCM. */
+        const bool opened = open_audio_index(decision.track, true);
+        set_audio_state(media_audio_selected_state(previous, opened));
+        if (opened && previous != MEDIA_PLAYER_PLAYING)
+            snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
+        break;
+    }
+    case MEDIA_AUDIO_STOP_FEEDING:
+        set_audio_state(MEDIA_PLAYER_PAUSED);
         snprintf(audio_detail, sizeof(audio_detail), "Paused %d/%d", audio_index + 1, counts[KIND_AUDIO]);
-    } else if (audio) {
-        set_audio_state(1);
-    } else if (open_audio_index(audio_index, true)) {
-        set_audio_state(1);
+        break;
+    case MEDIA_AUDIO_START: {
+        const bool started = audio || open_audio_index(audio_index, true);
+        if (started) set_audio_state(MEDIA_PLAYER_PLAYING);
+        if (started && decision.page == MEDIA_AUDIO_PAGE_REQUEST) {
+            __atomic_store_n(&audio_page_request, 1, __ATOMIC_RELEASE);
+        }
+        break;
+    }
     }
 }
 
-static int view_kind(void)
+static int view_kind(media_view_t selected)
 {
-    if (mode == MEDIA_VIEW_VIDEO) return KIND_VIDEO;
-    if (mode == MEDIA_VIEW_TEXT) return KIND_TEXT;
+    if (selected == MEDIA_VIEW_VIDEO) return KIND_VIDEO;
+    if (selected == MEDIA_VIEW_TEXT) return KIND_TEXT;
     return KIND_PICTURE;
+}
+
+static const char *view_empty_detail(media_view_t selected)
+{
+    if (selected == MEDIA_VIEW_VIDEO) return "No videos";
+    if (selected == MEDIA_VIEW_TEXT) return "No text";
+    return "No pictures";
+}
+
+/* Caller holds command_mux. Populates mode, index, count, page and name. */
+static void fill_view_snapshot_locked(media_view_info_t *info, media_view_t mode)
+{
+    const int kind = view_kind(mode);
+    const bool card_ready = __atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE);
+    const int count = card_ready ? counts[kind] : 0;
+    const int index = (count > 0 && indexes[kind] >= 0 && indexes[kind] < count) ? indexes[kind] : 0;
+    info->mode = mode;
+    info->index = index;
+    info->count = count;
+    info->page = __atomic_load_n(&text_page, __ATOMIC_RELAXED);
+    if (count > 0) {
+        snprintf(info->name, sizeof(info->name), "%.*s", (int)sizeof(info->name) - 1,
+                 base_name(list_of(kind)[index].path));
+    } else {
+        info->name[0] = '\0';
+    }
+}
+
+static void publish_media_status(void)
+{
+    media_audio_info_t audio_info = {
+        .state = audio_state,
+        .index = audio_index,
+        .count = counts[KIND_AUDIO],
+        .position_ms = __atomic_load_n(&audio_position_ms_snapshot, __ATOMIC_RELAXED),
+        .duration_ms = __atomic_load_n(&audio_duration_ms_snapshot, __ATOMIC_RELAXED),
+    };
+    memcpy(audio_info.detail, audio_detail, sizeof(audio_info.detail));
+
+    portENTER_CRITICAL(&command_mux);
+    media_view_info_t view_info = {.pages = text_pages};
+    fill_view_snapshot_locked(&view_info, media_view_get());
+    memcpy(view_info.detail, view_detail, sizeof(view_info.detail));
+    portENTER_CRITICAL(&status_mux);
+    audio_status = audio_info;
+    view_status = view_info;
+    portEXIT_CRITICAL(&status_mux);
+    portEXIT_CRITICAL(&command_mux);
 }
 
 static void forget_frames(void);
@@ -774,7 +830,8 @@ static void take_view_cmd(int cmd, uint32_t epoch)
         portEXIT_CRITICAL(&command_mux);
         return;
     }
-    kind = view_kind();
+    media_view_t selected = media_view_get();
+    kind = view_kind(selected);
     /* Consumed even without a card. Mode and page are pure state the UI shows,
        but anything that needs the catalog or a file is skipped, and want_video
        only ever goes high when the card, the mode and a video file allow it. */
@@ -783,22 +840,23 @@ static void take_view_cmd(int cmd, uint32_t epoch)
             int delta = cmd == 1 ? 1 : counts[kind] - 1;
             indexes[kind] = (indexes[kind] + delta) % counts[kind];
         }
-        text_page = 0;
+        __atomic_store_n(&text_page, 0, __ATOMIC_RELAXED);
         decoded_serial = -1;
-        if (mode == MEDIA_VIEW_VIDEO) {
+        if (selected == MEDIA_VIEW_VIDEO) {
             want_video = sd_ready && counts[KIND_VIDEO] > 0;
             if (want_video) want_video_epoch = epoch;
         }
     } else if (cmd == 3) {
-        mode = (mode + 1) % 3;
-        text_page = 0;
+        selected = (media_view_t)((selected + 1) % 3);
+        __atomic_store_n(&view_mode, selected, __ATOMIC_RELEASE);
+        __atomic_store_n(&text_page, 0, __ATOMIC_RELAXED);
         decoded_serial = -1;
-        want_video = sd_ready && mode == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
+        want_video = sd_ready && selected == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
         if (want_video) want_video_epoch = epoch;
     } else if (cmd == 4 || cmd == 5) {
-        text_page += cmd == 4 ? 1 : -1;
+        __atomic_fetch_add(&text_page, cmd == 4 ? 1 : -1, __ATOMIC_RELAXED);
         decoded_serial = -1;
-    } else if (cmd == 6 && mode == MEDIA_VIEW_VIDEO) {
+    } else if (cmd == 6 && selected == MEDIA_VIEW_VIDEO) {
         want_video = sd_ready && counts[KIND_VIDEO] > 0;
         if (want_video) want_video_epoch = epoch;
         __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
@@ -818,11 +876,8 @@ static void dispatch_one_command(void)
     if (!have) return;
     /* One pop per pass. Kind is mapped out here so take_audio_cmd can open the
        file without holding command_mux. */
-    if (command.kind == MEDIA_COMMAND_AUDIO_TOGGLE) take_audio_cmd(1);
-    else if (command.kind == MEDIA_COMMAND_AUDIO_NEXT) take_audio_cmd(2);
-    else if (command.kind == MEDIA_COMMAND_AUDIO_PREV) take_audio_cmd(3);
-    else if (command.kind == MEDIA_COMMAND_AUDIO_PLAY) take_audio_cmd(4);
-    else if (command.kind == MEDIA_COMMAND_AUDIO_PAUSE) take_audio_cmd(5);
+    if (command.kind <= MEDIA_COMMAND_AUDIO_PAUSE)
+        take_audio_cmd(command.kind);
     else if (command.kind == MEDIA_COMMAND_VIEW_NEXT) view_cmd = 1;
     else if (command.kind == MEDIA_COMMAND_VIEW_PREV) view_cmd = 2;
     else if (command.kind == MEDIA_COMMAND_VIEW_CYCLE) view_cmd = 3;
@@ -885,15 +940,37 @@ static void forget_frames(void)
     prefetch_failed_index = -1;
 }
 
+/* The two rendering buffers are required. Prefetch is optional. On success,
+   the caller takes ownership of all three pointers; on failure all out-params
+   are NULL. */
+static bool alloc_gallery_buffers(size_t bytes, uint16_t **first_out, uint16_t **second_out, uint16_t **prefetch_out)
+{
+    const unsigned caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    *first_out = NULL;
+    *second_out = NULL;
+    *prefetch_out = NULL;
+    uint16_t *first = heap_caps_malloc(bytes, caps);
+    if (!first) return false;
+    uint16_t *second = heap_caps_malloc(bytes, caps);
+    if (!second) {
+        heap_caps_free(first);
+        return false;
+    }
+    *first_out = first;
+    *second_out = second;
+    *prefetch_out = heap_caps_malloc(bytes, caps);
+    return true;
+}
+
 /* The media task is the sole allocator. The UI owns a published Gallery
    frame until it explicitly releases its lease after deleting the image. */
 static void release_gallery_if_idle(void)
 {
     uint16_t *old[3] = {0};
     portENTER_CRITICAL(&command_mux);
-    bool idle = !__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) &&
-                !__atomic_load_n(&video_active, __ATOMIC_ACQUIRE) &&
-                __atomic_load_n(&ui_bound_frame, __ATOMIC_ACQUIRE) < 0;
+    bool idle = !(__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) ||
+                  __atomic_load_n(&video_active, __ATOMIC_ACQUIRE) ||
+                  __atomic_load_n(&ui_bound_frame, __ATOMIC_ACQUIRE) >= 0);
     if (idle) {
         portENTER_CRITICAL(&frame_mux);
         old[0] = frames[0]; old[1] = frames[1]; old[2] = prefetch_buf;
@@ -918,10 +995,10 @@ static void prepare_gallery_resources(void)
     int64_t now = esp_timer_get_time();
     if (now < retry_after) return;
     const size_t bytes = MEDIA_MAX_W * MEDIA_MAX_H * sizeof(uint16_t);
-    uint16_t *first = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    uint16_t *second = first ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
-    if (!first || !second) {
-        heap_caps_free(first); heap_caps_free(second);
+    uint16_t *first = NULL;
+    uint16_t *second = NULL;
+    uint16_t *prefetch = NULL;
+    if (!alloc_gallery_buffers(bytes, &first, &second, &prefetch)) {
         snprintf(view_detail, sizeof(view_detail), "Gallery low memory - retry");
         retry_after = now + 2000000;
         return;
@@ -930,7 +1007,7 @@ static void prepare_gallery_resources(void)
     frames[0] = first; frames[1] = second;
     portEXIT_CRITICAL(&frame_mux);
     /* Prefetch is optional; a missing cache must not disable the Gallery. */
-    prefetch_buf = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    prefetch_buf = prefetch;
     retry_after = 0;
     forget_frames(); decoded_serial = -1;
 }
@@ -938,11 +1015,11 @@ static void prepare_gallery_resources(void)
 static void update_title_resources(void)
 {
     if (!__atomic_load_n(&audio_visible, __ATOMIC_ACQUIRE)) {
-        portENTER_CRITICAL(&title_mux);
+        xSemaphoreTake(title_mutex, portMAX_DELAY);
         uint16_t *first = audio_title[0], *second = audio_title[1];
         audio_title[0] = audio_title[1] = NULL;
         audio_title_front_w = 0;
-        portEXIT_CRITICAL(&title_mux);
+        xSemaphoreGive(title_mutex);
         heap_caps_free(first); heap_caps_free(second);
         if (audio_title_line) {
             text_title_free(audio_title_line); audio_title_line = NULL;
@@ -961,10 +1038,10 @@ static void update_title_resources(void)
     if (!first || !second) {
         heap_caps_free(first); heap_caps_free(second); retry_after = now + 2000000; return;
     }
-    portENTER_CRITICAL(&title_mux);
+    xSemaphoreTake(title_mutex, portMAX_DELAY);
     audio_title[0] = first; audio_title[1] = second;
     audio_title_front_w = 0;
-    portEXIT_CRITICAL(&title_mux);
+    xSemaphoreGive(title_mutex);
     retry_after = 0;
     __atomic_store_n(&audio_title_dirty, 1, __ATOMIC_RELEASE);
 }
@@ -995,14 +1072,14 @@ static void show_view(void)
         decoded_serial = serial;
         return;
     }
-    int kind = view_kind();
+    const media_view_t selected = media_view_get();
+    int kind = view_kind(selected);
     if (counts[kind] <= 0) {
-        snprintf(view_detail, sizeof(view_detail), mode == MEDIA_VIEW_VIDEO ? "No videos" :
-                                                    mode == MEDIA_VIEW_TEXT ? "No text" : "No pictures");
+        snprintf(view_detail, sizeof(view_detail), "%s", view_empty_detail(selected));
         decoded_serial = serial;
         return;
     }
-    if (mode == MEDIA_VIEW_VIDEO) {
+    if (selected == MEDIA_VIEW_VIDEO) {
         /* Playback writes its own progress; sitting in the mode without one must
            not leave the previous picture or text detail on screen. */
         snprintf(view_detail, sizeof(view_detail), "%d/%d Video", indexes[KIND_VIDEO] + 1, counts[KIND_VIDEO]);
@@ -1017,7 +1094,7 @@ static void show_view(void)
        media task may have fetched it while the user was looking at the previous
        one. Both cases are a rebind, not a decode. */
     frame_content_t *current = &frame_content[front];
-    if (mode == MEDIA_VIEW_PICTURE && current->mode == mode && current->index == indexes[kind] &&
+    if (selected == MEDIA_VIEW_PICTURE && current->mode == selected && current->index == indexes[kind] &&
         current->box_w == width && current->box_h == height) {
         /* Re-entering the Gallery needs no new pixels or buffer publication. */
         snprintf(view_detail, sizeof(view_detail), "%d/%d %s", indexes[kind] + 1, counts[kind], current->info);
@@ -1026,7 +1103,7 @@ static void show_view(void)
         return;
     }
     frame_content_t *cached = &frame_content[front == 0 ? 1 : 0];
-    if (cached->mode == mode && cached->index == indexes[kind] && cached->box_w == width && cached->box_h == height) {
+    if (cached->mode == selected && cached->index == indexes[kind] && cached->box_w == width && cached->box_h == height) {
         /* Nothing to write: the panel is showing the other buffer, and this one
            already holds exactly this picture. */
         snprintf(view_detail, sizeof(view_detail), "%d/%d %s", indexes[kind] + 1, counts[kind], cached->info);
@@ -1035,7 +1112,7 @@ static void show_view(void)
         ESP_LOGI(TAG, "view %d/%d from the other frame buffer", indexes[kind] + 1, counts[kind]);
         return;
     }
-    const bool prefetched = mode == MEDIA_VIEW_PICTURE && prefetch_index == indexes[kind] &&
+    const bool prefetched = selected == MEDIA_VIEW_PICTURE && prefetch_index == indexes[kind] &&
                             prefetch_box_w == width && prefetch_box_h == height;
     /* Do not decode over the buffer the UI still shows; a command that arrives
        while waiting aborts this pass and the next one retries. */
@@ -1052,18 +1129,26 @@ static void show_view(void)
         prefetch_index = -1; /* consumed */
         ok = true;
         ESP_LOGI(TAG, "view %d/%d from the prefetch", indexes[kind] + 1, counts[kind]);
-    } else if (mode == MEDIA_VIEW_PICTURE) {
+    } else if (selected == MEDIA_VIEW_PICTURE) {
+        publish_media_status();
         __atomic_store_n(&decode_progress, 0, __ATOMIC_RELEASE);
         ok = image_decode_file(path, frames[back], width, height, &out_w, &out_h, info, sizeof(info));
         __atomic_store_n(&decode_progress, -1, __ATOMIC_RELEASE);
-    } else if (mode == MEDIA_VIEW_TEXT) {
+    } else if (selected == MEDIA_VIEW_TEXT) {
         int pages = 1;
-        ok = text_render_file(path, text_page, frames[back], width, height, &pages, info, sizeof(info));
-        text_pages = pages;
+        int page = __atomic_load_n(&text_page, __ATOMIC_RELAXED);
+        publish_media_status();
+        ok = text_render_file(path, page, frames[back], width, height, &pages, info, sizeof(info));
         out_w = width;
         out_h = height;
-        if (text_page >= text_pages) text_page = text_pages - 1;
-        if (text_page < 0) text_page = 0;
+        portENTER_CRITICAL(&command_mux);
+        if (serial == __atomic_load_n(&box_serial, __ATOMIC_RELAXED)) {
+            text_pages = pages;
+            if (page >= pages) page = pages - 1;
+            if (page < 0) page = 0;
+            __atomic_store_n(&text_page, page, __ATOMIC_RELAXED);
+        }
+        portEXIT_CRITICAL(&command_mux);
     }
     if (media_should_yield()) return;
     if (!ok) {
@@ -1073,7 +1158,7 @@ static void show_view(void)
     }
     snprintf(view_detail, sizeof(view_detail), "%d/%d %s", indexes[kind] + 1, counts[kind], info);
     frame_content_t *now = &frame_content[back];
-    now->mode = mode;
+    now->mode = selected;
     now->index = indexes[kind];
     now->box_w = width;
     now->box_h = height;
@@ -1091,7 +1176,7 @@ static void show_view(void)
    abandons it immediately and the foreground decode runs instead. */
 static void prefetch_next_picture(void)
 {
-    if (!__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) || mode != MEDIA_VIEW_PICTURE) return;
+    if (!__atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) || media_view_get() != MEDIA_VIEW_PICTURE) return;
     if (!prefetch_buf || !sd_ready || counts[KIND_PICTURE] < 2) return;
     if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE) || audio_state == 1) return;
     int width = __atomic_load_n(&box_w, __ATOMIC_ACQUIRE);
@@ -1160,13 +1245,13 @@ static void mount_card(void)
         }
         return;
     }
-    __atomic_store_n(&sd_ready, true, __ATOMIC_RELEASE);
     /* Camera captures land in DCIM; create it on first mount so media_capture_save
        and the Gallery scan both see a real directory (EEXIST is fine). */
     if (mkdir("/sdcard/DCIM", 0775) != 0 && errno != EEXIST) {
         ESP_LOGW(TAG, "mkdir /sdcard/DCIM failed: errno=%d", errno);
     }
     scan_card();
+    __atomic_store_n(&sd_ready, true, __ATOMIC_RELEASE);
     /* A different card means different files: drop any decoded picture that is
        still sitting in a frame buffer or in the prefetch slot. */
     forget_frames();
@@ -1230,7 +1315,7 @@ static void media_task(void *arg)
        two seconds, so a dead codec never keeps the loop from running. */
     int codec_tries = 1;
     int64_t codec_last_try = esp_timer_get_time();
-    if (codec_ready) audio_hw_set_volume(volume_percent);
+    if (codec_ready) audio_hw_set_volume(media_audio_volume());
     else snprintf(audio_detail, sizeof(audio_detail), "Speaker offline");
     while (true) {
         release_gallery_if_idle();
@@ -1265,7 +1350,7 @@ static void media_task(void *arg)
             ++codec_tries;
             codec_ready = audio_hw_init(start->bus, start->aw);
             if (codec_ready) {
-                audio_hw_set_volume(volume_percent);
+                audio_hw_set_volume(media_audio_volume());
                 if (sd_ready && counts[KIND_AUDIO] > 0) {
                     snprintf(audio_detail, sizeof(audio_detail), "Ready %d/%d", audio_index + 1, counts[KIND_AUDIO]);
                 } else {
@@ -1279,9 +1364,11 @@ static void media_task(void *arg)
            open a file for every slot before the speaker is fed. */
         dispatch_one_command();
         publish_audio_progress();
+        publish_media_status();
         if (!sd_ready) {
             mount_card();
             if (!sd_ready) {
+                publish_media_status();
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
@@ -1294,7 +1381,7 @@ static void media_task(void *arg)
         portENTER_CRITICAL(&command_mux);
         {
             const bool ready = want_video && want_video_epoch == view_epoch &&
-                               __atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) && mode == MEDIA_VIEW_VIDEO &&
+                               __atomic_load_n(&view_armed, __ATOMIC_ACQUIRE) && media_view_get() == MEDIA_VIEW_VIDEO &&
                                counts[KIND_VIDEO] > 0 && frames[0] && frames[1];
             if (!ready) {
                 want_video = false;
@@ -1310,6 +1397,7 @@ static void media_task(void *arg)
         portEXIT_CRITICAL(&command_mux);
         if (run_video) {
             if (audio_state == 1) set_audio_state(2);
+            publish_media_status();
             video_target_t target = {
                 .bufs = {frames[0], frames[1]},
                 .front = &frame_front,
@@ -1322,6 +1410,7 @@ static void media_task(void *arg)
                 .pause = &video_pause,
                 .info = view_detail,
                 .info_len = sizeof(view_detail),
+                .publish_status = publish_media_status,
             };
             /* Playback writes both frame buffers directly, so nothing that was
                remembered about their contents survives it. */
@@ -1331,6 +1420,7 @@ static void media_task(void *arg)
             __atomic_store_n(&video_active, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
             portEXIT_CRITICAL(&command_mux);
+            publish_media_status();
             continue;
         }
         /* No video is playing on this path, so a stop request has nothing left to
@@ -1340,6 +1430,7 @@ static void media_task(void *arg)
         __atomic_store_n(&video_stop, 0, __ATOMIC_RELEASE);
         if (audio_state == 1) audio_slice();
         show_view();
+        publish_media_status();
         prefetch_next_picture();
         vTaskDelay(pdMS_TO_TICKS(audio_state == 1 ? 1 : 20));
     }
@@ -1366,6 +1457,7 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw, bool a
 {
     audio_module_enabled = audio_enabled;
     media_camera_control_init();
+    title_mutex = xSemaphoreCreateMutexStatic(&title_mutex_storage);
     catalog = heap_caps_calloc(4 * MEDIA_MAX_ITEMS, sizeof(item_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     /* Page-owned image/title buffers are allocated on first use by media_task. */
     if (!catalog) {
@@ -1375,12 +1467,10 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw, bool a
            Free whatever did allocate so an OOM mid-list does not leak PSRAM. */
         snprintf(audio_detail, sizeof(audio_detail), "Media OOM");
         snprintf(view_detail, sizeof(view_detail), "Media OOM");
+        publish_media_status();
         media_start_free_buffers();
         return;
     }
-    /* The two title buffers are disjoint, so the panel never fetches one the
-       media task is writing. Publish one of them before the task starts. */
-    paint_audio_title("No SD card");
     portENTER_CRITICAL(&command_mux);
     media_command_queue_init(&command_queue);
     portEXIT_CRITICAL(&command_mux);
@@ -1408,6 +1498,7 @@ void media_start(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw, bool a
         ESP_LOGE(TAG, "media task not started");
         snprintf(audio_detail, sizeof(audio_detail), "Media task fail");
         snprintf(view_detail, sizeof(view_detail), "Media task fail");
+        publish_media_status();
         media_start_free_buffers();
         return;
     }
@@ -1442,52 +1533,29 @@ void media_sd_summary(char *buffer, size_t length)
 void media_audio_info(media_audio_info_t *out)
 {
     if (!out) return;
-    memset(out, 0, sizeof(*out));
-    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) {
-        snprintf(out->detail, sizeof(out->detail), "%s",
-                 audio_detail[0] ? audio_detail : "Media not ready");
-        return;
-    }
-    out->state = __atomic_load_n(&audio_state, __ATOMIC_ACQUIRE);
-    out->index = __atomic_load_n(&audio_index, __ATOMIC_ACQUIRE);
-    out->count = __atomic_load_n(&counts[KIND_AUDIO], __ATOMIC_ACQUIRE);
-    /* Snapshot only: the media task owns the decoder handle and frees it on the
-       next track change, so dereferencing it here would be a use-after-free. */
-    out->position_ms = __atomic_load_n(&audio_position_ms_snapshot, __ATOMIC_ACQUIRE);
-    out->duration_ms = __atomic_load_n(&audio_duration_ms_snapshot, __ATOMIC_ACQUIRE);
-    snprintf(out->detail, sizeof(out->detail), "%s", audio_detail);
+    portENTER_CRITICAL(&status_mux);
+    *out = audio_status;
+    portEXIT_CRITICAL(&status_mux);
 }
 
 bool media_audio_title_copy(int last_id, uint16_t *dst, int dst_cap_w, int dst_cap_h, int *out_w, int *out_h, int *out_id)
 {
-    if (!dst) return false;
-    /* The media task commits pixels, box and id as one step under title_mux, and
-       this copies them under the same lock: a marquee repaint cannot start
-       overwriting the buffer between the geometry read and the memcpy, and a copy
-       that cannot fit returns false before touching the caller's buffer (which is
-       the image LVGL is displaying). Holding the lock across the memcpy is what
-       replaces the old "read id, copy, read id again" retry, which could still
-       have mutated the destination with a torn frame before noticing. */
+    if (!title_mutex) return false;
+    xSemaphoreTake(title_mutex, portMAX_DELAY);
+    const int id = __atomic_load_n(&audio_title_id, __ATOMIC_ACQUIRE);
+    const int width = __atomic_load_n(&audio_title_front_w, __ATOMIC_ACQUIRE);
+    const uint16_t *pixels = audio_title[__atomic_load_n(&audio_title_front, __ATOMIC_ACQUIRE)];
     bool ok = false;
-    portENTER_CRITICAL(&title_mux);
-    if (audio_title_id == last_id) {
-        portEXIT_CRITICAL(&title_mux);
-        return false;
-    }
-    const int front = audio_title_front;
-    const int width = audio_title_front_w;
-    const int height = TEXT_TITLE_LINE_H;
-    if (audio_title[0] && audio_title[1] && (front == 0 || front == 1) && width >= 1 && height >= 1 && width <= dst_cap_w && height <= dst_cap_h) {
-        memcpy(dst, audio_title[front], (size_t)width * (size_t)height * sizeof(uint16_t));
+    if (last_id != id && pixels && dst && width >= 1 && width <= dst_cap_w && TEXT_TITLE_LINE_H <= dst_cap_h) {
+        memcpy(dst, pixels, (size_t)width * TEXT_TITLE_LINE_H * sizeof(uint16_t));
         if (out_w) *out_w = width;
-        if (out_h) *out_h = height;
-        if (out_id) *out_id = audio_title_id;
+        if (out_h) *out_h = TEXT_TITLE_LINE_H;
+        if (out_id) *out_id = id;
         ok = true;
     }
-    portEXIT_CRITICAL(&title_mux);
+    xSemaphoreGive(title_mutex);
     return ok;
 }
-
 static void note_command_dropped(uint32_t dropped)
 {
     static uint32_t seen;
@@ -1508,32 +1576,20 @@ static void note_command_dropped(uint32_t dropped)
 
 static bool submit_command(media_command_kind_t kind, bool stop_if_video)
 {
-    bool rejected = false;
-    uint32_t dropped = 0;
-    media_command_t command;
-
     if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return false;
-    if (kind <= MEDIA_COMMAND_AUDIO_PAUSE && !audio_module_enabled) return false;
     /* Known absent card: do not queue. A later mount must not replay the press. */
     if (!media_sd_ready()) return false;
     portENTER_CRITICAL(&command_mux);
-    /* Audio stays legal outside Gallery. View does not. */
-    if (kind >= MEDIA_COMMAND_VIEW_NEXT && view_armed == 0) {
-        portEXIT_CRITICAL(&command_mux);
-        return false;
-    }
-    command.kind = kind;
-    command.argument = 0;
-    command.view_epoch = view_epoch;
-    if (!media_command_queue_push(&command_queue, command)) {
-        rejected = true;
-        dropped = command_queue.dropped;
-    } else if (stop_if_video && __atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
+    const media_command_t command = {.kind = kind, .view_epoch = view_epoch};
+    const media_command_submission_t result =
+        media_command_queue_submit(&command_queue, command, audio_module_enabled, view_armed != 0);
+    if (result == MEDIA_COMMAND_QUEUED && stop_if_video && __atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&video_stop, 1, __ATOMIC_RELEASE);
     }
+    const uint32_t dropped = command_queue.dropped;
     portEXIT_CRITICAL(&command_mux);
-    if (rejected) note_command_dropped(dropped);
-    return !rejected;
+    if (result == MEDIA_COMMAND_FULL) note_command_dropped(dropped);
+    return result == MEDIA_COMMAND_QUEUED;
 }
 
 bool media_audio_control(media_audio_action_t action)
@@ -1551,59 +1607,58 @@ void media_audio_toggle(void) { submit_command(MEDIA_COMMAND_AUDIO_TOGGLE, true)
 void media_audio_next(void) { submit_command(MEDIA_COMMAND_AUDIO_NEXT, true); }
 void media_audio_prev(void) { submit_command(MEDIA_COMMAND_AUDIO_PREV, true); }
 
-void media_apply_pending_volume(void)
+media_view_t media_view_get(void)
 {
-    if (__atomic_exchange_n(&volume_dirty, 0, __ATOMIC_ACQ_REL))
-        audio_hw_set_volume(__atomic_load_n(&volume_percent, __ATOMIC_ACQUIRE));
+    return (media_view_t)__atomic_load_n(&view_mode, __ATOMIC_ACQUIRE);
 }
-
-void media_audio_set_volume(int percent)
-{
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    /* Nothing here touches I2C: the LVGL callback used to block up to 200 ms on
-       the bus, and a dropped write left the slider and the codec out of step.
-       The media task applies the value on its next pass. */
-    __atomic_store_n(&volume_percent, percent, __ATOMIC_RELEASE);
-    __atomic_store_n(&volume_dirty, 1, __ATOMIC_RELEASE);
-}
-
-int media_audio_volume(void) { return __atomic_load_n(&volume_percent, __ATOMIC_ACQUIRE); }
-media_view_t media_view_get(void) { return (media_view_t)mode; }
 
 void media_view_set_mode(media_view_t want)
 {
     if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return;
     portENTER_CRITICAL(&command_mux);
-    if (mode != want) {
-        mode = want;
-        text_page = 0;
+    const bool changed = media_view_get() != want;
+    if (changed) {
+        __atomic_store_n(&view_mode, want, __ATOMIC_RELEASE);
+        __atomic_store_n(&text_page, 0, __ATOMIC_RELAXED);
         /* The frame buffers still hold the previous mode's pixels and decoded_serial
            is owned by the media task, so invalidate the render through box_serial. */
         __atomic_fetch_add(&box_serial, 1, __ATOMIC_RELEASE);
     }
+    const bool card_ready = __atomic_load_n(&sd_ready, __ATOMIC_ACQUIRE);
     /* Standing in the video view plays the selected file, exactly like a step. */
-    want_video = sd_ready && want == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
+    want_video = card_ready && want == MEDIA_VIEW_VIDEO && counts[KIND_VIDEO] > 0;
     if (want_video) want_video_epoch = view_epoch;
+
+    media_view_info_t view_info = {0};
+    fill_view_snapshot_locked(&view_info, want);
+    const bool replace_detail = !card_ready || view_info.count <= 0 || changed;
+    if (!card_ready) snprintf(view_info.detail, sizeof(view_info.detail), "No SD card");
+    else if (view_info.count <= 0) snprintf(view_info.detail, sizeof(view_info.detail), "%s", view_empty_detail(want));
+    else if (changed && want == MEDIA_VIEW_VIDEO) {
+        snprintf(view_info.detail, sizeof(view_info.detail), "%d/%d Video", view_info.index + 1, view_info.count);
+    }
+    portENTER_CRITICAL(&status_mux);
+    view_status.mode = view_info.mode;
+    view_status.index = view_info.index;
+    view_status.count = view_info.count;
+    view_status.page = view_info.page;
+    memcpy(view_status.name, view_info.name, sizeof(view_status.name));
+    if (changed) view_status.pages = 1;
+    if (replace_detail) memcpy(view_status.detail, view_info.detail, sizeof(view_status.detail));
+    portEXIT_CRITICAL(&status_mux);
     portEXIT_CRITICAL(&command_mux);
 }
 
 void media_view_info(media_view_info_t *out)
 {
     if (!out) return;
-    memset(out, 0, sizeof(*out));
-    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) {
+    portENTER_CRITICAL(&status_mux);
+    *out = view_status;
+    portEXIT_CRITICAL(&status_mux);
+    if (!media_ready()) {
         out->progress = -1;
-        snprintf(out->detail, sizeof(out->detail), "%s",
-                 view_detail[0] ? view_detail : "Media not ready");
         return;
     }
-    out->mode = (media_view_t)mode;
-    int kind = view_kind();
-    out->index = indexes[kind];
-    out->count = __atomic_load_n(&counts[kind], __ATOMIC_ACQUIRE);
-    out->page = text_page;
-    out->pages = text_pages;
     out->playing = __atomic_load_n(&video_active, __ATOMIC_ACQUIRE) != 0;
     out->paused = __atomic_load_n(&video_pause, __ATOMIC_ACQUIRE) != 0;
     portENTER_CRITICAL(&frame_mux);
@@ -1611,23 +1666,9 @@ void media_view_info(media_view_info_t *out)
     int front = __atomic_load_n(&frame_front, __ATOMIC_ACQUIRE);
     out->width = __atomic_load_n(&frame_w, __ATOMIC_ACQUIRE);
     out->height = __atomic_load_n(&frame_h, __ATOMIC_ACQUIRE);
-    out->pixels = (front == 0 || front == 1) ? frames[front] : NULL;
+    out->pixels = frames[front];
     portEXIT_CRITICAL(&frame_mux);
     out->progress = __atomic_load_n(&decode_progress, __ATOMIC_ACQUIRE);
-    snprintf(out->detail, sizeof(out->detail), "%s", view_detail);
-    if (out->count > 0 && out->index >= 0 && out->index < out->count) {
-        /* Under command_mux like every other catalog reader, so a rescan cannot
-           rewrite the path while it is copied. */
-        portENTER_CRITICAL(&command_mux);
-        if (out->index < counts[kind]) {
-            /* A card name can be longer than this field (FAT LFN allows 255 bytes), and
-               the status line ellipsises what does not fit, so bound the copy on purpose:
-               an unbounded "%s" here is a -Werror=format-truncation failure at -O2. */
-            snprintf(out->name, sizeof(out->name), "%.*s", (int)sizeof(out->name) - 1,
-                     base_name(list_of(kind)[out->index].path));
-        }
-        portEXIT_CRITICAL(&command_mux);
-    }
 }
 
 void media_view_request(int width, int height)
@@ -1655,11 +1696,10 @@ void media_view_step(int delta)
     submit_command(delta >= 0 ? MEDIA_COMMAND_VIEW_NEXT : MEDIA_COMMAND_VIEW_PREV, true);
 }
 
-bool media_view_delete_target(const char *expected_path)
+bool media_view_delete(void)
 {
     bool rejected = false;
     uint32_t dropped = 0;
-    media_command_t command;
     int index;
     int count;
 
@@ -1667,18 +1707,15 @@ bool media_view_delete_target(const char *expected_path)
     portENTER_CRITICAL(&command_mux);
     index = indexes[KIND_PICTURE];
     count = counts[KIND_PICTURE];
-    if (view_armed == 0 || mode != MEDIA_VIEW_PICTURE || pending_delete || count <= 0 || index < 0 || index >= count ||
-        !path_on_card(list_of(KIND_PICTURE)[index].path) ||
-        (expected_path && strcmp(expected_path, list_of(KIND_PICTURE)[index].path))) {
+    if (view_armed == 0 || media_view_get() != MEDIA_VIEW_PICTURE || pending_delete || count <= 0 || index < 0 || index >= count ||
+        !path_on_card(list_of(KIND_PICTURE)[index].path)) {
         portEXIT_CRITICAL(&command_mux);
         return false;
     }
     memcpy(pending_delete_path, list_of(KIND_PICTURE)[index].path, sizeof(pending_delete_path));
     pending_delete_path[sizeof(pending_delete_path) - 1] = '\0';
     pending_delete = 1;
-    command.kind = MEDIA_COMMAND_VIEW_DELETE;
-    command.argument = 0;
-    command.view_epoch = view_epoch;
+    const media_command_t command = {.kind = MEDIA_COMMAND_VIEW_DELETE, .view_epoch = view_epoch};
     if (!media_command_queue_push(&command_queue, command)) {
         pending_delete = 0;
         rejected = true;
@@ -1691,45 +1728,9 @@ bool media_view_delete_target(const char *expected_path)
     return !rejected;
 }
 
-bool media_view_delete(void) { return media_view_delete_target(NULL); }
-
-void media_view_delete_target_copy(char *out, size_t capacity)
-{
-    if (!out || !capacity) return;
-    out[0] = 0;
-    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return;
-    portENTER_CRITICAL(&command_mux);
-    int index = indexes[KIND_PICTURE];
-    if (view_armed && mode == MEDIA_VIEW_PICTURE && !pending_delete &&
-        index >= 0 && index < counts[KIND_PICTURE]) {
-        const char *path = list_of(KIND_PICTURE)[index].path;
-        if (strlen(path) < capacity) memcpy(out, path, strlen(path) + 1);
-    }
-    portEXIT_CRITICAL(&command_mux);
-}
-
 void media_view_page(int delta)
 {
     submit_command(delta >= 0 ? MEDIA_COMMAND_VIEW_PAGE_NEXT : MEDIA_COMMAND_VIEW_PAGE_PREV, false);
-}
-
-bool media_video_control(bool play)
-{
-    if (!__atomic_load_n(&media_ok, __ATOMIC_ACQUIRE)) return false;
-    portENTER_CRITICAL(&command_mux);
-    if (!media_sd_ready() || !view_armed || mode != MEDIA_VIEW_VIDEO || counts[KIND_VIDEO] <= 0) {
-        portEXIT_CRITICAL(&command_mux);
-        return false;
-    }
-    if (__atomic_load_n(&video_active, __ATOMIC_ACQUIRE)) {
-        __atomic_store_n(&video_pause, play ? 0 : 1, __ATOMIC_RELEASE);
-    } else {
-        want_video = play;
-        want_video_epoch = view_epoch;
-        __atomic_store_n(&video_pause, 0, __ATOMIC_RELEASE);
-    }
-    portEXIT_CRITICAL(&command_mux);
-    return true;
 }
 
 void media_view_play_toggle(void)
@@ -1749,10 +1750,7 @@ void media_view_play_toggle(void)
         int paused = __atomic_load_n(&video_pause, __ATOMIC_ACQUIRE);
         __atomic_store_n(&video_pause, paused ? 0 : 1, __ATOMIC_RELEASE);
     } else {
-        media_command_t command;
-        command.kind = MEDIA_COMMAND_VIEW_PLAY;
-        command.argument = 0;
-        command.view_epoch = view_epoch;
+        const media_command_t command = {.kind = MEDIA_COMMAND_VIEW_PLAY, .view_epoch = view_epoch};
         if (!media_command_queue_push(&command_queue, command)) {
             rejected = true;
             dropped = command_queue.dropped;

@@ -23,14 +23,16 @@ static bool running;
 /* Same bound and same recovery audio_out.c uses for the ES8311 on this bus: one
    NACK used to abort start/stop outright, and a plain retry would keep tripping
    over the bus state that caused it. The reset clears a held SDA/SCL or a stuck
-   master FSM, so it runs between attempts with the shared lock released. */
+   master FSM. Reset the bus under the shared lock between attempts. */
 #define ES_I2C_ATTEMPTS 6
 
 static void bus_recover(void)
 {
     i2c_master_bus_handle_t bus = board_i2c_bus();
     if (!bus) return;
+    board_i2c_lock();
     const esp_err_t err = i2c_master_bus_reset(bus);
+    board_i2c_unlock();
     if (err != ESP_OK) ESP_LOGW(TAG, "I2C bus reset failed (%s)", esp_err_to_name(err));
     vTaskDelay(pdMS_TO_TICKS(2));
 }
@@ -148,9 +150,6 @@ esp_err_t audio_input_start(void)
     err = i2s_channel_enable(rx);
     if (err != ESP_OK) goto fail;
     running = true;
-    uint8_t gain = 0;
-    read_reg(&ctrl, 0x43, 1, &gain, 1);
-    ESP_LOGI(TAG, "DIAG MIC1 gain register=0x%02x", gain);
     return ESP_OK;
 fail:
     audio_input_stop();

@@ -7,6 +7,7 @@
 #include "lvgl.h"
 #include "media.h"
 #include "settings_store.h"
+#include "ui_video_keys.h"
 #include "wifi.h"
 
 typedef enum {
@@ -14,40 +15,44 @@ typedef enum {
     PAGE_HOME,
     PAGE_GALLERY,
     PAGE_AUDIO,
-    PAGE_SETTINGS,
     PAGE_CAMERA = 5,
-    PAGE_WIFI = 6,
-    PAGE_PLANS = 7,
-    PAGE_USAGE = 8,
-    PAGE_VIDEO = 9,
-    PAGE_MODULES = 10,
-    PAGE_WEATHER = 11
+    PAGE_WIFI,
+    PAGE_VIDEO,
+    PAGE_MODULES
 } ui_page_t;
 
-void ui_create_weather(void);
-void ui_go_back(void);
-bool ui_wifi_back(void);
+/* Google Material Design 3 Light tokens + Dual Google Accent (Blue <-> Green) */
+#define UI_ACCENT          (ui_accent_cyan ? 0x0D652D : 0x1A73E8)
+#define UI_ACCENT_SOFT     (ui_accent_cyan ? 0xCEEAD6 : 0xD3E3FD)
+#define UI_ON_ACCENT_SOFT  (ui_accent_cyan ? 0x072711 : 0x041E49)
 
-/* Design tokens — ink paper + one warm accent (editorial, not glass / not navy flat).
-   Near-white panels, charcoal type, terracotta accent (or cool teal via Settings). */
-#define UI_ACCENT (ui_accent_cyan ? 0x1F7A8C : 0xC45C26)
-#define UI_BG_TOP 0xF2EDE4
-#define UI_BG_BOTTOM 0xE8E2D6
-#define UI_PANEL 0xFFFCF7
-#define UI_PANEL_DEEP 0xE4DDD0
-#define UI_TEXT 0x1C1915
-#define UI_TEXT_DIM 0x4A453C
-#define UI_TEXT_MUTED 0x8A8478
-#define UI_INK 0xFFFCF7
-#define UI_CARD_RADIUS 4
-#define UI_BUTTON_RADIUS 4
-#define UI_HAIRLINE 0xD4CBB8
-#define UI_MARGIN 16
-#define UI_HEADER_H 52
-/* Menu-only neutrals for the school-photo icon dock (glass-era restore). */
-#define UI_MENU_FALLBACK 0x263b58
-#define UI_MENU_DOCK_BG 0x101d35
-#define UI_MENU_DOCK_BORDER UI_ACCENT
+#define UI_GOOGLE_BLUE     0x4285F4
+#define UI_GOOGLE_RED      0xEA4335
+#define UI_GOOGLE_YELLOW   0xFBBC04
+#define UI_GOOGLE_GREEN    0x34A853
+
+#define UI_BG_TOP          0xF8FAFD
+#define UI_BG_BOTTOM       0xEFF3F8
+#define UI_PANEL           0xFFFFFF
+#define UI_PANEL_DEEP      0xE8EDF5
+#define UI_SURFACE_TONAL   0xF1F5FB
+
+#define UI_TEXT            0x1F1F1F
+#define UI_TEXT_DIM        0x444746
+#define UI_TEXT_MUTED      0x747775
+#define UI_INK             0xFFFFFF
+#define UI_HAIRLINE        0xE0E4EB
+
+#define UI_WARNING         0xF9AB00
+#define UI_DANGER          0xD93025
+
+#define UI_SCRIM_BG        0x1E222B
+#define UI_SCRIM_BORDER    0x3C4043
+#define UI_MENU_FALLBACK   0x0F141C
+
+#define UI_CARD_RADIUS     12
+#define UI_MARGIN          12
+#define UI_HEADER_H        44
 
 /* The largest title the media task publishes, and therefore the size of the
    UI-owned copy of it: 320 is MEDIA_MAX_W, 16 is the one cell height the Audio
@@ -65,13 +70,14 @@ bool ui_wifi_back(void);
    painting the moment it happens rather than up to a refresh period later; the Video
    page polls this fast and asks for the repaint (ui_video_paint_requested()). */
 #define UI_VIDEO_REFRESH_MS 5
-void ui_video_show_controls(bool selecting);
 
+extern ui_page_t ui_page;
+extern bool ui_rebuild_requested;
+void ui_go_back(void);
 extern lv_display_t *ui_display;
 extern board_orient_t ui_orientation;
 extern int ui_screen_w;
 extern int ui_screen_h;
-extern ui_page_t ui_page;
 extern bool ui_auto_rotate;
 extern bool ui_accent_cyan;
 extern bool ui_gallery_zoom;
@@ -102,10 +108,6 @@ extern int ui_audio_shown_title;
 extern lv_timer_t *ui_home_timer;
 extern lv_timer_t *ui_camera_timer;
 extern lv_obj_t *ui_home_labels[3];
-extern lv_obj_t *ui_home_titles[3];
-extern lv_obj_t *ui_settings_auto_switch;
-extern void ui_button_set_text(lv_obj_t *button, const char *text);
-extern bool ui_rebuild_requested;
 
 extern const uint8_t _binary_menu_bg_320x240_rgb565_start[];
 extern const uint8_t _binary_menu_bg_320x240_rgb565_end[];
@@ -117,7 +119,7 @@ extern const uint8_t _binary_school_320x240_rgb565_end[];
 extern const uint8_t _binary_school_240x320_rgb565_start[];
 extern const uint8_t _binary_school_240x320_rgb565_end[];
 
-/* The seven menu icons are one size and one format: 66x66 RGB565A8 blobs made by
+/* The six menu icons are one size and one format: 66x66 RGB565A8 blobs made by
    assets/icons/make_icons.py (66*66*2 bytes of colour, then 66*66 bytes of
    alpha). The blob holds a 56 px app tile plus 5 px of room for its baked drop
    shadow. Swapping the art means rerunning that script and keeping this edge
@@ -138,14 +140,19 @@ extern const uint8_t _binary_icon_camera_rgb565a8_end[];
 extern const uint8_t _binary_icon_modules_rgb565a8_start[];
 extern const uint8_t _binary_icon_modules_rgb565a8_end[];
 
-/* size only picks a font bucket: >= 28 selects Montserrat 32, everything else
-   Montserrat 14. No other sizes exist. */
+/* size picks a Montserrat font bucket: 12, 14, 16, 20, or 32. */
+const lv_font_t *ui_font(uint32_t size);
 lv_obj_t *ui_label(lv_obj_t *parent, const char *text, uint32_t size, uint32_t color);
+void ui_single_line_dot(lv_obj_t *label, int width);
 lv_obj_t *ui_button(lv_obj_t *parent, const char *text, int width, int height);
 /* Solid accent fill for the main action. */
 lv_obj_t *ui_button_primary(lv_obj_t *parent, const char *text, int width, int height);
-/* Flat paper panel: soft fill, sharp editorial radius, thin hairline. */
+/* Material 3 elevated card: white surface, 12 px radius, 1 px hairline. */
 lv_obj_t *ui_card(lv_obj_t *parent, int width, int height);
+lv_obj_t *ui_scroll_body(lv_obj_t *parent, int pad_bottom);
+void ui_pill_overlay(lv_obj_t *obj, lv_opa_t bg_opa, int32_t radius, int32_t pad_hor, int32_t pad_ver);
+void ui_google_dots(lv_obj_t *parent, int dot_size, int step, lv_align_t align, int x_ofs, int y_ofs);
+lv_obj_t *ui_pill_bar(lv_obj_t *parent, int width, int height);
 /* Sets the text only when it differs from what the label already shows. */
 void ui_set_text(lv_obj_t *label, const char *text);
 void ui_page_header(const char *title);
@@ -157,7 +164,7 @@ void ui_bind_rgb565(lv_image_dsc_t *desc, const uint16_t *pixels, int width, int
 /* Binds a make_icons.py blob: the RGB565 colour plane at stride width*2 followed
    by the alpha plane at stride width, which is the order LVGL reads RGB565A8 in. */
 void ui_bind_rgb565a8(lv_image_dsc_t *desc, const uint8_t *blob, int width, int height);
-/* Editorial switch: paper-deep track, accent indicator, white knob, no shadow. */
+/* Material 3 switch: track with 1 px outline, accent checked fill, white knob. */
 void ui_switch_style(lv_obj_t *sw);
 
 void ui_keys_tick(void);
@@ -177,11 +184,8 @@ void ui_create_video(void);
    paints the display right after lv_timer_handler() so a fresh frame does not wait
    out LV_DEF_REFR_PERIOD (33 ms) on top of the poll period. */
 bool ui_video_paint_requested(void);
-/* Create dispatch for inner pages (incl. PAGE_CAMERA). ui_shell should call this
-   from ui_show_page() instead of an in-file switch — Sanya owns open/close keys. */
+/* Create dispatch for inner pages (incl. PAGE_CAMERA). */
 void ui_create_for_page(ui_page_t page);
-/* Capture feedback hook for Sanya's K0 short: bump shot counter + 150 ms flash. */
-void ui_camera_on_captured(void);
 void ui_camera_toggle_review(void);
 void ui_camera_cycle_fit(void);
 void ui_camera_toggle_mirror(void);
@@ -192,16 +196,9 @@ void ui_refresh_media(lv_timer_t *timer);
 
 void ui_create_wifi(void);
 lv_obj_t *ui_wifi_status_icon_create(lv_obj_t *parent);
+bool ui_wifi_back(void);
 void ui_wifi_key_next(void);
 void ui_wifi_key_prev(void);
 void ui_wifi_key_confirm(void);
 
-void ui_create_plans(void);
-void ui_create_usage(void);
-extern const uint8_t _binary_icon_plans_rgb565a8_start[];
-extern const uint8_t _binary_icon_plans_rgb565a8_end[];
-
 void ui_camera_release_resources(void);
-
-void ui_remote_tick(void);
-unsigned ui_camera_remote_flags(void);

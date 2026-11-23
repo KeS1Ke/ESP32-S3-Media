@@ -8,7 +8,6 @@
 #include "freertos/task.h"
 
 static SemaphoreHandle_t startup;
-static void *reserve;
 static const char *TAG = "resource_guard";
 
 static resource_memory_t memory(void)
@@ -52,18 +51,11 @@ esp_err_t resource_guard_begin(resource_feature_t feature)
         xSemaphoreGive(startup);
         return ESP_ERR_NO_MEM;
     }
-    reserve = heap_caps_malloc(RESOURCE_RESERVE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!reserve) {
-        xSemaphoreGive(startup);
-        return ESP_ERR_NO_MEM;
-    }
     return ESP_OK;
 }
 
 void resource_guard_end(void)
 {
-    heap_caps_free(reserve);
-    reserve = NULL;
-    resource_guard_log("startup finished; reserve released");
+    resource_guard_log("startup finished");
     xSemaphoreGive(startup);
 }

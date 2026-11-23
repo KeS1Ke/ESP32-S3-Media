@@ -22,9 +22,6 @@ static const char *TAG = "box3_audio";
 #define I2S_DOUT GPIO_NUM_40
 #define I2S_MCLK GPIO_NUM_21
 #define PA_BIT (1U << 5)
-/* Same bounds the decoder side clamps to; used here as defence in depth. */
-#define AUDIO_MIN_HZ 8000
-#define AUDIO_MAX_HZ 96000
 /* TX and RX both allocate internal DMA RAM. Four descriptors per direction
    keep the full-duplex pair within the former TX-only memory budget. */
 #define AUDIO_DMA_DESC_NUM 4
@@ -105,34 +102,44 @@ static volatile bool out_active;
    warning below; it means the output stage lost the margin the PCM ring bought it, and
    the numbers say how badly. */
 #define DMA_RING_MS (AUDIO_DMA_DESC_NUM * AUDIO_DMA_FRAME_NUM * 1000 / MEDIA_OUT_HZ)
+static portMUX_TYPE dma_mux = portMUX_INITIALIZER_UNLOCKED;
 static int64_t dma_last_us; /* 0 while the model is not running */
 static int32_t dma_queued_ms;
 
 static void dma_model_restart(void)
 {
+    portENTER_CRITICAL(&dma_mux);
     dma_last_us = 0;
     dma_queued_ms = 0;
+    portEXIT_CRITICAL(&dma_mux);
 }
 
 static void note_dma_feed(size_t frames, int64_t done_us)
 {
+    bool log_starved = false;
+    int32_t starved = 0;
+    int32_t worst = 0;
+    int32_t count = 0;
+
+    portENTER_CRITICAL(&dma_mux);
     if (dma_last_us) {
         dma_queued_ms -= (int32_t)((done_us - dma_last_us) / 1000);
         if (dma_queued_ms < 0) {
             static int64_t window_us;
             static int32_t worst_ms;
             static int32_t events;
-            const int32_t starved = -dma_queued_ms;
+            starved = -dma_queued_ms;
             if (starved > worst_ms) worst_ms = starved;
             ++events;
             /* One line per 5 s at most, carrying the worst of the window: a stall that
                keeps happening must stay visible without flooding the log. */
             if (!window_us || done_us - window_us >= 5000000) {
                 window_us = done_us;
-                ESP_LOGW(TAG, "output starved: %ld ms of silence fed to the DAC (worst %ld ms, %ld events)",
-                         (long)starved, (long)worst_ms, (long)events);
+                worst = worst_ms;
+                count = events;
                 worst_ms = 0;
                 events = 0;
+                log_starved = true;
             }
             dma_queued_ms = 0;
         }
@@ -140,6 +147,12 @@ static void note_dma_feed(size_t frames, int64_t done_us)
     dma_last_us = done_us;
     dma_queued_ms += (int32_t)(frames * 1000 / MEDIA_OUT_HZ);
     if (dma_queued_ms > DMA_RING_MS) dma_queued_ms = DMA_RING_MS;
+    portEXIT_CRITICAL(&dma_mux);
+
+    if (log_starved) {
+        ESP_LOGW(TAG, "output starved: %ld ms of silence fed to the DAC (worst %ld ms, %ld events)",
+                 (long)starved, (long)worst, (long)count);
+    }
 }
 
 static void es_note_failure(const char *device, const char *op, uint8_t reg, esp_err_t err, int64_t elapsed_us,
@@ -172,23 +185,6 @@ static void es_note_recovery(uint8_t reg, int attempt)
     ESP_LOGW(TAG, "I2C retry recovered (reg 0x%02x, attempt %d)", reg, attempt);
 }
 
-/* Clear a held SDA/SCL or a stuck FSM before the next attempt:
-   i2c_master_bus_reset() runs the driver's bus clear and resets the master FSM,
-   which a plain retry would not do. The IDF call does not take the driver's
-   internal bus lock, so in theory it can cross a transaction another task has
-   already started. That is accepted here: it only runs on the error path,
-   board_i2c_lock() is released around it, and the other devices tolerate an
-   occasional failed transfer -- the alternative is a slave stuck mid-frame that
-   fails every later access. A failed reset is logged: without it the retry
-   would just hammer the same bus state. */
-static void es_bus_recover(void)
-{
-    if (!i2c_bus) return;
-    const esp_err_t err = i2c_master_bus_reset(i2c_bus);
-    if (err != ESP_OK) ESP_LOGW(TAG, "I2C bus reset failed (%s)", esp_err_to_name(err));
-    vTaskDelay(pdMS_TO_TICKS(2));
-}
-
 /* One transfer attempt. Callers own the shared-bus lock, the retry loop and the
    failure diagnostics. */
 static esp_err_t es_write_raw(i2c_master_dev_handle_t dev, const uint8_t *packet, size_t length)
@@ -216,6 +212,17 @@ static void es_lock(void)
 static void es_unlock(void)
 {
     if (!es_lock_held) board_i2c_unlock();
+}
+
+/* Serialize bus clear with touch, accelerometer and other codec transfers. */
+static void es_bus_recover(void)
+{
+    if (!i2c_bus) return;
+    es_lock();
+    const esp_err_t err = i2c_master_bus_reset(i2c_bus);
+    es_unlock();
+    if (err != ESP_OK) ESP_LOGW(TAG, "I2C bus reset failed (%s)", esp_err_to_name(err));
+    vTaskDelay(pdMS_TO_TICKS(2));
 }
 
 static bool es_write(uint8_t reg, uint8_t value)
@@ -261,8 +268,7 @@ static bool expander_rmw(uint8_t reg, uint8_t set_bits, uint8_t clear_bits)
     /* Read and write are one sequence on the expander, so retry the whole pair
        rather than the halves separately: a NAK can hit either half, and a write
        that never latched must not be skipped by a retry that only redoes the
-       read. One whole sequence runs under one lock hold; the lock is dropped
-       before the recovery reset and pause. */
+       read. One whole sequence runs under one lock hold. */
     for (int attempt = 1; attempt <= ES_I2C_ATTEMPTS; ++attempt) {
         uint8_t current = 0;
         const int64_t started = esp_timer_get_time();
@@ -529,8 +535,6 @@ bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 
 void audio_hw_set_volume(int percent)
 {
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
     if (!ready) return;
     es_write(0x32, (uint8_t)((percent * 255) / 100));
     es_write(0x31, percent == 0 ? 0x20 : 0x00);
@@ -682,26 +686,34 @@ static bool audio_write_lost(void)
 
 bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
 {
-    if (!ready || !pcm || frames <= 0 || channels < 1 || sample_hz <= 0) return false;
-    /* Second line of defence after the decoder: the resampler loops frames/step times and
-       never yields, so an absurd rate (or 1 Hz from a damaged header) would pin this task
-       for seconds. Clamp instead of rejecting, so playback degrades but does not stop. */
-    static bool rate_warned;
-    if (sample_hz < AUDIO_MIN_HZ || sample_hz > AUDIO_MAX_HZ) {
-        int clamped = sample_hz < AUDIO_MIN_HZ ? AUDIO_MIN_HZ : AUDIO_MAX_HZ;
-        if (!rate_warned) {
-            rate_warned = true;
-            ESP_LOGW(TAG, "sample rate %d Hz out of range, clamped to %d Hz", sample_hz, clamped);
-        }
-        sample_hz = clamped;
-    }
+    if (!ready || !pcm || frames <= 0 || channels < 1 ||
+        !media_audio_rate_supported((uint32_t)sample_hz)) return false;
     if (stream_hz != sample_hz) {
         stream_hz = sample_hz;
         cursor = 0;
         stream_primed = false;
     }
-    const float step = (float)sample_hz / (float)MEDIA_OUT_HZ;
     static EXT_RAM_BSS_ATTR int16_t block[2048];
+    if (sample_hz == MEDIA_OUT_HZ) {
+        /* Keep the same maximum write size/back-pressure as the resampler. */
+        const int block_frames = sizeof(block) / (2 * sizeof(*block));
+        while (frames > 0) {
+            const int n = frames < block_frames ? frames : block_frames;
+            const int16_t *stereo = pcm;
+            if (channels != 2) {
+                for (int i = 0; i < n; ++i) {
+                    block[2 * i] = pcm[i * channels];
+                    block[2 * i + 1] = channels > 1 ? pcm[i * channels + 1] : block[2 * i];
+                }
+                stereo = block;
+            }
+            if (!pcm_push(stereo, (size_t)n * 2 * sizeof(*pcm))) return audio_write_lost();
+            pcm += n * channels;
+            frames -= n;
+        }
+        return true;
+    }
+    const float step = (float)sample_hz / (float)MEDIA_OUT_HZ;
     int filled = 0;
     if (!stream_primed) {
         last_l = pcm[0];
@@ -711,7 +723,6 @@ bool audio_hw_write(const int16_t *pcm, int frames, int channels, int sample_hz)
     while (cursor < (float)frames) {
         int index = (int)cursor;
         float fraction = cursor - (float)index;
-        if (index >= frames) break;
         int16_t l1 = pcm[index * channels];
         int16_t r1 = channels > 1 ? pcm[index * channels + 1] : l1;
         int16_t l0 = index == 0 ? last_l : pcm[(index - 1) * channels];

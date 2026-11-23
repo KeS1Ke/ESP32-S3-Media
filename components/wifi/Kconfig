@@ -7,24 +7,6 @@ config WIFI_MAX_SCAN
     help
         Scan list is de-duplicated by SSID and sorted by RSSI; this caps its length.
 
-config WIFI_PROV_TIMEOUT_S
-    int "Provisioning AP auto-off (s)"
-    range 30 3600
-    default 300
-    help
-        SoftAP + portal close automatically if nobody provisions within this time.
-
-config WIFI_PROV_AP_PREFIX
-    string "Provisioning AP SSID prefix"
-    default "BOX3-"
-    help
-        SSID is prefix + last 2 bytes of the STA MAC in hex (e.g. BOX3-A1B2).
-
-config WIFI_PROV_MAX_CLIENTS
-    int "Provisioning AP max stations"
-    range 1 4
-    default 2
-
 config WIFI_CONNECT_RETRIES
     int "Attempts before new credentials are reported FAILED"
     range 1 20

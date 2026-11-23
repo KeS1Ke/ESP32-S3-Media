@@ -34,12 +34,6 @@ static const char *state_text(const wifi_status_t *st)
     return "";
 }
 
-static bool prov_active(wifi_prov_state_t s)
-{
-    return s == WIFI_PROV_WAITING || s == WIFI_PROV_CLIENT || s == WIFI_PROV_CONNECTING ||
-           s == WIFI_PROV_FAILED;   /* FAILED: AP stays open for retry (design §2.5) */
-}
-
 /* 0 = no signal, 1..3 bars. */
 static int rssi_bars(int8_t rssi)
 {
@@ -59,24 +53,19 @@ static void sb_paint(sb_icon_t *ic)
     wifi_get_status(&st);
     int lit = 0;
     bool off = st.state == WIFI_ST_OFF || st.state == WIFI_ST_IDLE || st.state == WIFI_ST_FAILED;
-    wifi_prov_status_t ps;
-    wifi_prov_get_status(&ps);
-    bool prov = prov_active(ps.state);
-    memset(ps.ap_pass, 0, sizeof(ps.ap_pass));          /* display-only, never kept */
-    if (prov) {                                          /* hotspot: blinking accent bars */
-        bool on = (ic->blink++ & 1) == 0;
-        for (int i = 0; i < 3; i++)
-            lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(on ? UI_ACCENT : UI_HAIRLINE), 0);
-        lv_obj_add_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
     if (st.state == WIFI_ST_CONNECTED) lit = rssi_bars(st.rssi);
     else if (st.state == WIFI_ST_CONNECTING || st.state == WIFI_ST_SCANNING) lit = 1 + (ic->blink++ % 3);
+    const uint32_t lit_color = st.state == WIFI_ST_CONNECTED ? UI_ACCENT : UI_TEXT;
     for (int i = 0; i < 3; i++) {
-        lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(i < lit ? UI_TEXT : UI_HAIRLINE), 0);
+        lv_obj_set_style_bg_color(ic->bars[i], lv_color_hex(i < lit ? lit_color : 0x9AA0A6), 0);
     }
-    if (off) lv_obj_clear_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
+    if (off) {
+        lv_obj_set_style_bg_color(ic->slash,
+                                  lv_color_hex(st.state == WIFI_ST_IDLE ? UI_TEXT_MUTED : UI_DANGER), 0);
+        lv_obj_clear_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ic->slash, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void sb_tick(lv_timer_t *t)
@@ -85,10 +74,7 @@ static void sb_tick(lv_timer_t *t)
     wifi_status_t st;
     wifi_get_status(&st);
     uint32_t seq = wifi_status_seq();
-    wifi_prov_status_t ps;
-    wifi_prov_get_status(&ps);
-    memset(ps.ap_pass, 0, sizeof(ps.ap_pass));
-    bool anim = st.state == WIFI_ST_CONNECTING || st.state == WIFI_ST_SCANNING || prov_active(ps.state);
+    bool anim = st.state == WIFI_ST_CONNECTING || st.state == WIFI_ST_SCANNING;
     if (seq == ic->seq && !anim) return;
     ic->seq = seq;
     sb_paint(ic);
@@ -126,7 +112,7 @@ lv_obj_t *ui_wifi_status_icon_create(lv_obj_t *parent)
     lv_obj_set_style_transform_rotation(ic->slash, -450, 0);
     lv_obj_set_style_transform_pivot_x(ic->slash, 11, 0);
     lv_obj_set_style_transform_pivot_y(ic->slash, 1, 0);
-    lv_obj_set_style_bg_color(ic->slash, lv_color_hex(UI_ACCENT), 0);
+    lv_obj_set_style_bg_color(ic->slash, lv_color_hex(UI_DANGER), 0);
     lv_obj_set_style_bg_opa(ic->slash, LV_OPA_COVER, 0);
     sb_paint(ic);
     ic->timer = lv_timer_create(sb_tick, 400, ic);
@@ -138,9 +124,6 @@ lv_obj_t *ui_wifi_status_icon_create(lv_obj_t *parent)
    run on LVGL; radio/NVS operations run on wifi_control. */
 #define UI_AP_MAX 24
 static lv_obj_t *s_list, *s_scan, *s_hint, *s_editor, *s_password, *s_keyboard, *s_editor_title;
-static lv_obj_t *s_key_panel, *s_key_text, *s_key_qr, *s_key_qr_button;
-static bool s_key_web_qr;
-static char s_key_qr_payload[128];
 static lv_obj_t *s_rows[UI_AP_MAX];
 static wifi_ap_t s_aps[UI_AP_MAX];
 static wifi_ap_t s_selected;
@@ -167,15 +150,20 @@ bool ui_wifi_back(void)
 
 static void connect_selected(void)
 {
-    const char *pass = s_password ? lv_textarea_get_text(s_password) : "";
+    const char *pass = lv_textarea_get_text(s_password);
     size_t n = strlen(pass);
-    if (s_selected.secure && (n < 8 || n > 63)) {
-        ui_set_text(s_editor_title, "Password: use 8-63 characters");
-        ui_set_text(s_hint, "Password must be 8-63 characters.");
+    if (s_selected.secure && (n < WIFI_PASSWORD_MIN_BYTES || n > WIFI_PASSWORD_MAX_BYTES)) {
+        char detail[32];
+        snprintf(detail, sizeof(detail), "Password: %d-%d chars",
+                 WIFI_PASSWORD_MIN_BYTES, WIFI_PASSWORD_MAX_BYTES);
+        ui_set_text(s_editor_title, detail);
         return;
     }
     esp_err_t err = wifi_request_connect(s_selected.ssid, pass);
-    if (err != ESP_OK) { ui_set_text(s_hint, "Device busy. Please retry."); return; }
+    if (err != ESP_OK) {
+        ui_set_text(s_editor_title, "Device busy. Please retry.");
+        return;
+    }
     editor_close();
     ui_set_text(s_hint, "Connecting... credentials saved on success.");
 }
@@ -193,6 +181,25 @@ static void show_event(lv_event_t *e)
     lv_textarea_set_password_mode(s_password, !lv_textarea_get_password_mode(s_password));
 }
 
+static void style_wifi_row(lv_obj_t *row)
+{
+    lv_obj_set_style_radius(row, 8, 0);
+    lv_obj_set_style_bg_color(row, lv_color_hex(UI_PANEL), 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(row, lv_color_hex(UI_ACCENT_SOFT), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_style_color_filter_opa(row, LV_OPA_TRANSP, LV_STATE_PRESSED);
+    lv_obj_set_style_transform_width(row, 0, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_outline_width(row, 0, 0);
+    lv_obj_set_style_outline_pad(row, -1, 0);
+    lv_obj_set_style_pad_hor(row, 8, 0);
+    lv_obj_set_style_pad_ver(row, 7, 0);
+    lv_obj_set_style_text_color(row, lv_color_hex(UI_TEXT), 0);
+    lv_obj_set_style_text_color(row, lv_color_hex(UI_ON_ACCENT_SOFT), LV_STATE_PRESSED);
+    lv_obj_set_style_text_font(row, &lv_font_montserrat_14, 0);
+}
+
 static void choose(int index)
 {
     if (index < 0 || index >= s_count || s_scan_pending) return;
@@ -201,6 +208,8 @@ static void choose(int index)
     editor_close();
     s_sel = index;
     s_selected = s_aps[index];
+    const int margin = UI_MARGIN;
+    const int content_w = ui_screen_w - 2 * margin;
     s_editor = lv_obj_create(ui_root);
     lv_obj_remove_style_all(s_editor);
     lv_obj_set_size(s_editor, ui_screen_w, ui_screen_h - UI_HEADER_H);
@@ -208,32 +217,65 @@ static void choose(int index)
     lv_obj_set_style_bg_color(s_editor, lv_color_hex(UI_BG_TOP), 0);
     lv_obj_set_style_bg_opa(s_editor, LV_OPA_COVER, 0);
     lv_obj_clear_flag(s_editor, LV_OBJ_FLAG_SCROLLABLE);
+
     lv_obj_t *name = ui_label(s_editor, s_selected.ssid, 14, UI_TEXT);
     s_editor_title = name;
-    lv_obj_set_width(name, ui_screen_w - 16);
-    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(name, 8, 0);
+    ui_single_line_dot(name, content_w);
+    lv_obj_set_pos(name, margin, 4);
+
     s_password = lv_textarea_create(s_editor);
-    lv_obj_set_size(s_password, ui_screen_w - 60, 36);
-    lv_obj_set_pos(s_password, 8, 20);
+    lv_obj_set_size(s_password, content_w - 46, 36);
+    lv_obj_set_pos(s_password, margin, 22);
+    lv_obj_set_style_radius(s_password, 10, 0);
+    lv_obj_set_style_bg_color(s_password, lv_color_hex(UI_PANEL), 0);
+    lv_obj_set_style_bg_opa(s_password, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_password, 1, 0);
+    lv_obj_set_style_border_color(s_password, lv_color_hex(UI_ACCENT), 0);
+    lv_obj_set_style_border_opa(s_password, LV_OPA_COVER, 0);
+    lv_obj_set_style_outline_width(s_password, 0, 0);
+    lv_obj_set_style_text_color(s_password, lv_color_hex(UI_TEXT), 0);
+    lv_obj_set_style_pad_hor(s_password, 10, 0);
+    lv_obj_set_style_pad_ver(s_password, 8, 0);
+    lv_obj_set_style_border_color(s_password, lv_color_hex(UI_ACCENT), LV_PART_CURSOR | LV_STATE_FOCUSED);
+    lv_obj_set_style_text_color(s_password, lv_color_hex(UI_TEXT_MUTED), LV_PART_TEXTAREA_PLACEHOLDER);
     lv_textarea_set_one_line(s_password, true);
     lv_textarea_set_password_mode(s_password, true);
     lv_textarea_set_password_show_time(s_password, 0);
-    lv_textarea_set_max_length(s_password, 63);
-    lv_textarea_set_placeholder_text(s_password, s_selected.secure ? "Password (8-63)" : "Open network");
+    lv_textarea_set_max_length(s_password, WIFI_PASSWORD_MAX_BYTES);
+    char placeholder[32];
+    snprintf(placeholder, sizeof(placeholder), "Password (%d-%d bytes)",
+             WIFI_PASSWORD_MIN_BYTES, WIFI_PASSWORD_MAX_BYTES);
+    lv_textarea_set_placeholder_text(s_password, s_selected.secure ? placeholder : "Open network");
     if (!s_selected.secure) lv_obj_add_state(s_password, LV_STATE_DISABLED);
+
     lv_obj_t *show = ui_button(s_editor, LV_SYMBOL_EYE_OPEN, 40, 36);
-    lv_obj_set_pos(show, ui_screen_w - 48, 20);
+    lv_obj_set_pos(show, margin + content_w - 40, 22);
     lv_obj_add_event_cb(show, show_event, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *cancel = ui_button(s_editor, "Cancel", 90, 28);
-    lv_obj_set_pos(cancel, 8, 58);
+
+    lv_obj_t *cancel = ui_button(s_editor, "Cancel", 96, 30);
+    lv_obj_set_pos(cancel, margin, 62);
     lv_obj_add_event_cb(cancel, cancel_event, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *connect = ui_button_primary(s_editor, "Connect", 100, 28);
-    lv_obj_set_pos(connect, ui_screen_w - 108, 58);
+    lv_obj_t *connect = ui_button_primary(s_editor, "Connect", 104, 30);
+    lv_obj_set_pos(connect, margin + content_w - 104, 62);
     lv_obj_add_event_cb(connect, connect_event, LV_EVENT_CLICKED, NULL);
+
     s_keyboard = lv_keyboard_create(s_editor);
-    lv_obj_set_size(s_keyboard, ui_screen_w, ui_screen_h - UI_HEADER_H - 90);
+    lv_obj_set_size(s_keyboard, ui_screen_w, ui_screen_h - UI_HEADER_H - 96);
     lv_obj_align(s_keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_color(s_keyboard, lv_color_hex(UI_PANEL_DEEP), 0);
+    lv_obj_set_style_bg_opa(s_keyboard, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_keyboard, 4, 0);
+    lv_obj_set_style_pad_gap(s_keyboard, 3, 0);
+    lv_obj_set_style_radius(s_keyboard, 6, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(s_keyboard, lv_color_hex(UI_PANEL), LV_PART_ITEMS);
+    lv_obj_set_style_bg_opa(s_keyboard, LV_OPA_COVER, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(s_keyboard, lv_color_hex(UI_TEXT), LV_PART_ITEMS);
+    lv_obj_set_style_shadow_width(s_keyboard, 0, LV_PART_ITEMS);
+    lv_obj_set_style_border_width(s_keyboard, 1, LV_PART_ITEMS);
+    lv_obj_set_style_border_color(s_keyboard, lv_color_hex(UI_HAIRLINE), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(s_keyboard, lv_color_hex(UI_ACCENT_SOFT), LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(s_keyboard, lv_color_hex(UI_ACCENT_SOFT), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(s_keyboard, lv_color_hex(UI_ON_ACCENT_SOFT), LV_PART_ITEMS | LV_STATE_CHECKED);
     lv_keyboard_set_textarea(s_keyboard, s_password);
     lv_obj_add_event_cb(s_keyboard, keyboard_event, LV_EVENT_ALL, NULL);
     if (!s_selected.secure) lv_obj_add_flag(s_keyboard, LV_OBJ_FLAG_HIDDEN);
@@ -255,6 +297,7 @@ static void list_refresh(void)
         snprintf(label, sizeof(label), "%.*s  %s  %d dBm", 32, s_aps[i].ssid,
                  s_aps[i].secure ? "WPA" : "Open", s_aps[i].rssi);
         s_rows[i] = lv_list_add_button(s_list, NULL, label);
+        style_wifi_row(s_rows[i]);
         lv_obj_add_event_cb(s_rows[i], row_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     ui_set_text(s_hint, s_count ? "Tap a network to connect." : "No networks found. Tap Scan to retry.");
@@ -287,86 +330,10 @@ static void switch_event(lv_event_t *e)
     s_auto_scan = on;
 }
 
-static void key_stop(lv_event_t *e)
-{
-    (void)e;
-    if (wifi_request(WIFI_CMD_PROV_STOP) != ESP_OK) ui_set_text(s_key_text, "Busy. Tap Close again.");
-}
-
-static void key_qr_toggle(lv_event_t *e)
-{
-    (void)e;
-    s_key_web_qr = !s_key_web_qr;
-    s_key_qr_payload[0] = 0;
-}
-
-/* Plans > Set key still has its explicit, temporary key-transfer hotspot.
-   It never starts from Wi-Fi setup and its page no longer accepts Wi-Fi passwords. */
-static bool key_portal_refresh(void)
-{
-    wifi_prov_status_t ps;
-    wifi_prov_get_status(&ps);
-    bool active = prov_active(ps.state);
-    if (active && !s_key_panel) {
-        editor_close();
-        s_key_panel = lv_obj_create(ui_root);
-        lv_obj_set_size(s_key_panel, ui_screen_w, ui_screen_h - UI_HEADER_H);
-        lv_obj_set_pos(s_key_panel, 0, UI_HEADER_H);
-        lv_obj_remove_style_all(s_key_panel);
-        lv_obj_set_style_bg_color(s_key_panel, lv_color_hex(UI_BG_TOP), 0);
-        lv_obj_set_style_bg_opa(s_key_panel, LV_OPA_COVER, 0);
-        lv_obj_clear_flag(s_key_panel, LV_OBJ_FLAG_SCROLLABLE);
-        const int qs = ui_screen_w > ui_screen_h ? 112 : 96;
-        s_key_qr = lv_qrcode_create(s_key_panel);
-        lv_qrcode_set_size(s_key_qr, qs);
-        lv_qrcode_set_dark_color(s_key_qr, lv_color_black());
-        lv_qrcode_set_light_color(s_key_qr, lv_color_white());
-        lv_obj_set_style_border_color(s_key_qr, lv_color_white(), 0);
-        lv_obj_set_style_border_width(s_key_qr, 4, 0);
-        lv_obj_set_pos(s_key_qr, 8, 8);
-        s_key_text = ui_label(s_key_panel, "", 14, UI_TEXT);
-        lv_obj_set_pos(s_key_text, qs + 24, 8);
-        lv_obj_set_width(s_key_text, ui_screen_w - qs - 32);
-        lv_label_set_long_mode(s_key_text, LV_LABEL_LONG_WRAP);
-        s_key_qr_button = ui_button(s_key_panel, "Web QR", 100, 30);
-        lv_obj_align(s_key_qr_button, LV_ALIGN_BOTTOM_LEFT, 8, -4);
-        lv_obj_add_event_cb(s_key_qr_button, key_qr_toggle, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *stop = ui_button(s_key_panel, "Close", 100, 30);
-        lv_obj_align(stop, LV_ALIGN_BOTTOM_RIGHT, -8, -4);
-        lv_obj_add_event_cb(stop, key_stop, LV_EVENT_CLICKED, NULL);
-        s_key_web_qr = false;
-        s_key_qr_payload[0] = 0;
-    }
-    if (active) {
-        char text[160];
-        snprintf(text, sizeof(text), "API key only\n%s\nPassword:\n%s\n%u seconds left", ps.ap_ssid, ps.ap_pass, ps.seconds_left);
-        ui_set_text(s_key_text, text);
-        char payload[128];
-        if (s_key_web_qr) snprintf(payload, sizeof(payload), "http://192.168.4.1/");
-        else snprintf(payload, sizeof(payload), "WIFI:T:WPA;S:%s;P:%s;;", ps.ap_ssid, ps.ap_pass);
-        if (strcmp(payload, s_key_qr_payload)) {
-            lv_qrcode_update(s_key_qr, payload, strlen(payload));
-            snprintf(s_key_qr_payload, sizeof(s_key_qr_payload), "%s", payload);
-            ui_button_set_text(s_key_qr_button, s_key_web_qr ? "Join QR" : "Web QR");
-        }
-        memset(payload, 0, sizeof(payload));
-        memset(text, 0, sizeof(text));
-        s_auto_scan = false;
-    } else if (s_key_panel) {
-        ui_set_text(s_key_text, "");
-        lv_obj_delete(s_key_panel);
-        s_key_panel = s_key_text = s_key_qr = s_key_qr_button = NULL;
-        memset(s_key_qr_payload, 0, sizeof(s_key_qr_payload));
-    }
-    memset(&ps, 0, sizeof(ps));
-    return active;
-}
-
 static void page_tick(lv_timer_t *timer)
 {
     (void)timer;
     if (ui_page != PAGE_WIFI || !s_status) return;
-    if (key_portal_refresh()) return;
     wifi_status_t st; wifi_get_status(&st);
     char text[100];
     if (st.state == WIFI_ST_CONNECTED)
@@ -414,9 +381,6 @@ static void page_delete(lv_event_t *e)
     /* The anchor is created first, before the editor and its textarea. */
     if (s_password) lv_textarea_set_text(s_password, "");
     s_editor = s_password = s_keyboard = s_editor_title = NULL;
-    if (s_key_text) ui_set_text(s_key_text, "");
-    s_key_panel = s_key_text = s_key_qr = s_key_qr_button = NULL;
-        memset(s_key_qr_payload, 0, sizeof(s_key_qr_payload));
     s_switch = s_status = s_forget = s_scan = s_hint = s_list = NULL;
     memset(&s_selected, 0, sizeof(s_selected));
     s_count = 0;
@@ -429,28 +393,51 @@ void ui_create_wifi(void)
     lv_obj_remove_style_all(holder);
     lv_obj_set_size(holder, 0, 0);
     lv_obj_add_event_cb(holder, page_delete, LV_EVENT_DELETE, NULL);
-    int top = UI_HEADER_H + 2;
-    s_status = ui_label(ui_root, "", 14, UI_TEXT_DIM);
-    lv_obj_set_pos(s_status, 8, top);
-    lv_obj_set_width(s_status, ui_screen_w - 72);
-    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
+
+    const int margin = UI_MARGIN;
+    const int content_w = ui_screen_w - 2 * margin;
+    const int top = UI_HEADER_H + 6;
+    const int btn_w = (content_w - 8) / 2;
+
+    s_status = ui_label(ui_root, "", 14, UI_TEXT);
+    lv_obj_set_pos(s_status, margin, top + 5);
+    ui_single_line_dot(s_status, content_w - 56);
+
     s_switch = lv_switch_create(ui_root);
-    lv_obj_set_size(s_switch, 48, 24);
-    lv_obj_set_pos(s_switch, ui_screen_w - 56, top);
+    lv_obj_set_size(s_switch, 48, 26);
+    lv_obj_align(s_switch, LV_ALIGN_TOP_RIGHT, -margin, top);
+    ui_switch_style(s_switch);
     lv_obj_add_event_cb(s_switch, switch_event, LV_EVENT_VALUE_CHANGED, NULL);
-    s_scan = ui_button_primary(ui_root, "Scan", 100, 30);
-    lv_obj_set_pos(s_scan, 8, top + 28);
+
+    s_scan = ui_button_primary(ui_root, "Scan", btn_w, 30);
+    lv_obj_set_pos(s_scan, margin, top + 32);
     lv_obj_add_event_cb(s_scan, scan_event, LV_EVENT_CLICKED, NULL);
-    s_forget = ui_button(ui_root, "Forget", 100, 30);
-    lv_obj_set_pos(s_forget, ui_screen_w - 108, top + 28);
+
+    s_forget = ui_button(ui_root, "Forget", btn_w, 30);
+    lv_obj_set_pos(s_forget, margin + content_w - btn_w, top + 32);
     lv_obj_add_event_cb(s_forget, forget_event, LV_EVENT_CLICKED, NULL);
+
+    const int list_top = top + 68;
     s_list = lv_list_create(ui_root);
-    lv_obj_set_pos(s_list, 4, top + 62);
-    lv_obj_set_size(s_list, ui_screen_w - 8, ui_screen_h - top - 88);
+    lv_obj_set_pos(s_list, margin, list_top);
+    lv_obj_set_size(s_list, content_w, ui_screen_h - list_top - 26);
+    lv_obj_set_style_radius(s_list, UI_CARD_RADIUS, 0);
+    lv_obj_set_style_bg_color(s_list, lv_color_hex(UI_PANEL), 0);
+    lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_list, 1, 0);
+    lv_obj_set_style_border_color(s_list, lv_color_hex(UI_HAIRLINE), 0);
+    lv_obj_set_style_border_opa(s_list, LV_OPA_COVER, 0);
+    lv_obj_set_style_shadow_width(s_list, 0, 0);
+    lv_obj_set_style_outline_width(s_list, 0, 0);
+    lv_obj_set_style_pad_all(s_list, 4, 0);
+    lv_obj_set_style_pad_row(s_list, 3, 0);
+    lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_AUTO);
+
     s_hint = ui_label(ui_root, "Enable Wi-Fi to scan.", 12, UI_TEXT_DIM);
-    lv_obj_set_width(s_hint, ui_screen_w - 16);
+    lv_obj_set_width(s_hint, content_w);
     lv_label_set_long_mode(s_hint, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_align(s_hint, LV_ALIGN_BOTTOM_LEFT, 8, -4);
+    lv_obj_align(s_hint, LV_ALIGN_BOTTOM_LEFT, margin, -6);
+
     s_scan_pending = false; s_auto_scan = true; s_count = 0;
     wifi_command_t command; esp_err_t error;
     wifi_request_status(&s_request_seq, &command, &error);
@@ -460,7 +447,7 @@ void ui_create_wifi(void)
 
 static void move_selection(int delta)
 {
-    if (s_key_panel || s_editor || !s_count || s_scan_pending) return;
+    if (s_editor || !s_count || s_scan_pending) return;
     lv_obj_set_style_outline_width(s_rows[s_sel], 0, 0);
     s_sel = (s_sel + s_count + delta) % s_count;
     lv_obj_set_style_outline_width(s_rows[s_sel], 2, 0);
@@ -471,7 +458,7 @@ void ui_wifi_key_next(void) { move_selection(1); }
 void ui_wifi_key_prev(void) { move_selection(-1); }
 void ui_wifi_key_confirm(void)
 {
-    if (!s_status || s_key_panel) return;
+    if (!s_status) return;
     if (s_editor) connect_selected();
     else if (s_count) choose(s_sel);
     else scan_start();

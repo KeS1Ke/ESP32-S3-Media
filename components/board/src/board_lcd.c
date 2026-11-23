@@ -31,12 +31,13 @@ static bool color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data
        The release below pairs with the acquire loads in both waiters. */
     if (bound_display) lv_display_flush_ready(bound_display);
     BaseType_t woken = pdFALSE;
-    if (__atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE) == 0 && flush_waiter) {
+    if (__atomic_sub_fetch(&pending_flushes, 1, __ATOMIC_RELEASE) == 0) {
+        TaskHandle_t waiter = __atomic_load_n(&flush_waiter, __ATOMIC_RELAXED);
         /* Waking the waiter here rather than letting it poll is worth the handle: a
            poll can only sleep whole ticks, and a tick is 10 ms at CONFIG_FREERTOS_HZ=100,
            so every 32-line chunk of a repaint used to cost up to a tick of dead time
            after its own transfer had already finished. */
-        vTaskNotifyGiveFromISR(flush_waiter, &woken);
+        if (waiter) vTaskNotifyGiveFromISR(waiter, &woken);
     }
     return woken == pdTRUE;
 }
@@ -52,6 +53,8 @@ void board_lcd_init(bool storage_enabled)
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
         .max_transfer_sz = 64 * 1024,
+        /* The completion callback calls LVGL and needs the flash cache. */
+        .intr_flags = 0,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(BOARD_LCD_HOST, &bus_config, SPI_DMA_CH_AUTO));
     /* Pull-ups are a shared-bus reliability measure: report a failure, but booting on
@@ -138,7 +141,7 @@ void board_lcd_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
 bool board_lcd_wait_idle(void)
 {
     /* Only the LVGL task waits here, and only around an orientation change. */
-    flush_waiter = xTaskGetCurrentTaskHandle();
+    __atomic_store_n(&flush_waiter, xTaskGetCurrentTaskHandle(), __ATOMIC_SEQ_CST);
     const int64_t deadline = esp_timer_get_time() + 50000;
     while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
         /* Deadline check first, wait second: a wakeup that never comes would
@@ -175,7 +178,7 @@ void board_lcd_flush_wait(void)
        its way out. The screen stays frozen and this logs once a second. If that turns
        out to matter in practice, the watchdog subscription for this task is the knob,
        not a timeout here. */
-    flush_waiter = xTaskGetCurrentTaskHandle();
+    __atomic_store_n(&flush_waiter, xTaskGetCurrentTaskHandle(), __ATOMIC_SEQ_CST);
     const int64_t started = esp_timer_get_time();
     while (__atomic_load_n(&pending_flushes, __ATOMIC_ACQUIRE) > 0) {
         if (esp_timer_get_time() - started > 500000) {

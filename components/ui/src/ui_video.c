@@ -11,7 +11,8 @@ static const char *TAG = "box3_video";
 /* Fullscreen AVI/MJPEG player. The media task decodes frames into its two frame
    buffers and owns the audio track; this page only rebinds the published frame.
    K1/K2 adjust volume; a held K0 changes them to file selection. K0 short
-   toggles playback. Controls hide after inactivity to leave the frame clear. */
+   toggles playback. Controls hide after inactivity to leave the frame clear.
+   The back chip hides while a file is actually playing and returns on pause. */
 
 /* Worst case one status line can hold: name[63] + "  " + two ints + detail[71]. */
 #define VIDEO_STATUS_MAX 200
@@ -19,12 +20,14 @@ static const char *TAG = "box3_video";
 static lv_obj_t *s_image;
 static lv_obj_t *s_status;
 static lv_obj_t *s_title;
+static lv_obj_t *s_back;
 static lv_obj_t *s_controls;
 static lv_obj_t *s_hint;
 static lv_obj_t *s_volume;
 static int64_t s_controls_until;
 static int64_t s_status_due;
 static bool s_selecting;
+static bool s_back_hidden;
 static lv_image_dsc_t s_dsc;
 static lv_timer_t *s_timer;
 static int s_shown_frame = -1;
@@ -73,7 +76,8 @@ static void video_delete(lv_event_t *event)
     s_timer = NULL;
     s_image = NULL;
     s_status = NULL;
-    s_title = s_controls = s_hint = s_volume = NULL;
+    s_title = s_back = s_controls = s_hint = s_volume = NULL;
+    s_back_hidden = false;
     s_shown_frame = -1;
     s_paint_request = false;
     /* Scaled frames go through LVGL's image cache; release that entry like the
@@ -85,7 +89,6 @@ static void video_delete(lv_event_t *event)
 static void video_tick(lv_timer_t *timer)
 {
     (void)timer;
-    if (!s_image || !s_status) return;
     media_view_info_t info;
     media_view_info(&info);
     const int64_t now = esp_timer_get_time();
@@ -114,6 +117,15 @@ static void video_tick(lv_timer_t *timer)
             lv_obj_add_flag(s_title, LV_OBJ_FLAG_HIDDEN);
         }
     }
+    /* Hide only while frames are moving. Pause, stop, end and errors keep
+       the chip: it is the only way off this page. Checked every tick so a
+       pause does not wait out the 200 ms text refresh. */
+    const bool hide_back = info.playing && !info.paused;
+    if (hide_back != s_back_hidden) {
+        s_back_hidden = hide_back;
+        if (hide_back) lv_obj_add_flag(s_back, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_back, LV_OBJ_FLAG_HIDDEN);
+    }
 
     if (info.pixels && info.width > 0 && info.frame_id > 0 && info.frame_id != s_shown_frame) {
         ui_bind_rgb565(&s_dsc, info.pixels, info.width, info.height);
@@ -131,7 +143,8 @@ void ui_create_video(void)
 {
     s_image = NULL;
     s_status = NULL;
-    s_title = s_controls = s_hint = s_volume = NULL;
+    s_title = s_back = s_controls = s_hint = s_volume = NULL;
+    s_back_hidden = false;
     ui_video_show_controls(false);
     s_shown_frame = -1;
     memset(&s_dsc, 0, sizeof(s_dsc));
@@ -145,43 +158,36 @@ void ui_create_video(void)
     lv_obj_clear_flag(s_image, LV_OBJ_FLAG_CLICKABLE);
 
     /* K0 is the transport key here, so the page needs its own touch return. */
-    lv_obj_t *back = ui_button(ui_root, LV_SYMBOL_LEFT, 36, 36);
-    lv_obj_align(back, LV_ALIGN_TOP_LEFT, 8, 8);
-    lv_obj_add_event_cb(back, video_back, LV_EVENT_CLICKED, NULL);
+    s_back = ui_button(ui_root, LV_SYMBOL_LEFT, 36, 36);
+    ui_pill_overlay(s_back, LV_OPA_80, LV_RADIUS_CIRCLE, 0, 0);
+    lv_obj_set_style_text_color(s_back, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_align(s_back, LV_ALIGN_TOP_LEFT, 8, 8);
+    lv_obj_add_event_cb(s_back, video_back, LV_EVENT_CLICKED, NULL);
 
-    s_title = ui_label(ui_root, "Video", 14, 0xFFFFFF);
-    lv_obj_set_width(s_title, ui_screen_w - 68);
-    lv_label_set_long_mode(s_title, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_bg_color(s_title, lv_color_hex(0x101820), 0);
-    lv_obj_set_style_bg_opa(s_title, LV_OPA_70, 0);
-    lv_obj_set_style_pad_all(s_title, 6, 0);
-    lv_obj_set_style_radius(s_title, 6, 0);
+    s_title = ui_label(ui_root, "Video", 12, 0xFFFFFF);
+    ui_pill_overlay(s_title, LV_OPA_80, LV_RADIUS_CIRCLE, 12, 5);
+    ui_single_line_dot(s_title, ui_screen_w - 68);
     lv_obj_align(s_title, LV_ALIGN_TOP_RIGHT, -8, 12);
 
     s_controls = lv_obj_create(ui_root);
-    /* Three Montserrat 14 lines (line height 18) plus 8 px padding. */
     lv_obj_set_size(s_controls, ui_screen_w - 16, 80);
     lv_obj_align(s_controls, LV_ALIGN_BOTTOM_MID, 0, -8);
-    lv_obj_set_style_bg_color(s_controls, lv_color_hex(0x101820), 0);
-    lv_obj_set_style_bg_opa(s_controls, LV_OPA_80, 0);
-    lv_obj_set_style_border_width(s_controls, 0, 0);
-    lv_obj_set_style_radius(s_controls, 8, 0);
-    lv_obj_set_style_pad_all(s_controls, 8, 0);
+    /* ~85% opacity; LV_OPA_85 is not defined in LVGL's enum. */
+    ui_pill_overlay(s_controls, (lv_opa_t)217, 16, 10, 10);
+    lv_obj_set_style_shadow_width(s_controls, 0, 0);
+    lv_obj_set_style_outline_width(s_controls, 0, 0);
     lv_obj_clear_flag(s_controls, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     s_status = ui_label(s_controls, "Opening SD...", 14, 0xFFFFFF);
-    lv_obj_set_width(s_status, ui_screen_w - 112);
-    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
+    ui_single_line_dot(s_status, ui_screen_w - 112);
     lv_obj_align(s_status, LV_ALIGN_TOP_LEFT, 0, 0);
-    s_volume = ui_label(s_controls, "", 14, 0x79D5D0);
+    s_volume = ui_label(s_controls, "", 14, 0x8AB4F8);
     lv_obj_align(s_volume, LV_ALIGN_TOP_RIGHT, 0, 0);
-    s_hint = ui_label(s_controls, "", 12, 0xD0D8DF);
-    lv_obj_set_width(s_hint, ui_screen_w - 32);
-    lv_label_set_long_mode(s_hint, LV_LABEL_LONG_DOT);
+    s_hint = ui_label(s_controls, "", 12, 0xBDC1C6);
+    ui_single_line_dot(s_hint, ui_screen_w - 38);
     lv_obj_align(s_hint, LV_ALIGN_TOP_LEFT, 0, 20);
-    lv_obj_t *chord_hint = ui_label(s_controls, "Hold K0, then K1/K2", 12, 0xD0D8DF);
-    lv_obj_set_width(chord_hint, ui_screen_w - 32);
-    lv_label_set_long_mode(chord_hint, LV_LABEL_LONG_DOT);
-    lv_obj_align(chord_hint, LV_ALIGN_TOP_LEFT, 0, 40);
+    lv_obj_t *chord_hint = ui_label(s_controls, "Hold K0, then K1/K2", 12, 0xBDC1C6);
+    ui_single_line_dot(chord_hint, ui_screen_w - 38);
+    lv_obj_align(chord_hint, LV_ALIGN_TOP_LEFT, 0, 39);
 
     /* Holder object: cleaning the screen deletes the page timer with it. */
     lv_obj_t *lifetime = lv_obj_create(ui_root);

@@ -9,6 +9,7 @@
 /* What ui_refresh_media() last set the shared media timer's period to, so the
    Audio page can speed it up and the others can put it back. */
 static uint32_t ui_media_period = UI_MEDIA_REFRESH_MS;
+static int s_last_playing = -1;
 
 static void refresh_volume(void)
 {
@@ -16,7 +17,7 @@ static void refresh_volume(void)
     char text[16];
     snprintf(text, sizeof(text), "Vol %d%%", volume);
     ui_set_text(ui_audio_volume_label, text);
-    if (ui_audio_volume_slider && !lv_slider_is_dragged(ui_audio_volume_slider) &&
+    if (!lv_slider_is_dragged(ui_audio_volume_slider) &&
         lv_slider_get_value(ui_audio_volume_slider) != volume) {
         lv_slider_set_value(ui_audio_volume_slider, volume, LV_ANIM_OFF);
     }
@@ -32,66 +33,68 @@ static void volume_changed(lv_event_t *event)
 void ui_create_audio(void)
 {
     ui_page_header("Audio");
+    s_last_playing = -1;
     const int volume = media_audio_volume();
     const bool portrait = ui_screen_h > ui_screen_w;
     const int margin = UI_MARGIN;
-    const int top = UI_HEADER_H + 6;
+    const int card_y = UI_HEADER_H + (portrait ? 12 : 6);
     const int content_w = ui_screen_w - 2 * margin;
-
-    ui_audio_progress = lv_bar_create(ui_root);
-    lv_obj_set_size(ui_audio_progress, content_w, 3);
-    lv_obj_set_pos(ui_audio_progress, margin, top);
-    lv_obj_clear_flag(ui_audio_progress, LV_OBJ_FLAG_CLICKABLE);
-    lv_bar_set_range(ui_audio_progress, 0, 100);
-    lv_bar_set_value(ui_audio_progress, 0, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(ui_audio_progress, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(ui_audio_progress, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(ui_audio_progress, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(ui_audio_progress, 1, LV_PART_MAIN);
-    lv_obj_set_style_radius(ui_audio_progress, 1, LV_PART_INDICATOR);
+    const int card_pad = 12;
+    const int inner_w = content_w - 2 * (card_pad + 1);
 
     /* One bitmap line at one cell height in either orientation: the media task
        draws Latin, CJK and JP with the same font and scrolls a name that is wider
        than this box, so nothing is shrunk, wrapped or cut off. */
     const int title_max_h = UI_AUDIO_TITLE_BUF_H;
-    media_title_area(content_w, title_max_h);
+    media_title_area(inner_w, title_max_h);
 
-    const int hero_y = top + 14;
-    ui_audio_time_label = ui_label(ui_root, "0:00", 30, UI_TEXT);
-    lv_obj_align(ui_audio_time_label, LV_ALIGN_TOP_LEFT, margin, hero_y);
+    const int title_y = 35 + (portrait ? 10 : 6);
+    const int status_y = title_y + title_max_h + (portrait ? 8 : 6);
+    const int progress_y = status_y + 15 + (portrait ? 12 : 8);
+    const int card_h = progress_y + 6 + 2 * (card_pad + 1);
 
-    ui_audio_total_label = ui_label(ui_root, "/ 0:00", 14, UI_TEXT_MUTED);
-    lv_obj_align(ui_audio_total_label, LV_ALIGN_TOP_LEFT, margin + 90, hero_y + 14);
+    lv_obj_t *card = ui_card(ui_root, content_w, card_h);
+    lv_obj_set_pos(card, margin, card_y);
+    lv_obj_set_style_radius(card, 16, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(UI_PANEL), 0);
+    lv_obj_set_style_pad_all(card, card_pad, 0);
 
-    const int meta_y = hero_y + (portrait ? 48 : 44);
-    ui_audio_title_image = lv_image_create(ui_root);
+    ui_audio_time_label = ui_label(card, "0:00", 32, UI_TEXT);
+    lv_obj_set_pos(ui_audio_time_label, 0, 0);
+
+    ui_audio_total_label = ui_label(card, "/ 0:00", 14, UI_TEXT_MUTED);
+    lv_obj_update_layout(ui_audio_time_label);
+    lv_obj_align_to(ui_audio_total_label, ui_audio_time_label, LV_ALIGN_OUT_RIGHT_BOTTOM, 8, -3);
+
+    ui_audio_title_image = lv_image_create(card);
     lv_obj_add_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_bg_opa(ui_audio_title_image, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_image_recolor(ui_audio_title_image, lv_color_black(), 0);
+    lv_obj_set_style_image_recolor(ui_audio_title_image, lv_color_hex(UI_TEXT), 0);
     lv_obj_set_style_image_recolor_opa(ui_audio_title_image, LV_OPA_COVER, 0);
-    lv_obj_align(ui_audio_title_image, LV_ALIGN_TOP_LEFT, margin, meta_y);
+    lv_obj_set_pos(ui_audio_title_image, 0, title_y);
 
-    ui_audio_status_label = ui_label(ui_root, "Opening SD...", 14, UI_TEXT_MUTED);
-    lv_obj_set_width(ui_audio_status_label, content_w);
-    lv_label_set_long_mode(ui_audio_status_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(ui_audio_status_label, LV_ALIGN_TOP_LEFT, margin, meta_y + title_max_h + 4);
+    ui_audio_status_label = ui_label(card, "Opening SD...", 12, UI_TEXT_DIM);
+    ui_single_line_dot(ui_audio_status_label, inner_w);
+    lv_obj_set_pos(ui_audio_status_label, 0, status_y);
+
+    ui_audio_progress = ui_pill_bar(card, inner_w, 6);
+    lv_obj_set_pos(ui_audio_progress, 0, progress_y);
 
     /* Reserve a 40 px touch row, including the extended hit area, with a 4 px
        gap above the hint. Measure its actual one/two-line height so neither
        orientation relies on a guessed font height. */
     lv_obj_t *hint = ui_label(ui_root, portrait ? "K1 prev   K2 next\nK0 play / pause" :
-                                               "K1 prev   K0 play/pause   K2 next", 14, UI_TEXT_MUTED);
+                                               "K1 prev   K0 play/pause   K2 next", 12, UI_TEXT_MUTED);
     lv_obj_set_width(hint, content_w);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_DOT);
     lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, margin, -8);
     lv_obj_update_layout(hint);
     const int volume_center_y = lv_obj_get_y(hint) - 24;
-    ui_audio_volume_label = ui_label(ui_root, "", 14, UI_TEXT_DIM);
-    lv_obj_set_width(ui_audio_volume_label, 72);
-    lv_obj_set_pos(ui_audio_volume_label, margin, volume_center_y - 8);
+    ui_audio_volume_label = ui_label(ui_root, "", 12, UI_TEXT_DIM);
+    lv_obj_set_width(ui_audio_volume_label, 68);
+    lv_obj_set_pos(ui_audio_volume_label, margin, volume_center_y - 7);
 
-    const int slider_x = margin + 88;
+    const int slider_x = margin + 74;
     ui_audio_volume_slider = lv_slider_create(ui_root);
     lv_obj_remove_style_all(ui_audio_volume_slider);
     lv_obj_set_size(ui_audio_volume_slider, ui_screen_w - slider_x - margin - 8, 8);
@@ -102,20 +105,19 @@ void ui_create_audio(void)
     lv_slider_set_value(ui_audio_volume_slider, volume, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(ui_audio_volume_slider, lv_color_hex(UI_PANEL_DEEP), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ui_audio_volume_slider, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(ui_audio_volume_slider, 4, LV_PART_MAIN);
+    lv_obj_set_style_radius(ui_audio_volume_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(ui_audio_volume_slider, lv_color_hex(UI_ACCENT), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(ui_audio_volume_slider, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(ui_audio_volume_slider, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(ui_audio_volume_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(ui_audio_volume_slider, lv_color_hex(UI_ACCENT), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(ui_audio_volume_slider, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_radius(ui_audio_volume_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
     lv_obj_set_style_pad_all(ui_audio_volume_slider, 6, LV_PART_KNOB);
     lv_obj_add_event_cb(ui_audio_volume_slider, volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
-    ui_entrance(ui_audio_time_label, 40);
-    ui_entrance(ui_audio_status_label, 60);
-    ui_entrance(ui_audio_volume_label, 80);
-    ui_entrance(ui_audio_volume_slider, 80);
+    ui_entrance(card, 30);
+    ui_entrance(ui_audio_volume_label, 70);
+    ui_entrance(ui_audio_volume_slider, 70);
     refresh_volume();
 
     ui_audio_shown_title = -1;
@@ -144,20 +146,18 @@ static void bind_audio_title_mask(lv_image_dsc_t *desc, const uint8_t *mask, int
 
 static void refresh_title(void)
 {
-    if (!ui_audio_title_image) return;
-    lv_obj_remove_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
     int width = 0;
     int height = 0;
     int id = 0;
     if (!ui_audio_title_buf || !ui_audio_title_mask ||
         !media_audio_title_copy(ui_audio_shown_title, ui_audio_title_buf, UI_TITLE_BUF_W, UI_AUDIO_TITLE_BUF_H, &width, &height, &id)) return;
-    if (width < 1 || height < 1 || width > UI_TITLE_BUF_W || height > UI_AUDIO_TITLE_BUF_H) return;
     /* Audio ink is RGB565 0. TITLE_BG and anything else stay transparent. */
     const int pixels = width * height;
     for (int i = 0; i < pixels; ++i) ui_audio_title_mask[i] = ui_audio_title_buf[i] == 0 ? 255 : 0;
     bind_audio_title_mask(&ui_audio_title_dsc, ui_audio_title_mask, width, height);
     lv_image_set_src(ui_audio_title_image, &ui_audio_title_dsc);
     lv_obj_set_size(ui_audio_title_image, width, height);
+    lv_obj_remove_flag(ui_audio_title_image, LV_OBJ_FLAG_HIDDEN);
     ui_audio_shown_title = id;
 }
 
@@ -166,27 +166,36 @@ static void refresh_audio(const media_audio_info_t *info)
     char now[12], total[12], line[32];
     format_clock(now, sizeof(now), info->position_ms);
     format_clock(total, sizeof(total), info->duration_ms);
+    const char *prev_time = lv_label_get_text(ui_audio_time_label);
+    const bool time_changed = !prev_time || strcmp(prev_time, now) != 0;
     ui_set_text(ui_audio_time_label, now);
-    if (ui_audio_total_label) {
-        snprintf(line, sizeof(line), "/ %s", total);
-        ui_set_text(ui_audio_total_label, line);
-    }
-    if (ui_audio_status_label) {
-        if (info->state == 1 || info->state == 2) {
-            /* 96 B is provably enough here ("Playing" + " - " + detail[63] = 74 B),
-               but only while the state literals stay visible to the compiler: folding
-               them into a `play` pointer makes detail[63] look like a possible prefix
-               and -Werror=format-truncation rejects the call. */
-            char status[96];
-            snprintf(status, sizeof(status), "%s - %s",
-                     info->state == 1 ? "Playing" : "Paused", info->detail);
-            ui_set_text(ui_audio_status_label, status);
-        } else {
-            ui_set_text(ui_audio_status_label, info->detail);
-        }
+    snprintf(line, sizeof(line), "/ %s", total);
+    ui_set_text(ui_audio_total_label, line);
+    if (time_changed) {
+        lv_obj_update_layout(ui_audio_time_label);
+        lv_obj_align_to(ui_audio_total_label, ui_audio_time_label, LV_ALIGN_OUT_RIGHT_BOTTOM, 8, -3);
     }
 
-    if (ui_audio_progress && info->duration_ms > 0) {
+    const int playing = info->state == 1 ? 1 : 0;
+    if (playing != s_last_playing) {
+        s_last_playing = playing;
+        lv_obj_set_style_text_color(ui_audio_status_label,
+                                    lv_color_hex(playing ? UI_ACCENT : UI_TEXT_DIM), 0);
+    }
+    if (info->state == 1 || info->state == 2) {
+        /* 96 B is provably enough here ("Playing" + " - " + detail[63] = 74 B),
+           but only while the state literals stay visible to the compiler: folding
+           them into a `play` pointer makes detail[63] look like a possible prefix
+           and -Werror=format-truncation rejects the call. */
+        char status[96];
+        snprintf(status, sizeof(status), "%s - %s",
+                 info->state == 1 ? "Playing" : "Paused", info->detail);
+        ui_set_text(ui_audio_status_label, status);
+    } else {
+        ui_set_text(ui_audio_status_label, info->detail);
+    }
+
+    if (info->duration_ms > 0) {
         int percent = (int)((int64_t)info->position_ms * 100 / info->duration_ms);
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;

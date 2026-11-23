@@ -6,7 +6,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_timer.h"
+#include "esp_attr.h"
 
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD
@@ -45,6 +45,7 @@ static const char *TAG = "box3_dec";
 struct mp3_stream {
     mp3dec_t dec;
     uint8_t buf[8192];
+    int offset;
     int length;
     bool primed;
     int64_t bytes_consumed; /* compressed bytes actually handed to the decoder */
@@ -98,28 +99,6 @@ static uint32_t read_le32(const uint8_t *p)
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-/* Playable range the output stage can accept. Anything below the low end is not a
-   real rate anyway, and the resampler loop in audio_out walks one output sample per
-   cursor step, so at 1 Hz a single 1152-frame write iterates tens of millions of
-   times without yielding and starves the rest of the media task. In-range values
-   pass through untouched; only the outliers are clamped, so a damaged header
-   degrades to wrong pitch instead of a hung track. Doing it here rather than at
-   the output stage keeps hz safe for the position and duration divisions too. */
-#define AUDIO_MIN_HZ 8000
-#define AUDIO_MAX_HZ 96000
-
-static int sanitize_hz(int hz)
-{
-    if (hz >= AUDIO_MIN_HZ && hz <= AUDIO_MAX_HZ) return hz;
-    int64_t now = esp_timer_get_time();
-    static int64_t last_log;
-    if (now - last_log > 1000000) {
-        last_log = now;
-        ESP_LOGW(TAG, "sample rate %d Hz unsupported, clamped to [%d, %d]", hz, AUDIO_MIN_HZ, AUDIO_MAX_HZ);
-    }
-    return hz < AUDIO_MIN_HZ ? AUDIO_MIN_HZ : AUDIO_MAX_HZ;
-}
-
 /* Separate instance for the video audio track, so a video reset or decode can
    never flush buffered music or its byte counter (H-2). */
 mp3_stream_t *mp3_stream_video(void)
@@ -144,7 +123,7 @@ void mp3_stream_reset(mp3_stream_t *stream)
 {
     if (!stream) return;
     mp3dec_init(&stream->dec);
-    stream->length = 0;
+    stream->offset = stream->length = 0;
     stream->primed = true;
     stream->bytes_consumed = 0;
 }
@@ -155,31 +134,35 @@ int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16
     if (!stream || !pcm || max_frames <= 0) return -1;
     if (!stream->primed) mp3_stream_reset(stream);
     if (data && length > 0) {
-        if (stream->length + length > (int)sizeof(stream->buf)) {
+        const int capacity = (int)sizeof(stream->buf);
+        if (length > capacity - stream->length) {
             int keep = stream->length > 2048 ? 2048 : stream->length;
             /* Keeping only the tail drops compressed audio mid-stream, so it must
                never pass unnoticed. */
             ESP_LOGW(TAG, "mp3 buffer overrun: dropping %d bytes", stream->length - keep);
-            memmove(stream->buf, stream->buf + stream->length - keep, keep);
+            stream->offset += stream->length - keep;
             stream->length = keep;
         }
-        int room = (int)sizeof(stream->buf) - stream->length;
+        int room = capacity - stream->length;
         if (length > room) length = room;
-        if (length > 0) {
-            memcpy(stream->buf + stream->length, data, length);
-            stream->length += length;
+        if (stream->offset + stream->length + length > capacity) {
+            memmove(stream->buf, stream->buf + stream->offset, stream->length);
+            stream->offset = 0;
         }
+        memcpy(stream->buf + stream->offset + stream->length, data, length);
+        stream->length += length;
     }
     int produced = 0;
     // minimp3 keeps a ~16 KB scratch frame on the caller stack. This buffer stays off that stack.
-    static int16_t decoded[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    static EXT_RAM_BSS_ATTR int16_t decoded[MINIMP3_MAX_SAMPLES_PER_FRAME];
     for (int guard = 0; guard < 6 && produced < max_frames && stream->length > 0; ++guard) {
         mp3dec_frame_info_t info = {0};
-        int samples = mp3dec_decode_frame(&stream->dec, stream->buf, stream->length, decoded, &info);
+        int samples = mp3dec_decode_frame(&stream->dec, stream->buf + stream->offset,
+                                          stream->length, decoded, &info);
         if (samples > 0 && info.channels >= 1 && info.frame_bytes > 0) {
             int used = info.frame_bytes;
             if (used > stream->length) used = stream->length;
-            memmove(stream->buf, stream->buf + used, stream->length - used);
+            stream->offset += used;
             stream->length -= used;
             stream->bytes_consumed += used;
             int copy = samples;
@@ -200,17 +183,18 @@ int mp3_stream_feed(mp3_stream_t *stream, const uint8_t *data, int length, int16
            Only drop the front once the buffer is larger than any possible frame, so
            unparseable data still cannot stall the decoder forever. */
         if (info.frame_bytes > 0 && info.frame_bytes < stream->length) {
-            memmove(stream->buf, stream->buf + info.frame_bytes, stream->length - info.frame_bytes);
+            stream->offset += info.frame_bytes;
             stream->length -= info.frame_bytes;
         }
         if (stream->length > MAX_FREE_FORMAT_FRAME_SIZE) {
             int keep = MAX_FREE_FORMAT_FRAME_SIZE;
             ESP_LOGW(TAG, "mp3 resync: dropping %d unparseable bytes", stream->length - keep);
-            memmove(stream->buf, stream->buf + stream->length - keep, keep);
+            stream->offset += stream->length - keep;
             stream->length = keep;
         }
         break;
     }
+    if (stream->length == 0) stream->offset = 0;
     return produced;
 }
 
@@ -254,13 +238,14 @@ static bool wav_open(audio_file_t *file)
             if (fread(fmt, 1, take, file->fp) != take) return false;
             uint16_t format = (uint16_t)(fmt[0] | (fmt[1] << 8));
             file->channels = fmt[2] | (fmt[3] << 8);
-            int declared_hz = (int)read_le32(fmt + 4);
+            uint32_t declared_hz = read_le32(fmt + 4);
             int bits = fmt[14] | (fmt[15] << 8);
-            /* Validity is still judged on the declared value: a rate of zero means
-               the header is unusable, and playing it at the clamped floor instead
-               would turn a broken file into minutes of noise. */
-            if (format != 1 || bits != 16 || file->channels < 1 || file->channels > 2 || declared_hz <= 0) return false;
-            file->hz = sanitize_hz(declared_hz);
+            if (format != 1 || bits != 16 || file->channels < 1 || file->channels > 2) return false;
+            if (!media_audio_rate_supported(declared_hz)) {
+                ESP_LOGW(TAG, "unsupported WAV sample rate %lu Hz", (unsigned long)declared_hz);
+                return false;
+            }
+            file->hz = (int)declared_hz;
         } else if (memcmp(chunk, "data", 4) == 0) {
             /* "data" is allowed to precede "fmt ", in which case nothing is known
                about the frame layout yet and both divisions below are by zero. */
@@ -310,15 +295,18 @@ audio_file_t *audio_file_open(const char *path)
     if (same_ext(ext, "flac")) {
         file->kind = 3;
         file->flac = drflac_open_file(path, NULL);
-        if (!file->flac || file->flac->channels < 1 || file->flac->channels > 2 || file->flac->sampleRate == 0) {
+        if (!file->flac || file->flac->channels < 1 || file->flac->channels > 2) {
+            audio_file_close(file);
+            return NULL;
+        }
+        if (!media_audio_rate_supported(file->flac->sampleRate)) {
+            ESP_LOGW(TAG, "unsupported FLAC sample rate %lu Hz", (unsigned long)file->flac->sampleRate);
             audio_file_close(file);
             return NULL;
         }
         file->channels = (int)file->flac->channels;
-        file->hz = sanitize_hz((int)file->flac->sampleRate);
+        file->hz = (int)file->flac->sampleRate;
         if (file->flac->totalPCMFrameCount > 0) {
-            /* Divided by the playing rate, not the declared one, so the reported
-               length matches what is actually heard when the header disagrees. */
             file->duration_ms = ms_clamp((int64_t)(file->flac->totalPCMFrameCount * 1000 / file->hz));
         }
         return file;
@@ -349,7 +337,7 @@ audio_file_t *audio_file_open(const char *path)
         /* Read one frame to learn the bitrate, so the duration is right before
            playback starts rather than only after. Passing pcm == NULL makes minimp3
            fill in the frame info and return early, without synthesising audio. */
-        uint8_t head[2048];
+        uint8_t head[2048] = {0};
         int head_bytes = (int)fread(head, 1, sizeof(head), file->fp);
         if (head_bytes > 0) {
             mp3dec_frame_info_t info = {0};
@@ -359,7 +347,7 @@ audio_file_t *audio_file_open(const char *path)
                 /* Take the rate from this frame too, so position and duration are
                    right before the first pull rather than only after it. A file
                    that changes rate later is corrected on the first decoded frame. */
-                if (info.hz > 0) file->hz = sanitize_hz(info.hz);
+                if (info.hz > 0) file->hz = info.hz;
             }
             ESP_LOGI(TAG, "mp3 %s: size=%ld audio_start=%ld first=%02x%02x%02x%02x bitrate=%dkbps", path, size, start,
                      head[0], head[1], head[2], head[3], file->mp3_bitrate);
@@ -487,7 +475,7 @@ int audio_file_pull(audio_file_t *file, int16_t *dst, int max_frames, int *chann
         return 0;
     }
     if (ch > 0) file->channels = ch;
-    if (hz > 0) file->hz = sanitize_hz(hz);
+    if (hz > 0) file->hz = hz;
     file->position_frames += frames;
     file->frames_seen += frames;
     /* Refine the bitrate from what has actually been decoded: bytes consumed over

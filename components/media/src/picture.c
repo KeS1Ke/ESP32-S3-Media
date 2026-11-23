@@ -167,9 +167,8 @@ static void acc_flush(uint16_t *dst, int w, int h)
 /* Feed one source pixel into every destination cell it covers. With no
    accumulator for this frame (never requested, or acc_reset() refused) this
    degrades to the old last-sample-wins behaviour rather than failing the decode.
-   Both conditions matter: acc_rgb alone stays non-NULL after a failed
-   re-allocation, and the span has to fit the accumulator's own size, which need
-   not be the destination's. */
+   acc_on is only set after resetting both accumulation buffers to the
+   destination dimensions. */
 static void put_source_pixel(uint16_t *dst, int dst_w, int dst_h, int x0, int y0, int x1, int y1, int r, int g, int b)
 {
     if (x0 < 0) x0 = 0;
@@ -177,7 +176,7 @@ static void put_source_pixel(uint16_t *dst, int dst_w, int dst_h, int x0, int y0
     if (x1 > dst_w) x1 = dst_w;
     if (y1 > dst_h) y1 = dst_h;
     if (x1 <= x0 || y1 <= y0) return;
-    if (acc_on && acc_cnt != NULL && x1 <= acc_w && y1 <= acc_h) {
+    if (acc_on) {
         for (int y = y0; y < y1; ++y) {
             uint32_t *srow = acc_rgb + ((size_t)y * acc_w + x0) * 3;
             uint16_t *crow = acc_cnt + (size_t)y * acc_w + x0;
@@ -294,7 +293,6 @@ static void decode_begin_fit(uint16_t *dst, int out_w, int out_h, bool average, 
 
 static bool same_ext(const char *ext, const char *want)
 {
-    if (!ext) return false;
     while (*ext && *want) {
         char a = *ext >= 'A' && *ext <= 'Z' ? (char)(*ext + 32) : *ext;
         char b = *want >= 'A' && *want <= 'Z' ? (char)(*want + 32) : *want;
@@ -318,11 +316,14 @@ typedef struct {
 } jpeg_job_t;
 
 static uint8_t *pool;
+static JDEC *jpeg_dec;
 static uint8_t *jpeg_pool(void)
 {
     if (!pool) pool = heap_caps_malloc(32 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!pool) pool = heap_caps_malloc(32 * 1024, MALLOC_CAP_8BIT);
-    return pool;
+    if (!jpeg_dec) jpeg_dec = heap_caps_malloc(sizeof(*jpeg_dec), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!jpeg_dec) jpeg_dec = heap_caps_malloc(sizeof(*jpeg_dec), MALLOC_CAP_8BIT);
+    return (pool && jpeg_dec) ? pool : NULL;
 }
 
 static size_t jpeg_read(JDEC *decoder, uint8_t *buffer, size_t length)
@@ -354,37 +355,42 @@ static int jpeg_write(JDEC *decoder, void *bitmap, JRECT *rect)
     }
     if (job->abort || job->map_w < 1 || job->map_h < 1) return 0;
     const uint16_t *pixels = bitmap;
-    int width = rect->right - rect->left + 1;
-    int height = rect->bottom - rect->top + 1;
-    if (width <= 0 || height <= 0) return 1;
-    /* Screen-sized video: one source pixel is one destination pixel. The scale
-       maps and put_source_pixel() would only repack the same coordinate. */
+    const int width = rect->right - rect->left + 1;
+    /* JRECT is inclusive. Clip each MCU once before indexing the buffers and
+       scale maps. This also handles odd source dimensions at 1/2 and 1/4. */
+    const int left = rect->left;
+    const int top = rect->top;
+    const int right = rect->right < job->map_w ? rect->right + 1 : job->map_w;
+    const int bottom = rect->bottom < job->map_h ? rect->bottom + 1 : job->map_h;
+    if (left >= right || top >= bottom) return 1;
     if (!acc_on && job->dst_w == job->map_w && job->dst_h == job->map_h) {
-        for (int iy = 0; iy < height; ++iy) {
-            const int y = rect->top + iy;
-            if ((unsigned)y >= (unsigned)job->dst_h) continue;
-            int x = rect->left;
-            int n = width;
-            const uint16_t *src = pixels + (size_t)iy * (size_t)width;
-            if (x < 0) {
-                src -= x;
-                n += x;
-                x = 0;
-            }
-            if (x >= job->dst_w || n <= 0) continue;
-            if (x + n > job->dst_w) n = job->dst_w - x;
-            uint16_t *row = job->dst + (size_t)y * (size_t)job->dst_w + x;
-            for (int ix = 0; ix < n; ++ix) row[ix] = bgr565_to_rgb565(src[ix]);
+        for (int y = top; y < bottom; ++y) {
+            const uint16_t *src = pixels + (size_t)(y - top) * width;
+            uint16_t *row = job->dst + (size_t)y * job->dst_w + left;
+            for (int x = 0; x < right - left; ++x) row[x] = bgr565_to_rgb565(src[x]);
         }
         return 1;
     }
-    for (int iy = 0; iy < height; ++iy) {
-        int sy = rect->top + iy;
+    /* Video half-resolution: each decoded pixel covers a 2x2 on the screen. */
+    if (!acc_on && job->dst_w == job->map_w * 2 && job->dst_h == job->map_h * 2) {
+        for (int y = top; y < bottom; ++y) {
+            const uint16_t *src = pixels + (size_t)(y - top) * width;
+            uint16_t *row0 = job->dst + (size_t)(y * 2) * job->dst_w + left * 2;
+            uint16_t *row1 = row0 + job->dst_w;
+            for (int x = 0; x < right - left; ++x) {
+                const int dx = x * 2;
+                const uint16_t color = bgr565_to_rgb565(src[x]);
+                row0[dx] = row0[dx + 1] = color;
+                row1[dx] = row1[dx + 1] = color;
+            }
+        }
+        return 1;
+    }
+    for (int sy = top; sy < bottom; ++sy) {
         int y0 = map_y[sy];
         int y1 = map_y[sy + 1];
         if (y1 <= y0) y1 = y0 + 1;
-        for (int ix = 0; ix < width; ++ix) {
-            int sx = rect->left + ix;
+        for (int sx = left; sx < right; ++sx) {
             int x0 = map_x[sx];
             int x1 = map_x[sx + 1];
             if (x1 <= x0) x1 = x0 + 1;
@@ -392,7 +398,7 @@ static int jpeg_write(JDEC *decoder, void *bitmap, JRECT *rect)
                channels as B,G,R and the packer then reads them into the R,G,B
                fields (verified with solid-colour JPEGs). Everything else in this
                firmware, the panel included, is real RGB565. */
-            const uint16_t packed = pixels[iy * width + ix];
+            const uint16_t packed = pixels[(sy - top) * width + sx - left];
             put_source_pixel(job->dst, job->dst_w, job->dst_h, x0, y0, x1, y1, (packed & 0x1F) << 3,
                              ((packed >> 5) & 0x3F) << 2, (packed >> 11) << 3);
         }
@@ -407,32 +413,38 @@ bool jpeg_decode_span(FILE *fp, long end_pos, uint16_t *dst, int box_w, int box_
     uint8_t *pool = jpeg_pool();
     if (!pool || !fp || !dst) return false;
     jpeg_job_t job = {.fp = fp, .end_pos = end_pos, .dst = dst};
-    static JDEC decoder;
-    memset(&decoder, 0, sizeof(decoder));
-    JRESULT result = jd_prepare(&decoder, jpeg_read, pool, 32 * 1024, &job);
-    if (result != JDR_OK || decoder.width == 0 || decoder.height == 0) return false;
+    JDEC *decoder = jpeg_dec;
+    memset(decoder, 0, sizeof(*decoder));
+    JRESULT result = jd_prepare(decoder, jpeg_read, pool, 32 * 1024, &job);
+    if (result != JDR_OK || decoder->width == 0 || decoder->height == 0) return false;
     /* Same source-size gate as BMP: map_x/map_y are sized to the (scaled) source,
        and a multi-megapixel header would still allocate before the scale loop. */
-    if (decoder.width > MEDIA_SRC_MAX || decoder.height > MEDIA_SRC_MAX) return false;
+    if (decoder->width > MEDIA_SRC_MAX || decoder->height > MEDIA_SRC_MAX) return false;
     uint8_t scale = 0;
     /* 1/8 (scale == 3) is off limits: tjpgd skips the YCbCr->RGB conversion for
        that ratio (jd_mcu_output guards it with "not for 1/8 scaling") and packs
        its untouched work buffer instead, which comes out as garbage -- measured
        on the host with solid red/green/blue JPEGs: red decoded as green, green as
        cyan. 1/4 is still a 16x cut in decoded pixels, and JPEG is cheap here. */
-    while (scale < 2 && ((decoder.width >> scale) > box_w * 2 || (decoder.height >> scale) > box_h * 2)) scale++;
-    job.map_w = decoder.width >> scale;
-    job.map_h = decoder.height >> scale;
+    while (scale < 2 && ((decoder->width >> scale) > box_w * 2 || (decoder->height >> scale) > box_h * 2)) scale++;
+    /* Full-frame tjpgd measured 58 ms here, past a 40 ms slot, and this chip has
+       no JPEG hardware. Video frames that already fill the screen decode at 1/2
+       and are pixel-doubled. Stills stay full resolution. */
+    if (!average && scale == 0 && decoder->width >= box_w && decoder->height >= box_h &&
+        decoder->width >= 2 && decoder->height >= 2)
+        scale = 1;
+    job.map_w = decoder->width >> scale;
+    job.map_h = decoder->height >> scale;
     if (job.map_w < 1) job.map_w = 1;
     if (job.map_h < 1) job.map_h = 1;
     fit_box(job.map_w, job.map_h, box_w, box_h, &job.dst_w, &job.dst_h);
     const bool direct = !average && job.dst_w == job.map_w && job.dst_h == job.map_h;
-    if (direct) bgr_lut_init();
-    if (!direct && !map_build(job.map_w, job.map_h, job.dst_w, job.dst_h)) return false;
-    decode_begin_fit(dst, job.dst_w, job.dst_h, average, !direct);
-    result = jd_decomp(&decoder, jpeg_write, scale);
-    if (job.abort || result == JDR_INTR) return false;
-    if (result != JDR_OK) return false;
+    const bool doubled = !average && job.dst_w == job.map_w * 2 && job.dst_h == job.map_h * 2;
+    if (direct || doubled) bgr_lut_init();
+    if (!direct && !doubled && !map_build(job.map_w, job.map_h, job.dst_w, job.dst_h)) return false;
+    decode_begin_fit(dst, job.dst_w, job.dst_h, average, !(direct || doubled));
+    result = jd_decomp(decoder, jpeg_write, scale);
+    if (job.abort || result != JDR_OK) return false;
     /* Only a frame that really accumulated is written from the sums. With
        average == false (video) the pixels are already in dst, and flushing here
        would stamp the previous still picture's sums, and its BGR channel swap,
@@ -485,7 +497,7 @@ static void png_init(pngle_t *pngle, uint32_t width, uint32_t height)
         return;
     }
     fit_box(job->src_w, job->src_h, job->box_w, job->box_h, &job->out_w, &job->out_h);
-    if (job->src_w < 1 || job->src_h < 1 || !map_build(job->src_w, job->src_h, job->out_w, job->out_h)) {
+    if (!map_build(job->src_w, job->src_h, job->out_w, job->out_h)) {
         /* Nothing to draw into: the decode fails below rather than running the
            whole inflate for a picture that cannot be resampled. */
         job->nomem = true;
@@ -751,13 +763,9 @@ bool image_decode_file(const char *path, uint16_t *dst, int box_w, int box_h, in
     bool ok = false;
     if (same_ext(ext, "png")) ok = decode_png(fp, file_len, dst, box_w, box_h, out_w, out_h, info, info_len);
     else if (same_ext(ext, "jpg") || same_ext(ext, "jpeg")) {
-        if (fseek(fp, 0, SEEK_END) == 0) {
-            long end = ftell(fp);
-            fseek(fp, 0, SEEK_SET);
-            ok = jpeg_decode_span(fp, end, dst, box_w, box_h, out_w, out_h, average);
-            if (ok) snprintf(info, info_len, "JPEG %dx%d", *out_w, *out_h);
-            else snprintf(info, info_len, "JPEG decode failed");
-        }
+        ok = file_len > 0 && jpeg_decode_span(fp, file_len, dst, box_w, box_h, out_w, out_h, average);
+        if (ok) snprintf(info, info_len, "JPEG %dx%d", *out_w, *out_h);
+        else snprintf(info, info_len, "JPEG decode failed");
     } else if (same_ext(ext, "bmp")) ok = decode_bmp(fp, dst, box_w, box_h, out_w, out_h, info, info_len);
     else snprintf(info, info_len, "Unsupported picture");
     /* PNG and BMP only accumulate; the destination is written here, once, from
@@ -787,6 +795,7 @@ void image_release_resources(void)
     heap_caps_free(map_x); map_x = NULL;
     heap_caps_free(map_y); map_y = NULL;
     heap_caps_free(pool); pool = NULL;
+    heap_caps_free(jpeg_dec); jpeg_dec = NULL;
     acc_cap_w = acc_cap_h = acc_w = acc_h = 0;
     map_x_cap = map_y_cap = 0;
     acc_on = acc_row_on = false;

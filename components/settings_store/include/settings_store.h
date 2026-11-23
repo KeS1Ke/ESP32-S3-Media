@@ -19,13 +19,12 @@ typedef enum {
     SETTINGS_MODULE_VIDEO = 1u << 2,
     SETTINGS_MODULE_AUDIO = 1u << 3,
     SETTINGS_MODULE_CAMERA = 1u << 4,
-    SETTINGS_MODULE_PLANS = 1u << 5,
 } settings_module_t;
 
 #define SETTINGS_MODULES_MEDIA \
     ((uint32_t)(SETTINGS_MODULE_GALLERY | SETTINGS_MODULE_VIDEO | SETTINGS_MODULE_AUDIO | SETTINGS_MODULE_CAMERA))
 #define SETTINGS_MODULES_ALL \
-    ((uint32_t)(SETTINGS_MODULES_MEDIA | SETTINGS_MODULE_SETTING | SETTINGS_MODULE_PLANS))
+    ((uint32_t)(SETTINGS_MODULES_MEDIA | SETTINGS_MODULE_SETTING))
 #define SETTINGS_MODULE_ON(mask, module) (((uint32_t)(mask) & (uint32_t)(module)) != 0)
 
 typedef struct {
@@ -43,7 +42,7 @@ esp_err_t settings_store_save(const settings_t *in);
 /* Non-blocking latest-value command for UI callers. */
 esp_err_t settings_store_request_save(const settings_t *in);
 /* Blocking final save for callers that restart right after: supersedes a save
- * still queued by the worker and waits for that worker to finish, so the
+ * still queued by the worker and waits for its in-flight write, so the
  * persisted snapshot cannot be overwritten by an older one afterwards. */
 esp_err_t settings_store_save_now(const settings_t *in);
 #ifdef __cplusplus

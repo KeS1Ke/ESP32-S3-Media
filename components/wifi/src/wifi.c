@@ -11,7 +11,6 @@
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
-#include "nvs.h"
 #include "sdkconfig.h"
 #include "wifi_priv.h"
 
@@ -38,14 +37,13 @@ static bool s_ignore_disc;     /* swallow the DISCONNECTED caused by our own swi
 static int  s_retry;
 static esp_timer_handle_t s_retry_tmr, s_rssi_tmr;
 static esp_netif_t *s_netif;
-static uint8_t s_last_reason;
 
 /* ---------- status helpers ---------- */
 static void st_set(wifi_state_t st, const char *ssid, int8_t rssi, uint32_t ip)
 {
     taskENTER_CRITICAL(&s_mux);
     s_st.state = st;
-    if (ssid) strlcpy(s_st.ssid, ssid, sizeof(s_st.ssid));
+    strlcpy(s_st.ssid, ssid, sizeof(s_st.ssid));
     s_st.rssi = rssi;
     s_st.ip = ip;
     s_st.error = ESP_OK;
@@ -63,27 +61,6 @@ static wifi_state_t st_get(void)
 
 static void lock(void)   { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_lock); }
-
-static void load_enabled_flag(void)
-{
-    s_enabled = true;                           /* default on */
-    nvs_handle_t h;
-    if (nvs_open("box3_wifi", NVS_READONLY, &h) == ESP_OK) {
-        uint8_t en;
-        if (nvs_get_u8(h, "en", &en) == ESP_OK) s_enabled = en != 0;
-        nvs_close(h);
-    }
-}
-
-static void save_enabled_flag(bool on)
-{
-    nvs_handle_t h;
-    if (nvs_open("box3_wifi", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "en", on ? 1 : 0);
-        nvs_commit(h);
-        nvs_close(h);
-    }
-}
 
 /* ---------- connect plumbing (call with s_lock held) ---------- */
 static esp_err_t do_connect_locked(void)
@@ -193,7 +170,6 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *d = data;
         uint8_t reason = d ? d->reason : 0;
-        s_last_reason = reason;
         esp_timer_stop(s_rssi_tmr);
         if (s_ignore_disc) {
             s_ignore_disc = false;
@@ -238,51 +214,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     unlock();
 }
 
-/* ---------- internals for wifi_prov.c ---------- */
-void wifi_priv_bump_seq(void)
-{
-    taskENTER_CRITICAL(&s_mux);
-    s_seq++;
-    taskEXIT_CRITICAL(&s_mux);
-}
-
-uint8_t wifi_priv_last_reason(void) { return s_last_reason; }
-
-bool wifi_priv_started(void) { return s_started; }
-
-esp_err_t wifi_priv_save_target(void)
-{
-    lock();
-    esp_err_t err = s_ssid[0] ? wifi_store_save(s_ssid, s_pass) : ESP_ERR_INVALID_STATE;
-    if (err == ESP_OK) s_ever_up = true;
-    unlock();
-    return err;
-}
-
-void wifi_priv_restore_saved(void)
-{
-    lock();
-    esp_timer_stop(s_retry_tmr);
-    esp_timer_stop(s_rssi_tmr);
-    wifi_state_t st = st_get();
-    clear_target_locked();
-    if (s_started && (st == WIFI_ST_CONNECTING || st == WIFI_ST_CONNECTED)) {
-        s_ignore_disc = true;
-        if (esp_wifi_disconnect() != ESP_OK) s_ignore_disc = false;
-    }
-    if (wifi_store_load(s_ssid, s_pass) == ESP_OK) {
-        s_have_target = true;
-        s_ever_up = true;
-        if (s_started) do_connect_locked();
-    } else if (s_started && st != WIFI_ST_FAILED) {
-        st_set(WIFI_ST_IDLE, "", 0, 0);
-    }
-    unlock();
-}
-
 /* ---------- public API ---------- */
-esp_err_t wifi_control_start(void);
-
 esp_err_t wifi_init(void)
 {
     if (s_inited) return ESP_OK;
@@ -298,27 +230,37 @@ esp_err_t wifi_init(void)
     err = esp_event_loop_create_default();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
 
+    bool wifi_inited = false;
+    esp_event_handler_instance_t wifi_ev = NULL, ip_ev = NULL;
+
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
     s_netif = esp_netif_create_default_wifi_sta();
-    if (!s_netif) return ESP_FAIL;
+    if (!s_netif) { err = ESP_FAIL; goto fail; }
     esp_netif_set_hostname(s_netif, CONFIG_WIFI_HOSTNAME);
 
     wifi_init_config_t icfg = WIFI_INIT_CONFIG_DEFAULT();
     err = esp_wifi_init(&icfg);
-    if (err != ESP_OK) return err;
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);     /* creds live only in our NVS namespace */
-    esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err != ESP_OK) goto fail;
+    wifi_inited = true;
 
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, NULL));
-
-    const esp_timer_create_args_t ra = { .callback = retry_cb, .name = "wifi_retry" };
-    const esp_timer_create_args_t pa = { .callback = rssi_cb, .name = "wifi_rssi" };
-    ESP_ERROR_CHECK(esp_timer_create(&ra, &s_retry_tmr));
-    ESP_ERROR_CHECK(esp_timer_create(&pa, &s_rssi_tmr));
+    err = esp_wifi_set_storage(WIFI_STORAGE_RAM); /* credentials stay in our NVS namespace */
+    if (err == ESP_OK) err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK)
+        err = esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, &wifi_ev);
+    if (err == ESP_OK)
+        err = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, &ip_ev);
+    if (err == ESP_OK) {
+        const esp_timer_create_args_t ra = { .callback = retry_cb, .name = "wifi_retry" };
+        err = esp_timer_create(&ra, &s_retry_tmr);
+    }
+    if (err == ESP_OK) {
+        const esp_timer_create_args_t pa = { .callback = rssi_cb, .name = "wifi_rssi" };
+        err = esp_timer_create(&pa, &s_rssi_tmr);
+    }
+    if (err == ESP_OK) err = wifi_control_start();
+    if (err != ESP_OK) goto fail;
     s_inited = true;
-    if (wifi_control_start() != ESP_OK) return ESP_ERR_NO_MEM;
 
     lock();
     if (!s_have_target && wifi_store_load(s_ssid, s_pass) == ESP_OK) {
@@ -326,29 +268,46 @@ esp_err_t wifi_init(void)
         s_ever_up = true;                       /* saved creds: retry forever, never FAILED */
         ESP_LOGI(TAG, "saved network \"%s\"", s_ssid);
     }
-    load_enabled_flag();
+    s_enabled = wifi_store_load_enabled();
     bool en = s_enabled;
     unlock();
     return en ? wifi_set_enabled(true) : ESP_OK;
+
+fail:
+    if (s_rssi_tmr) { esp_timer_delete(s_rssi_tmr); s_rssi_tmr = NULL; }
+    if (s_retry_tmr) { esp_timer_delete(s_retry_tmr); s_retry_tmr = NULL; }
+    if (ip_ev) esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, ip_ev);
+    if (wifi_ev) esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_ev);
+    if (wifi_inited) esp_wifi_deinit();
+    if (s_netif) { esp_netif_destroy_default_wifi(s_netif); s_netif = NULL; }
+    vSemaphoreDelete(s_lock);
+    s_lock = NULL;
+    return err;
 }
 
 esp_err_t wifi_set_enabled(bool on)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
-    if (!on) wifi_prov_stop();                  /* AP goes down with the radio */
     lock();
-    bool changed = (s_enabled != on);
+    const bool previous = s_enabled;
     s_enabled = on;
     esp_err_t err = ESP_OK;
     if (on && !s_started) {
         err = esp_wifi_start();                 /* STA_START event connects */
     } else if (!on && s_started) {
-        esp_timer_stop(s_retry_tmr);
-        esp_timer_stop(s_rssi_tmr);
         err = esp_wifi_stop();
+        if (err == ESP_OK) {
+            esp_timer_stop(s_retry_tmr);
+            esp_timer_stop(s_rssi_tmr);
+        }
+    }
+    if (err != ESP_OK) {
+        s_enabled = previous;
+    } else if (previous != on) {
+        esp_err_t saved = wifi_store_save_enabled(on);
+        if (saved != ESP_OK) ESP_LOGW(TAG, "save radio setting failed: %s", esp_err_to_name(saved));
     }
     unlock();
-    if (changed) save_enabled_flag(on);
     return err;
 }
 
@@ -397,10 +356,9 @@ int wifi_scan_results(wifi_ap_t *out, int max)
 esp_err_t wifi_connect(const char *ssid, const char *pass, bool save)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
-    if (!ssid || !ssid[0] || strlen(ssid) > WIFI_SSID_MAX) return ESP_ERR_INVALID_ARG;
+    if (!ssid) return ESP_ERR_INVALID_ARG;
     if (!pass) pass = "";
-    size_t pl = strlen(pass);
-    if (pl > WIFI_PASS_MAX || (pl > 0 && pl < 8)) return ESP_ERR_INVALID_ARG;
+    if (!wifi_credentials_lengths_valid(strlen(ssid), strlen(pass))) return ESP_ERR_INVALID_ARG;
 
     lock();
     esp_timer_stop(s_retry_tmr);
@@ -420,7 +378,13 @@ esp_err_t wifi_connect(const char *ssid, const char *pass, bool save)
         err = do_connect_locked();
     } else if (!s_enabled) {
         unlock();
-        return wifi_set_enabled(true) == ESP_OK ? err : ESP_ERR_INVALID_STATE;
+        err = wifi_set_enabled(true);
+        if (err != ESP_OK) {
+            lock();
+            clear_target_locked();
+            unlock();
+        }
+        return err;
     }
     unlock();
     return err;
@@ -430,21 +394,32 @@ esp_err_t wifi_forget(void)
 {
     if (!s_inited) return ESP_ERR_INVALID_STATE;
     lock();
+    esp_err_t err = wifi_store_erase();
+    if (err != ESP_OK) {
+        unlock();
+        ESP_LOGW(TAG, "forget network failed: %s", esp_err_to_name(err));
+        return err;
+    }
     esp_timer_stop(s_retry_tmr);
     esp_timer_stop(s_rssi_tmr);
     clear_target_locked();
-    esp_err_t err = wifi_store_erase();
     if (s_started) {
-        esp_wifi_disconnect();
+        wifi_state_t st = st_get();
+        if (st == WIFI_ST_CONNECTED || st == WIFI_ST_CONNECTING) {
+            err = esp_wifi_disconnect();
+            s_ignore_disc = (err == ESP_OK);
+        }
         /* Drop the driver's RAM copy too: with WIFI_STORAGE_RAM it is the only
            other place the forgotten SSID/password live, and nothing may decide
            to reconnect with it after this call. */
         wifi_config_t empty = { 0 };
-        esp_wifi_set_config(WIFI_IF_STA, &empty);
+        esp_err_t cleared = esp_wifi_set_config(WIFI_IF_STA, &empty);
+        if (err == ESP_OK) err = cleared;
         st_set(WIFI_ST_IDLE, "", 0, 0);
     }
     unlock();
-    ESP_LOGI(TAG, "network forgotten");
+    if (err == ESP_OK) ESP_LOGI(TAG, "network forgotten");
+    else ESP_LOGW(TAG, "saved network removed, radio cleanup failed: %s", esp_err_to_name(err));
     return err;
 }
 

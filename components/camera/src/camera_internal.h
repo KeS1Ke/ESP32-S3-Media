@@ -4,18 +4,11 @@
 #include <stdint.h>
 #include "camera.h"
 #include "esp_heap_caps.h"
-#include "sdkconfig.h"
 
-/* Prefer PSRAM for frame buffers when the chip has it. */
+/* Full-size RGB565 frames must leave internal RAM available to DMA. */
 static inline void *camera_alloc_frame(size_t bytes)
 {
-#if CONFIG_SPIRAM
-    void *p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (p) {
-        return p;
-    }
-#endif
-    return heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 static inline void camera_free_frame(void *p)

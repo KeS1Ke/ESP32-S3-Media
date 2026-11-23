@@ -1,4 +1,0 @@
-## Plan monitor (OpenCode Go usage client). Pulled in when a consumer REQUIRES plan_monitor.
-dependencies:
-  idf:
-    version: ">=5.3.0"

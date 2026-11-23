@@ -50,7 +50,6 @@ typedef enum media_command_kind {
 
 typedef struct media_command {
     media_command_kind_t kind;
-    int argument;
     uint32_t view_epoch;
 } media_command_t;
 
@@ -62,9 +61,18 @@ typedef struct media_command_queue {
     uint32_t dropped;
 } media_command_queue_t;
 
+typedef enum {
+    MEDIA_COMMAND_BLOCKED,
+    MEDIA_COMMAND_QUEUED,
+    MEDIA_COMMAND_FULL,
+} media_command_submission_t;
+
 void media_command_queue_init(media_command_queue_t *queue);
 
 bool media_command_queue_push(media_command_queue_t *queue, media_command_t command);
+/* Module and view admission. Caller holds the queue lock and checks the card. */
+media_command_submission_t media_command_queue_submit(media_command_queue_t *queue, media_command_t command,
+                                                       bool audio_enabled, bool view_armed);
 
 bool media_command_queue_peek(const media_command_queue_t *queue, media_command_t *out);
 

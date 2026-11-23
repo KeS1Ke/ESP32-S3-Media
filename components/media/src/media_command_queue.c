@@ -45,6 +45,14 @@ bool media_command_queue_push(media_command_queue_t *queue, media_command_t comm
     return true;
 }
 
+media_command_submission_t media_command_queue_submit(media_command_queue_t *queue, media_command_t command,
+                                                       bool audio_enabled, bool view_armed)
+{
+    const bool audio = command.kind <= MEDIA_COMMAND_AUDIO_PAUSE;
+    if (audio ? !audio_enabled : !view_armed) return MEDIA_COMMAND_BLOCKED;
+    return media_command_queue_push(queue, command) ? MEDIA_COMMAND_QUEUED : MEDIA_COMMAND_FULL;
+}
+
 bool media_command_queue_peek(const media_command_queue_t *queue, media_command_t *out)
 {
     if (queue->count == 0) {

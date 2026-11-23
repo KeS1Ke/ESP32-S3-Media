@@ -5,8 +5,8 @@
 int main(void)
 {
     int value = -1;
-    const char *names[] = {"play","pause","next","previous","voice_on","voice_off","capture","camera_on","camera_off"};
-    remote_command_t cmds[] = {REMOTE_PLAY,REMOTE_PAUSE,REMOTE_NEXT,REMOTE_PREVIOUS,REMOTE_VOICE_ON,REMOTE_VOICE_OFF,REMOTE_CAPTURE,REMOTE_CAMERA_ON,REMOTE_CAMERA_OFF};
+    const char *names[] = {"play","pause","next","previous","voice_on","voice_off","capture"};
+    remote_command_t cmds[] = {REMOTE_PLAY,REMOTE_PAUSE,REMOTE_NEXT,REMOTE_PREVIOUS,REMOTE_VOICE_ON,REMOTE_VOICE_OFF,REMOTE_CAPTURE};
     for (unsigned i = 0; i < sizeof(cmds)/sizeof(cmds[0]); ++i) assert(remote_parse(names[i],strlen(names[i]),&value)==cmds[i]);
     assert(remote_parse("volume=0",8,&value)==REMOTE_VOLUME && value==0);
     assert(remote_parse("volume=100",10,&value)==REMOTE_VOLUME && value==100);

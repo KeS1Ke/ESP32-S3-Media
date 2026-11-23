@@ -73,7 +73,7 @@ static void policy(void)
     for (int id = 1; id <= 4; ++id) assert(voice_candidate_valid(id, .9f, 0, -1));
     assert(!voice_candidate_valid(0, 1, 0, -1));
     assert(!voice_candidate_valid(5, 1, 0, -1));
-    assert(!voice_candidate_valid(1, VOICE_MIN_PROBABILITY - .01f, 0, -1));
+    assert(!voice_candidate_valid(1, .79f, 0, -1));
     assert(!voice_candidate_valid(1, NAN, 0, -1));
     assert(!voice_candidate_valid(1, INFINITY, 0, -1));
     assert(!voice_candidate_valid(1, .9f, 1200099, 100));

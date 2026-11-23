@@ -7,12 +7,21 @@
 
 #include "driver/i2c_master.h"
 
+#define TEXT_TITLE_LINE_H 16
+
 #define MEDIA_MAX_W 320
 #define MEDIA_MAX_H 240
 /* Source picture/video frame side length above which map_x/map_y (and BMP
    row buffers) are refused. Matches the long-standing BMP gate. */
 #define MEDIA_SRC_MAX 8000
 #define MEDIA_OUT_HZ 44100
+#define MEDIA_AUDIO_MIN_HZ 8000
+#define MEDIA_AUDIO_MAX_HZ 96000
+
+static inline bool media_audio_rate_supported(uint32_t hz)
+{
+    return hz >= MEDIA_AUDIO_MIN_HZ && hz <= MEDIA_AUDIO_MAX_HZ;
+}
 
 bool audio_hw_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
 void audio_hw_set_volume(int percent);
@@ -71,8 +80,7 @@ bool text_render_file(const char *path, int page, uint16_t *dst, int box_w, int 
 
 /* ---- Scrolling Audio title line -------------------------------------------
    One title is measured and pre-decoded into a cell table, then drawn a viewport
-   at a time at a horizontal offset. Names are still normalised the same way as
-   body text. Glyphs are not: Latin is an 8x16 cell, Japanese comes from the
+   at a time at a horizontal offset. Latin is an 8x16 cell, Japanese comes from the
    embedded repo JP16, and GBK-only characters are converted from the card's
    column-major bitmap. The Gallery bar does not use this path. The caller owns
    the viewport buffer only: no strip as wide as the whole name is ever allocated,
@@ -89,8 +97,6 @@ title_line_t *text_title_prepare(const char *utf8);
 void text_title_free(title_line_t *line);
 /* Natural width in pixels, the sum of the cell advances. */
 int text_title_width(const title_line_t *line);
-/* The one cell height every title line is drawn at, in either orientation. */
-#define TEXT_TITLE_LINE_H 16
 /* Draw the width x TEXT_TITLE_LINE_H viewport at horizontal offset >= 0 px. A
    glyph straddling either edge is clipped by the pixel writer. Safe on NULL. */
 void text_title_render(const title_line_t *line, uint16_t *dst, int width, int height, int offset);
@@ -111,8 +117,10 @@ typedef struct {
     volatile int *pause;
     char *info;
     size_t info_len;
+    void (*publish_status)(void);
 } video_target_t;
 
+bool media_video_wait_pause(video_target_t *target, int64_t *origin);
 bool video_play_file(const char *path, video_target_t *target);
 /* Media-task only: also called inside video playback/pause loops. */
 void media_apply_pending_volume(void);

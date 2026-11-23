@@ -1,4 +1,5 @@
 #include "media_internal.h"
+#include "esp_attr.h"
 
 #include <string.h>
 
@@ -92,26 +93,6 @@ static bool chunk_next(FILE *fp, long end, uint32_t size, long *next)
     return true;
 }
 
-static bool wait_pause(video_target_t *target, int64_t *origin)
-{
-    if (!__atomic_load_n(target->pause, __ATOMIC_ACQUIRE)) {
-        media_apply_pending_volume();
-        return !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE);
-    }
-    /* A paused video has to stop feeding the speaker as promptly as paused music
-       does; the PCM buffered for its audio track stays put and resumes with it. */
-    const int64_t started = esp_timer_get_time();
-    audio_hw_set_active(false);
-    while (__atomic_load_n(target->pause, __ATOMIC_ACQUIRE) && !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
-        media_apply_pending_volume();
-        vTaskDelay(pdMS_TO_TICKS(20));
-    }
-    audio_hw_set_active(true);
-    /* Include codec/I2C work, not only sleeps, in the paused interval. */
-    *origin += esp_timer_get_time() - started;
-    return !__atomic_load_n(target->stop, __ATOMIC_ACQUIRE);
-}
-
 static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *target, int depth,
                       video_clock_t *clock)
 {
@@ -130,7 +111,7 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
         audio_hw_reset_stream();
         audio_hw_set_active(true);
     }
-    while (ftell(fp) + 8 <= end && wait_pause(target, &clock->origin)) {
+    while (ftell(fp) + 8 <= end && media_video_wait_pause(target, &clock->origin)) {
         char id[4];
         if (!read_full(fp, id, 4)) break;
         uint32_t size = read_u32(fp);
@@ -158,7 +139,7 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                 const int64_t lookahead_us = (reserve_ms + VIDEO_AUDIO_IN_FLIGHT_MS) * 1000LL;
                 /* Catch-up may skip waits to reach the following audio chunk, but
                    never scan an entire missing/short soundtrack at full speed. */
-                while (wait_pause(target, &clock->origin) &&
+                while (media_video_wait_pause(target, &clock->origin) &&
                        esp_timer_get_time() + lookahead_us < clock->origin + slot) {
                     vTaskDelay(1);
                 }
@@ -204,6 +185,7 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                            frames stop the video (as documented). */
                         rejected = 0;
                         snprintf(target->info, target->info_len, "MJPEG %d frames", shown);
+                        target->publish_status();
                     } else if (++rejected > 4) {
                         snprintf(target->info, target->info_len, "Cannot decode video");
                         break;
@@ -212,7 +194,7 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                 /* Do not sleep while the next audio chunk is needed. Re-evaluate
                    the deadline after pause shifts the shared clock, including rec
                    groups. One tick also yields on configurations below 1 kHz. */
-                while (wait_pause(target, &clock->origin) &&
+                while (media_video_wait_pause(target, &clock->origin) &&
                        esp_timer_get_time() < clock->origin + clock->frames * interval) {
                     if (info->aud_channels > 0 && audio_out_fill_ms() < VIDEO_AUDIO_FLOOR_MS) break;
                     vTaskDelay(1);
@@ -223,13 +205,14 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
             }
         } else if (id[2] == 'w' && id[3] == 'b' && info->aud_channels > 0) {
             uint32_t left = size;
-            while (left > 0 && wait_pause(target, &clock->origin)) {
+            while (left > 0 && media_video_wait_pause(target, &clock->origin)) {
                 /* Off the stack because play_movi recurses: automatic here would reserve
                    ~4 KB in every frame including the recursive ones. The parent is inside
                    the LIST branch while the child runs, so no two frames use these at once.
                    Media-task only and non-reentrant: this static is shared across calls. */
-                static uint8_t raw[2048];
-                uint32_t take = left > sizeof(raw) ? sizeof(raw) : left;
+                static EXT_RAM_BSS_ATTR int16_t raw_pcm[1024];
+                uint8_t *raw = (uint8_t *)raw_pcm;
+                uint32_t take = left > sizeof(raw_pcm) ? sizeof(raw_pcm) : left;
                 if (info->aud_format == 1 && info->aud_bits == 16) {
                     int align = info->aud_channels * 2;
                     take -= take % (uint32_t)align;
@@ -238,16 +221,16 @@ static void play_movi(FILE *fp, long end, avi_info_t *info, video_target_t *targ
                 if (!read_full(fp, raw, take)) break;
                 left -= take;
                 if (info->aud_format == 1 && info->aud_bits == 16) {
-                    audio_hw_write((const int16_t *)raw, (int)(take / (uint32_t)(info->aud_channels * 2)),
+                    audio_hw_write(raw_pcm, (int)(take / (uint32_t)(info->aud_channels * 2)),
                                    info->aud_channels, info->aud_hz);
                 } else if (info->aud_format == 0x0055 && mp3) {
                     /* Same reason as raw[] above: this one alone costs 4.6 KB per frame.
                        Same contract too: media task only, single-threaded, not reentrant. */
-                    static int16_t decoded[1152 * 2];
+                    static EXT_RAM_BSS_ATTR int16_t decoded[1152 * 2];
                     int guard = 0;
                     int fed = (int)take;
                     const uint8_t *cursor = raw;
-                    while (guard++ < 8 && wait_pause(target, &clock->origin)) {
+                    while (guard++ < 8 && media_video_wait_pause(target, &clock->origin)) {
                         int ch = 0, hz = 0;
                         int frames = mp3_stream_feed(mp3, cursor, fed, decoded, 1152, &ch, &hz);
                         cursor = NULL;
@@ -362,10 +345,10 @@ bool video_play_file(const char *path, video_target_t *target)
             if (!read_full(fp, type, 4)) break;
             if (memcmp(type, "hdrl", 4) == 0) parse_header_list(fp, next, &info, 0);
             else if (memcmp(type, "movi", 4) == 0) {
-                /* WAV/FLAC clamp to 1–2 before audio_hw_write; AVI used to feed
-                   pcm[i * channels] with whatever strf claimed. A bad header
-                   (0, 3+, or garbage) skews the frame step — drop the track. */
-                if (info.aud_channels < 1 || info.aud_channels > 2 || info.aud_hz <= 0 ||
+                /* Unsupported audio metadata leaves the video playable without
+                   a soundtrack. Check the frame stride before decoding. */
+                if (info.aud_channels < 1 || info.aud_channels > 2 ||
+                    !media_audio_rate_supported((uint32_t)info.aud_hz) ||
                     !((info.aud_format == 1 && info.aud_bits == 16) || info.aud_format == 0x0055)) {
                     if (info.aud_channels != 0) {
                         ESP_LOGW(TAG, "Unsupported AVI audio fmt=%x channels=%d hz=%d bits=%d; video only",
@@ -382,6 +365,10 @@ bool video_play_file(const char *path, video_target_t *target)
             }
         }
         if (fseek(fp, next, SEEK_SET) != 0) break;
+    }
+    if (played && __atomic_load_n(target->stop, __ATOMIC_ACQUIRE)) {
+        audio_hw_set_active(false);
+        audio_hw_flush_output();
     }
     fclose(fp);
     mp3_stream_video_release();

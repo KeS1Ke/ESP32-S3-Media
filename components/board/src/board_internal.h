@@ -20,9 +20,16 @@
 #define BOARD_TOUCH_ADDR 0x2e
 #define BOARD_ACCEL_ADDR 0x19
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 void board_io_init(void);
 void board_lcd_init(bool storage_enabled);
 void board_io_accel_boot(void);
 i2c_master_dev_handle_t board_touch_device(void);
 i2c_master_dev_handle_t board_accel_device(void);
-esp_err_t board_accel_configure(uint8_t *id_out);
+
+#ifdef __cplusplus
+}
+#endif

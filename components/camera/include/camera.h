@@ -24,8 +24,9 @@ esp_err_t camera_open(void);
 void      camera_close(void);
 camera_state_t camera_state(void);
 
-/* Latest preview frame. Returns false if no frame newer than *last_seq
-   (pass 0 first). On true the frame stays valid until camera_release(). */
+/* Latest preview frame. Returns false if no frame is newer than last_seq
+   (pass 0 first). On true the frame stays valid until camera_release() is
+   called with that frame. */
 bool camera_grab(camera_frame_t *out, uint32_t last_seq);
 void camera_release(const camera_frame_t *frame);
 

@@ -1,4 +1,5 @@
 #include "ui_priv.h"
+#include "ui_video_keys.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +45,7 @@ static const char *orientation_name(board_orient_t orientation)
 }
 
 
-/* Physical keys — board reports down/up (or level) only; shell times long-press (~400 ms).
+/* Physical keys -- board reports down/up (or level) only; shell times long-press (~400 ms).
    Stacked on Sanya PR #3 / cae2f66 dispatch (+ a7aade2 menu remap). Page map (ui-v4 + camera):
    Gallery: K0 short=back, K0 long=ask to delete the picture; K1/K2 short=prev/next, long=toggle zoom.
             While the prompt is up: K2 deletes the file, K0 or K1 cancels.
@@ -53,7 +54,6 @@ static const char *orientation_name(board_orient_t orientation)
    Camera:  K0 short=capture, K0 long=back; K1=last-shot review; K2=fit/fill cycle
    Menu:    touch only; physical keys are ignored.
             Home: K0=back */
-#define UI_KEY_LONG_US 400000
 #define UI_GALLERY_DELETE_US 5000000
 #define UI_GALLERY_DELETE_NOTE_US 2000000
 
@@ -61,9 +61,19 @@ static bool ui_gallery_delete_prompt;
 static int64_t ui_gallery_delete_deadline_us;
 static int64_t ui_gallery_delete_note_us;
 
-static void keys_go_back(void)
+void ui_go_back(void)
 {
     if (ui_page == PAGE_MENU) return;
+    if (ui_page == PAGE_WIFI && ui_wifi_back()) return;
+    switch (ui_page) {
+    case PAGE_WIFI: ui_page = PAGE_HOME; break;
+    default: ui_page = PAGE_MENU; break;
+    }
+    ui_rebuild_requested = true;
+}
+
+static void keys_go_back(void)
+{
     ESP_LOGI(TAG, "Navigation: physical key -> parent from page %d", (int)ui_page);
     ui_go_back();
 }
@@ -99,7 +109,6 @@ static bool keys_gallery_delete_prompt(void)
 
 bool ui_gallery_status_override(const char **text)
 {
-    if (!text) return false;
     if (gallery_prompt_live()) {
         *text = "Delete? K2 yes";
         return true;
@@ -114,14 +123,6 @@ bool ui_gallery_status_override(const char **text)
 
 static void keys_short(board_key_t key)
 {
-    if (ui_page == PAGE_PLANS || ui_page == PAGE_USAGE) {
-        if (key == BOARD_KEY_K0) {
-            ui_page = ui_page == PAGE_USAGE ? PAGE_PLANS : PAGE_MENU;
-            ui_rebuild_requested = true;
-        }
-        return;
-    }
-
     if (ui_page == PAGE_WIFI) {
         if (key == BOARD_KEY_K0) ui_wifi_key_confirm();
         else if (key == BOARD_KEY_K1) ui_wifi_key_prev();
@@ -130,7 +131,7 @@ static void keys_short(board_key_t key)
     }
 
     if (ui_page == PAGE_MENU) return;
-    if (ui_page == PAGE_HOME || ui_page == PAGE_MODULES || ui_page == PAGE_WEATHER) {
+    if (ui_page == PAGE_HOME || ui_page == PAGE_MODULES) {
         if (key == BOARD_KEY_K0) keys_go_back();
         return;
     }
@@ -204,48 +205,6 @@ static bool keys_long(board_key_t key)
     return false;
 }
 
-/* Video owns its chord state: K0 is deferred until release, and a chord can
-   never leak a short press or a volume change, even before the hold threshold. */
-static void keys_video(uint32_t down, uint32_t up, uint32_t level, int64_t now, bool active)
-{
-    static bool armed, held, chord;
-    static int64_t down_us;
-    const uint32_t k0 = BOARD_KEY_MASK(BOARD_KEY_K0);
-    const uint32_t k1 = BOARD_KEY_MASK(BOARD_KEY_K1);
-    const uint32_t k2 = BOARD_KEY_MASK(BOARD_KEY_K2);
-    if (!active) {
-        armed = held = chord = false;
-        return;
-    }
-    if (down & k0) {
-        armed = true;
-        held = chord = false;
-        down_us = now;
-    }
-    if (armed && (level & k0) && now - down_us >= UI_KEY_LONG_US) {
-        held = true;
-        ui_video_show_controls(true);
-    }
-    const uint32_t sides = down & (k1 | k2);
-    if (sides) {
-        const bool modifier = armed || ((level | down | up) & k0);
-        const int direction = sides == k1 ? -1 : sides == k2 ? 1 : 0;
-        if (modifier) {
-            chord = true;
-            if (armed && held && (level & k0) && direction) media_view_step(direction);
-            ui_video_show_controls(held);
-        } else if (direction) {
-            media_audio_set_volume(media_audio_volume() + direction * 5);
-            ui_video_show_controls(false);
-        }
-    }
-    if (armed && ((up & k0) || !(level & k0))) {
-        if (!chord && !held && now - down_us < UI_KEY_LONG_US) media_view_play_toggle();
-        armed = held = chord = false;
-        ui_video_show_controls(false);
-    }
-}
-
 void ui_keys_tick(void)
 {
     static uint32_t s_armed;
@@ -257,7 +216,7 @@ void ui_keys_tick(void)
     const uint32_t level = board_keys_level();
     const int64_t now = esp_timer_get_time();
 
-    keys_video(down, up, level, now, ui_page == PAGE_VIDEO);
+    ui_video_keys_tick(down, up, level, now, ui_page == PAGE_VIDEO);
     if (ui_page == PAGE_VIDEO) {
         s_armed = s_long_done = 0;
         return;
@@ -352,7 +311,6 @@ void ui_show_page(void)
         ui_camera_timer = NULL;
     }
     memset(ui_home_labels, 0, sizeof(ui_home_labels));
-    memset(ui_home_titles, 0, sizeof(ui_home_titles));
     media_camera_visible(ui_page == PAGE_CAMERA);
     /* Gallery and Video own the view session; every other page releases it. */
     if (ui_page != PAGE_GALLERY && ui_page != PAGE_VIDEO) media_view_halt();
@@ -481,7 +439,6 @@ static void lvgl_task(void *arg)
         // Read touch before deciding to rotate, so a press during the previous delay is visible.
         uint32_t wait_ms = lv_timer_handler();
         ui_keys_tick();
-        ui_remote_tick();
         apply_pending();
         /* A frame the Video page just rebound is worth painting now: lv_timer_handler()
            alone would leave it dirty until the next LV_DEF_REFR_PERIOD (33 ms) tick,
@@ -596,7 +553,6 @@ void ui_start(uint32_t active_modules)
         {"video", _binary_icon_video_rgb565a8_start, _binary_icon_video_rgb565a8_end},
         {"audio", _binary_icon_audio_rgb565a8_start, _binary_icon_audio_rgb565a8_end},
         {"camera", _binary_icon_camera_rgb565a8_start, _binary_icon_camera_rgb565a8_end},
-        {"plans", _binary_icon_plans_rgb565a8_start, _binary_icon_plans_rgb565a8_end},
         {"modules", _binary_icon_modules_rgb565a8_start, _binary_icon_modules_rgb565a8_end},
     };
     for (size_t i = 0; i < sizeof(icon_assets) / sizeof(icon_assets[0]); ++i) {
@@ -611,7 +567,7 @@ void ui_start(uint32_t active_modules)
     lv_init();
     ui_display = lv_display_create(BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
     size_t buffer_size = BOARD_LCD_WIDTH * BOARD_LCD_DRAW_LINES * sizeof(lv_color16_t);
-    /* SoftAP is already up by the time the UI starts, so the two full DMA
+    /* Wi-Fi and network stacks are up by the time the UI starts, so two full DMA
      * draw buffers may not fit in internal RAM. Halving once is enough to
      * boot; a still-missing buffer is a real failure. */
     void *buffer1 = board_lcd_alloc(buffer_size);

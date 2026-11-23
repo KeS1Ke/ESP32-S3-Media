@@ -1,4 +1,4 @@
-/* A bounded command queue keeps provisioning/server/NVS waits off LVGL. */
+/* A bounded command queue keeps radio and NVS waits off LVGL. */
 #include "wifi_priv.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -10,7 +10,11 @@ static TaskHandle_t s_worker;
 #define UNLOCK() xSemaphoreGive(s_lock)
 static void control_task(void *arg);
 
-typedef struct { wifi_command_t command; char ssid[33], pass[65]; } request_t;
+typedef struct {
+    wifi_command_t command;
+    char ssid[WIFI_SSID_MAX + 1];
+    char pass[WIFI_PASSWORD_MAX_BYTES + 1];
+} request_t;
 static request_t s_queue[8];
 static unsigned s_read, s_write, s_count;
 static bool s_ready;
@@ -44,7 +48,7 @@ esp_err_t wifi_request_connect(const char *ssid, const char *pass)
 {
     if (!ssid || !pass) return ESP_ERR_INVALID_ARG;
     size_t sl = strlen(ssid), pl = strlen(pass);
-    if (!sl || sl > 32 || pl > 63 || (pl && pl < 8)) return ESP_ERR_INVALID_ARG;
+    if (!wifi_credentials_lengths_valid(sl, pl)) return ESP_ERR_INVALID_ARG;
     request_t request = {.command = WIFI_CMD_CONNECT};
     memcpy(request.ssid, ssid, sl + 1);
     memcpy(request.pass, pass, pl + 1);
@@ -55,6 +59,12 @@ esp_err_t wifi_request_connect(const char *ssid, const char *pass)
 
 void wifi_request_status(uint32_t *seq, wifi_command_t *command, esp_err_t *error)
 {
+    if (!s_ready) {
+        *seq = 0;
+        *command = WIFI_CMD_ENABLE;
+        *error = ESP_ERR_INVALID_STATE;
+        return;
+    }
     LOCK();
     *seq = s_done; *command = s_last_command; *error = s_last_error;
     UNLOCK();
@@ -79,13 +89,10 @@ static void control_task(void *arg)
             switch (request.command) {
             case WIFI_CMD_ENABLE: err = wifi_set_enabled(true); break;
             case WIFI_CMD_DISABLE: err = wifi_set_enabled(false); break;
-            case WIFI_CMD_PROV_START: err = wifi_prov_start(); break;
-            case WIFI_CMD_PROV_STOP: err = wifi_prov_stop(); break;
             case WIFI_CMD_FORGET: err = wifi_forget(); break;
             case WIFI_CMD_SCAN: err = wifi_scan_start(); break;
             case WIFI_CMD_CONNECT:
-                err = wifi_prov_stop();
-                if (err == ESP_OK) err = wifi_connect(request.ssid, request.pass, true);
+                err = wifi_connect(request.ssid, request.pass, true);
                 break;
             }
             LOCK();

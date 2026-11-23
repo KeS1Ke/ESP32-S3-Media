@@ -19,8 +19,3 @@ esp_err_t voice_control_init(void);
 esp_err_t voice_control_enable(bool enabled);
 void voice_control_status(voice_status_t *out);
 const char *voice_control_state_text(voice_state_t state);
-
-/* Exclusive board microphone lease for on-demand cloud ASR. Offline recognizer
-   must be fully stopped; enabling it while leased is rejected. */
-bool voice_control_capture_claim(void);
-void voice_control_capture_release(void);

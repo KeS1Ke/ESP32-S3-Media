@@ -66,7 +66,7 @@ void wifi_scan_on_done(void)
         } else j = m++;
         strlcpy(tmp[j].ssid, ss, sizeof(tmp[j].ssid));
         tmp[j].rssi = rec[i].rssi;
-        tmp[j].secure = rec[i].authmode != WIFI_AUTH_OPEN && rec[i].authmode != WIFI_AUTH_OWE;
+        tmp[j].secure = rec[i].authmode != WIFI_AUTH_OPEN;
     }
     free(rec);
     qsort(tmp, m, sizeof(tmp[0]), cmp_rssi);

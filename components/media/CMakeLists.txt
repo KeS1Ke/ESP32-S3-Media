@@ -1,4 +1,5 @@
-idf_component_register(SRCS "src/media.c" "src/media_command_queue.c" "src/audio_out.c" "src/audio_input.c" "src/audio_dec.c" "src/picture.c"
+idf_component_register(SRCS "src/media.c" "src/media_controls.c" "src/media_command_queue.c" "src/media_audio_policy.c"
+                            "src/audio_out.c" "src/audio_input.c" "src/audio_dec.c" "src/picture.c"
                             "src/video.c" "src/text_draw.c" "src/capture.c" "src/camera_control.c"
                             "third_party/tjpgd/tjpgd.c" "third_party/pngle/pngle.c"
                             "third_party/pngle/miniz.c"
@@ -30,13 +31,9 @@ set(BOX3_MINIZ_RENAME
 set_source_files_properties(third_party/pngle/miniz.c third_party/pngle/pngle.c
                             PROPERTIES COMPILE_DEFINITIONS "${BOX3_MINIZ_RENAME}")
 
-# The project is built with -Og, which leaves the byte-at-a-time loops that
-# dominate a picture decode (tinfl's inflate, pngle's unfilter, tjpgd's IDCT)
-# several times slower than they need to be: a 1672x941 PNG took 19.5 s end to
-# end. These files are decoders, not code anyone single-steps, so they get -O2
-# while the rest of the component keeps the project default. -O2 comes last so it
-# wins over the -Og from the project's cflags; the third-party files keep -w
-# because they are not ours to clean up and IDF builds with -Werror.
+# sdkconfig.defaults already selects -O2. Keep the decoders at -O2 when a
+# developer selects a debug optimization level. Third-party sources use -w
+# because IDF builds with -Werror.
 set_source_files_properties(third_party/tjpgd/tjpgd.c third_party/pngle/pngle.c
                             third_party/pngle/miniz.c
                             PROPERTIES COMPILE_OPTIONS "-w;-O2")

@@ -2,95 +2,51 @@
 
 This repository's own source code is under the MIT License — see [`../LICENSE`](../LICENSE).
 
-Three other things are **not** covered by that MIT grant and are listed here instead:
+Three categories outside that MIT grant keep their own licenses or attribution terms (Chinese version: [`LICENSING.zh-CN.md`](LICENSING.zh-CN.md)):
 
-- **bundled third-party source** under `components/media/third_party/` — each file keeps its own
-  permissive licence (they are all public-domain or MIT-class, so they are MIT-compatible);
-- **bitmap fonts** shipped with the firmware and on the SD card;
-- **artwork** — one CC BY 3.0 illustration (gallery placeholder) that carries an attribution requirement,
-  a user-supplied menu wallpaper authorized by the owner for this repository (not under CC),
-  plus two sets of generated images that are ours and need no attribution.
+## Bundled Third-Party Source
 
-Chinese version: [`LICENSING.zh-CN.md`](LICENSING.zh-CN.md).
+Unmodified unless noted; copyright notices remain in the source files. All are permissive and MIT-compatible.
 
-## Bundled third-party source
-
-Nothing here is modified except where noted. All of these are permissive and compatible with the
-project's MIT licence; the copyright notices are retained in the files themselves.
-
-| File | Licence | Notes |
+| File | License | Notes |
 | --- | --- | --- |
-| `components/media/third_party/dr_flac.h` | Public domain **or** MIT-0 (author's choice) | FLAC decoder, mackron/dr_libs |
-| `components/media/third_party/minimp3.h` | CC0 / public-domain dedication | MP3 decoder, lieff/minimp3 |
-| `components/media/third_party/pngle/{pngle.c,pngle.h}` | MIT | kikuchan/pngle |
-| `components/media/third_party/pngle/miniz.{c,h}` | Public domain (Unlicense) | miniz 1.15, richgel999/miniz |
-| `components/media/third_party/tjpgd/*` | ChaN's TJpgDec terms: no restriction on use, **redistributions of source must retain the copyright notice** | JPEG decoder, ChaN |
+| `components/media/third_party/dr_flac.h` | Public domain or MIT-0 | FLAC decoder (mackron/dr_libs) |
+| `components/media/third_party/minimp3.h` | CC0 / public domain | MP3 decoder (lieff/minimp3) |
+| `components/media/third_party/pngle/{pngle.c,pngle.h}` | MIT | PNG decoder (kikuchan/pngle) |
+| `components/media/third_party/pngle/miniz.{c,h}` | Public domain (Unlicense) | miniz 1.15 (richgel999/miniz); local edit only renames `tinfl`/`mz_*` symbols |
+| `components/media/third_party/tjpgd/*` | ChaN TJpgDec terms (source redistributions must retain copyright notice) | JPEG decoder (ChaN) |
 | `components/media/third_party/font/font8x8_basic.h` | Public domain | IBM VGA 8×8 glyphs |
 
-`pngle` bundles `miniz`, and this project renames `tinfl`/`mz_*` symbols so that pngle binds to the
-copy compiled from source here rather than to a second copy. That rename is the only local edit.
+## Bitmap Fonts
 
-## Bitmap fonts
-
-| File | Licence | Notes |
+| File | License | Notes |
 | --- | --- | --- |
-| `components/media/third_party/font/title_font8x16.h` | Project MIT licence | Original thin 8×16 Latin bitmaps for Audio titles; no external font extraction. |
-| `components/media/third_party/font/jp16.bin` | Public domain | Shinonome Gothic 16 (東雲ゴシック), the Japanese 16×16 bitmap font — the copy embedded in the firmware. 272420 bytes, byte-identical to the SD-card copy below. |
-| `sdcard/SYSTEM/FONT/JP16.BIN` | Public domain | The same font, the copy that goes on the card: 272420 bytes, byte-identical to the embedded copy above. `docs/媒体.md` describes the font and its lookup order. |
-| `sdcard/SYSTEM/FONT/UNIGBK.BIN` | Derived from FatFS `cc936.c` (ChaN, permissive) | Exported from FatFS's `uni2oem` / `oem2uni` tables: Unicode ↔ GBK, 174336 bytes. |
-| `GBK16.FON` | **not shipped with this repository** | Required on the SD card for Chinese glyphs; the firmware does not carry it and does not write it. |
+| `components/media/third_party/font/title_font8x16.h` | Project MIT | Original thin 8×16 Latin bitmaps for Audio titles |
+| `components/media/third_party/font/jp16.bin` | Public domain | Shinonome Gothic 16 Japanese 16×16 bitmap font (firmware copy, byte-identical to SD copy) |
+| `sdcard/SYSTEM/FONT/JP16.BIN` | Public domain | Same font for the SD card; lookup order in [`docs/媒体.md`](../docs/媒体.md) |
+| `sdcard/SYSTEM/FONT/UNIGBK.BIN` | Derived from FatFS `cc936.c` (ChaN, permissive) | Unicode ↔ GBK table (174,336 B) |
+| `GBK16.FON` | **Not shipped** | Must be placed by the user under `/sdcard/SYSTEM/FONT/` for Chinese glyphs |
 
+## Artwork
 
-## Menu wallpaper (user-supplied, authorized for this repository)
+### Main Menu Wallpaper (Owner-Authorized)
 
-- Work: `source/menu-bg.png` — user-supplied illustration (mecha standing before a black hole / accretion disk).
-- Source: provided by the device owner / commander and **authorized for inclusion and redistribution in this
-  repository** with the firmware. It is **not** a Creative Commons work; do not claim CC licensing for it.
-- Changes: denoised / sharpened / lightly CLAHE'd, then cover-cropped and converted to RGB565.
-  Landscape is `menu-bg-320x240.rgb565`. Portrait is `menu-bg-240x320.rgb565`. Both embedded images are
-  153600 bytes. Bound only by `ui_menu.c` (main menu fullscreen background).
-- The older `school-*.rgb565` campus art remains embedded as the **Gallery placeholder only** and stays
-  under CC BY 3.0 (see below).
+- Work: `source/menu-bg.png` and converted `menu-bg-320x240.rgb565`, `menu-bg-240x320.rgb565` (153,600 B each).
+- Terms: Provided by the device owner and authorized for inclusion and redistribution with this firmware. **Not** a Creative Commons work; do not claim CC licensing.
 
-## Anime school background
+### Gallery Placeholder Illustration (CC BY 3.0)
 
-- Work: `source/school.png` by Homunculus, “Anime School Background”
-- Source: https://opengameart.org/content/anime-school-background
+- Work: `source/school.png` and converted `school-320x240.rgb565`, `school-240x320.rgb565` (Gallery placeholder only).
+- Author & Source: Homunculus, "Anime School Background", https://opengameart.org/content/anime-school-background
 - License: Creative Commons Attribution 3.0 Unported (CC BY 3.0), https://creativecommons.org/licenses/by/3.0/
-- Changes: resized and converted to RGB565. Landscape is `school-320x240.rgb565`. Portrait is `school-240x320.rgb565`. Both embedded images are 153600 bytes.
 
-The attribution and license above apply to the retained source PNG and both converted RGB565 images
-(still embedded for the Gallery demo image; the main menu uses `menu-bg-*` instead). Firmware docs: `docs/构建与素材.md`.
+### Menu Icons
 
-## Menu icons
+The six menu tiles (`icons/icon-{settings,gallery,video,audio,camera,modules}.rgb565a8`, 66×66, 13,068 B each) are composited by [`icons/make_icons.py`](icons/make_icons.py):
 
-The seven menu tiles are composited by `icons/make_icons.py`: a vertical gradient, an iOS-style
-squircle mask (corner radius 22.37% of the tile, drawn at 4x and downsampled), a white glyph and a
-baked drop shadow. Except for the video and modules glyphs, the glyphs are the rounded Material
-Symbols from Google's icon set:
+- **Google Material Symbols (Apache-2.0)**: `image`, `music_note`, `photo_camera`, `settings` from https://github.com/google/material-design-icons (license: https://github.com/google/material-design-icons/blob/master/LICENSE), cropped, recolored white, and composited onto 56×56 gradient squircles.
+- **Repository originals (no third-party attribution)**: `icons/source/video.png` and `icons/source/modules.png`.
 
-- Work: Material Symbols `home`, `image`, `music_note`, `settings`
-- Source: https://github.com/google/material-design-icons (`png/.../materialiconsround/48dp/2x`)
-- License: Apache License 2.0, https://github.com/google/material-design-icons/blob/master/LICENSE
-- Changes: trimmed to their alpha bounding box, recoloured white and scaled into the 56 px tile.
-  The outputs are `icons/icon-*.rgb565a8` (66x66, 13068 bytes each: 66*66*2 bytes of colour,
-  then 66*66 bytes of alpha).
-- Exceptions: `icons/source/video.png` (a rounded film frame with a play triangle punched out, added
-  2026-10-18) and `icons/source/modules.png` (a white three-slider “tune” glyph added with the
-  Modules page) were drawn for this repository. Neither is from Material Symbols, they contain no
-  third-party material, and they carry no attribution requirement.
+## Managed Runtime Components
 
-The per-tile gradient colours are the `TILES` table in `icons/make_icons.py`. The seven blobs
-(settings, gallery, video, audio, camera, plans, modules) are embedded by `components/ui/CMakeLists.txt`
-(IDF `EMBED_FILES`) and bound in `ui_menu.c`; `icon-home.rgb565a8` stays in the repository but is not
-embedded. The menu used LVGL's built-in symbol font before that. Firmware docs: `docs/构建与素材.md`.
-
-## Audio page: no bitmap assets
-
-The v4 Audio page draws no artwork: it is a progress bar, the bitmap marquee title line and the volume
-slider. The CD-player generation that preceded it had a 132x132 vinyl record plus four 24x24 transport
-glyphs, generated procedurally by `vinyl/make_vinyl.py` with no third-party material and therefore no
-attribution requirement. Those bitmaps had no remaining reader once the v4 page shipped and were
-deleted from the repository on 2026-10-11, together with the script (see
-`docs/adr/0001-v4-ui-supersedes-cd-player.md`); nothing here licenses them because nothing here ships
-them. Firmware docs: `docs/构建与素材.md`.
+ESP-IDF managed components (LVGL, esp32-camera, esp-sr, esp_codec_dev, etc.), lwIP (BSD-3-Clause), and LVGL's bundled Nayuki QR Code generator (MIT) retain their own licenses; versions are locked in [`main/idf_component.yml`](../main/idf_component.yml) and [`dependencies.lock`](../dependencies.lock).

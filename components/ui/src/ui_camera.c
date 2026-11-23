@@ -1,7 +1,6 @@
 #include "ui_priv.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "camera.h"
@@ -49,39 +48,21 @@ static lv_obj_t *s_btn_mirror;
 static lv_obj_t *s_btn_flip;
 static lv_obj_t *s_btn_rotate;
 
-static void apply_preview_scale(void)
+static void apply_stage_scale(lv_obj_t *img, const lv_image_dsc_t *dsc, bool fill)
 {
-    if (!s_preview || s_preview_dsc.header.w == 0 || s_preview_dsc.header.h == 0) return;
+    if (dsc->header.w == 0 || dsc->header.h == 0) return;
     const int area_w = ui_screen_w;
     const int area_h = ui_screen_h - UI_HEADER_H;
     if (area_w < 1 || area_h < 1) return;
-    const uint32_t sx = (uint32_t)area_w * 256U / s_preview_dsc.header.w;
-    const uint32_t sy = (uint32_t)area_h * 256U / s_preview_dsc.header.h;
-    const uint32_t scale = s_fill_mode ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
-    const uint32_t use = scale ? scale : 256;
-    lv_image_set_scale(s_preview, use);
-    const int drawn_h = (int)(s_preview_dsc.header.h * use / 256);
-    lv_obj_align(s_preview, LV_ALIGN_TOP_MID, 0, UI_HEADER_H + (area_h - drawn_h) / 2);
-}
-
-static void apply_review_scale(void)
-{
-    if (!s_review_img || s_review_dsc.header.w == 0 || s_review_dsc.header.h == 0) return;
-    const int area_w = ui_screen_w;
-    const int area_h = ui_screen_h - UI_HEADER_H;
-    if (area_w < 1 || area_h < 1) return;
-    const uint32_t sx = (uint32_t)area_w * 256U / s_review_dsc.header.w;
-    const uint32_t sy = (uint32_t)area_h * 256U / s_review_dsc.header.h;
-    const uint32_t scale = sx < sy ? sx : sy;
-    const uint32_t use = scale ? scale : 256;
-    lv_image_set_scale(s_review_img, use);
-    const int drawn_h = (int)(s_review_dsc.header.h * use / 256);
-    lv_obj_align(s_review_img, LV_ALIGN_TOP_MID, 0, UI_HEADER_H + (area_h - drawn_h) / 2);
+    const uint32_t sx = (uint32_t)area_w * 256U / dsc->header.w;
+    const uint32_t sy = (uint32_t)area_h * 256U / dsc->header.h;
+    const uint32_t scale = fill ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
+    lv_image_set_scale(img, scale ? scale : 256);
+    lv_obj_align(img, LV_ALIGN_CENTER, 0, 0);
 }
 
 static void refresh_overlay(camera_state_t state)
 {
-    if (!s_overlay) return;
     if (state == CAMERA_STATE_STREAMING || s_review_on) {
         lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
         return;
@@ -92,13 +73,12 @@ static void refresh_overlay(camera_state_t state)
     } else if (state == CAMERA_STATE_ERROR) {
         ui_set_text(s_overlay, "Camera error");
     } else {
-        ui_set_text(s_overlay, "Camera not ready — check GC0308 (J8)");
+        ui_set_text(s_overlay, "Camera not ready -- check GC0308 (J8)");
     }
 }
 
 static void refresh_shot_label(void)
 {
-    if (!s_shot_label) return;
     char text[64];
     snprintf(text, sizeof(text), "Shots %d  %s%s%s%s", s_shot_count, s_fill_mode ? "fill" : "fit",
              s_mirror ? "  M" : "", s_flip ? "  F" : "", s_rotate ? "  R90" : "");
@@ -111,10 +91,9 @@ static bool snapshot_review_from_held(void)
     const size_t bytes = (size_t)s_held.width * (size_t)s_held.height * sizeof(uint16_t);
     uint16_t *buf = s_review_buf;
     if (!buf || s_review_w != s_held.width || s_review_h != s_held.height) {
-        free(s_review_buf);
+        heap_caps_free(s_review_buf);
         s_review_buf = NULL;
         buf = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!buf) buf = (uint16_t *)malloc(bytes);
         if (!buf) return false;
         s_review_buf = buf;
         s_review_w = s_held.width;
@@ -122,11 +101,9 @@ static bool snapshot_review_from_held(void)
     }
     memcpy(s_review_buf, s_held.pixels, bytes);
     ui_bind_rgb565(&s_review_dsc, s_review_buf, s_review_w, s_review_h);
-    if (s_review_img) {
-        lv_image_set_src(s_review_img, &s_review_dsc);
-        lv_obj_set_size(s_review_img, s_review_w, s_review_h);
-        apply_review_scale();
-    }
+    lv_image_set_src(s_review_img, &s_review_dsc);
+    lv_obj_set_size(s_review_img, s_review_w, s_review_h);
+    apply_stage_scale(s_review_img, &s_review_dsc, false);
     return true;
 }
 
@@ -136,11 +113,11 @@ static const uint16_t *transform_frame(const camera_frame_t *f, int *out_w, int 
 {
     *out_w = f->width;
     *out_h = f->height;
+    if (!s_mirror && !s_flip && !s_rotate) return NULL;
     const size_t n = (size_t)f->width * (size_t)f->height;
     if (!s_xform_buf || s_xform_cap < n) {
-        free(s_xform_buf);
+        heap_caps_free(s_xform_buf);
         s_xform_buf = (uint16_t *)heap_caps_malloc(n * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_xform_buf) s_xform_buf = (uint16_t *)malloc(n * sizeof(uint16_t));
         s_xform_cap = s_xform_buf ? n : 0;
         if (!s_xform_buf) return NULL;
     }
@@ -188,11 +165,31 @@ static void bind_preview(const camera_frame_t *frame)
         h = frame->height;
     }
     ui_bind_rgb565(&s_preview_dsc, px, w, h);
-    if (s_preview) {
-        lv_image_set_src(s_preview, &s_preview_dsc);
-        lv_obj_set_size(s_preview, w, h);
-        apply_preview_scale();
+    lv_image_set_src(s_preview, &s_preview_dsc);
+    lv_obj_set_size(s_preview, w, h);
+    apply_stage_scale(s_preview, &s_preview_dsc, s_fill_mode);
+}
+
+/* Copy a live camera frame into UI-owned PSRAM and release the HAL lease before LVGL binds it. */
+static bool copy_camera_frame(uint32_t last_seq, uint16_t **storage, camera_frame_t *out)
+{
+    camera_frame_t frame;
+    if (!camera_grab(&frame, last_seq)) return false;
+    bool ok = false;
+    if (frame.pixels && frame.width == CAMERA_FRAME_W && frame.height == CAMERA_FRAME_H) {
+        const size_t bytes = (size_t)CAMERA_FRAME_W * CAMERA_FRAME_H * sizeof(uint16_t);
+        if (!*storage) {
+            *storage = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
+        if (*storage) {
+            memcpy(*storage, frame.pixels, bytes);
+            *out = frame;
+            out->pixels = *storage;
+            ok = true;
+        }
     }
+    camera_release(&frame);
+    return ok;
 }
 
 static void camera_tick(lv_timer_t *timer)
@@ -205,15 +202,18 @@ static void camera_tick(lv_timer_t *timer)
     if (capture.seq != s_capture_seq) {
         s_capture_seq = capture.seq;
         if (capture.error == ESP_OK) {
-            ui_camera_on_captured();
             s_shot_count = capture.count;
+            (void)snapshot_review_from_held();
             refresh_shot_label();
+            s_flash_until_us = esp_timer_get_time() + (int64_t)UI_CAMERA_FLASH_MS * 1000;
+            lv_obj_remove_flag(s_flash, LV_OBJ_FLAG_HIDDEN);
+            ESP_LOGI(TAG, "Capture flash, shots=%d", s_shot_count);
         } else {
             ESP_LOGW(TAG, "Capture failed: %s", esp_err_to_name(capture.error));
         }
     }
     const int64_t now = esp_timer_get_time();
-    if (s_flash && s_flash_until_us > 0) {
+    if (s_flash_until_us > 0) {
         if (now >= s_flash_until_us) {
             lv_obj_add_flag(s_flash, LV_OBJ_FLAG_HIDDEN);
             s_flash_until_us = 0;
@@ -236,73 +236,39 @@ static void camera_tick(lv_timer_t *timer)
     }
 
     camera_frame_t frame;
-    if (!camera_grab(&frame, s_last_seq)) return;
-    if (!frame.pixels || frame.width < 1 || frame.height < 1) {
-        camera_release(&frame);
-        return;
-    }
-
-    if (!s_frame_copy) {
-        s_frame_copy = heap_caps_malloc(CAMERA_FRAME_W * CAMERA_FRAME_H * 2,
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_frame_copy) s_frame_copy = malloc(CAMERA_FRAME_W * CAMERA_FRAME_H * 2);
-    }
-    if (!s_frame_copy || frame.width != CAMERA_FRAME_W || frame.height != CAMERA_FRAME_H) {
-        camera_release(&frame);
-        return;
-    }
-    memcpy(s_frame_copy, frame.pixels, CAMERA_FRAME_W * CAMERA_FRAME_H * 2);
-    camera_release(&frame);
-    frame.pixels = s_frame_copy;
+    if (!copy_camera_frame(s_last_seq, &s_frame_copy, &frame)) return;
     s_held = frame;
     s_have_held = true;
     s_last_seq = frame.seq;
 
     bind_preview(&frame);
-    if (s_preview) lv_obj_remove_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
-}
-
-void ui_camera_on_captured(void)
-{
-    s_shot_count += 1;
-    (void)snapshot_review_from_held();
-    refresh_shot_label();
-    s_flash_until_us = esp_timer_get_time() + (int64_t)UI_CAMERA_FLASH_MS * 1000;
-    if (s_flash && ui_page == PAGE_CAMERA) lv_obj_remove_flag(s_flash, LV_OBJ_FLAG_HIDDEN);
-    ESP_LOGI(TAG, "Capture flash, shots=%d", s_shot_count);
+    lv_obj_remove_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ui_camera_toggle_review(void)
 {
     if (ui_page != PAGE_CAMERA) return;
     if (!s_review_on) {
-        /* Only a thumbnail registered by ui_camera_on_captured() (i.e. a capture
-           that really succeeded) counts. A live preview frame is not a shot, so
-           K1 must not turn s_held into a "last shot" here. */
+        /* Only a thumbnail registered on capture completion counts. A live
+           preview frame is not a shot, so K1 must not freeze s_held here. */
         if (!s_review_buf) {
-            if (s_review_hint) {
-                ui_set_text(s_review_hint, "No shot yet — press K0");
-                lv_obj_remove_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
-            }
+            ui_set_text(s_review_hint, "No shot yet -- press K0");
+            lv_obj_remove_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
             ESP_LOGI(TAG, "Review skipped (no thumbnail)");
             return;
         }
         s_review_on = true;
-        if (s_preview) lv_obj_add_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
-        if (s_review_img) {
-            apply_review_scale();
-            lv_obj_remove_flag(s_review_img, LV_OBJ_FLAG_HIDDEN);
-        }
-        if (s_review_hint) {
-            ui_set_text(s_review_hint, "Review — K1 back to live");
-            lv_obj_remove_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
-        }
-        if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
+        apply_stage_scale(s_review_img, &s_review_dsc, false);
+        lv_obj_remove_flag(s_review_img, LV_OBJ_FLAG_HIDDEN);
+        ui_set_text(s_review_hint, "Review -- K1 back to live");
+        lv_obj_remove_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
     } else {
         s_review_on = false;
-        if (s_review_img) lv_obj_add_flag(s_review_img, LV_OBJ_FLAG_HIDDEN);
-        if (s_review_hint) lv_obj_add_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
-        if (s_preview && s_have_held) lv_obj_remove_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_review_img, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
+        if (s_have_held) lv_obj_remove_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
         refresh_overlay(camera_state());
     }
     ESP_LOGI(TAG, "Review %s", s_review_on ? "on" : "off");
@@ -312,15 +278,20 @@ void ui_camera_cycle_fit(void)
 {
     if (ui_page != PAGE_CAMERA) return;
     s_fill_mode = !s_fill_mode;
-    apply_preview_scale();
+    apply_stage_scale(s_preview, &s_preview_dsc, s_fill_mode);
     refresh_shot_label();
     ESP_LOGI(TAG, "Preview mode %s", s_fill_mode ? "fill" : "fit");
 }
 
 static void refresh_toggle_btn(lv_obj_t *btn, bool on)
 {
-    if (!btn) return;
-    lv_obj_set_style_bg_color(btn, lv_color_hex(on ? 0x2E7D32 : 0x303030), 0);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(on ? UI_GOOGLE_BLUE : UI_SCRIM_BG), 0);
+    /* ~75% opacity when inactive; LV_OPA_75 is not defined in LVGL's enum. */
+    lv_obj_set_style_bg_opa(btn, on ? LV_OPA_COVER : (lv_opa_t)191, 0);
+    lv_obj_set_style_border_width(btn, on ? 0 : 1, 0);
+    lv_obj_set_style_border_color(btn, lv_color_hex(UI_SCRIM_BORDER), 0);
+    lv_obj_set_style_border_opa(btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(btn, lv_color_hex(on ? 0xFFFFFF : 0xE8EAED), 0);
 }
 
 static void orientation_changed(const char *what, bool on)
@@ -356,20 +327,21 @@ void ui_camera_toggle_rotate(void)
 static void toggle_btn_cb(lv_event_t *e)
 {
     void (*fn)(void) = (void (*)(void))lv_event_get_user_data(e);
-    if (fn) fn();
+    fn();
 }
 
 static lv_obj_t *make_toggle_btn(const char *text, int x, void (*fn)(void))
 {
     lv_obj_t *btn = lv_obj_create(ui_root);
     lv_obj_remove_style_all(btn);
-    lv_obj_set_size(btn, 44, 22);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_80, 0);
-    lv_obj_set_style_radius(btn, 4, 0);
+    lv_obj_set_size(btn, 44, 24);
+    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(btn, LV_ALIGN_TOP_RIGHT, x, UI_HEADER_H + 4);
-    lv_obj_t *lbl = ui_label(btn, text, 12, 0xEEEEEE);
+    lv_obj_align(btn, LV_ALIGN_TOP_RIGHT, x, UI_HEADER_H + 6);
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, text);
+    lv_obj_set_style_text_font(lbl, ui_font(12), 0);
     lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(lbl);
     lv_obj_add_event_cb(btn, toggle_btn_cb, LV_EVENT_CLICKED, (void *)fn);
@@ -378,10 +350,6 @@ static lv_obj_t *make_toggle_btn(const char *text, int x, void (*fn)(void))
 
 void ui_create_camera(void)
 {
-    if (ui_camera_timer) {
-        lv_timer_delete(ui_camera_timer);
-        ui_camera_timer = NULL;
-    }
     s_have_held = false;
     s_last_seq = 0;
     s_preview = NULL;
@@ -397,23 +365,23 @@ void ui_create_camera(void)
     s_review_on = false;
     /* Keep s_review_buf across page rebuilds so K1 can show the last shot. */
 
-    /* Paper page + header tap = back (same pattern as Audio). Black stage below. */
     ui_page_header("Camera");
 
     lv_obj_t *stage = lv_obj_create(ui_root);
     lv_obj_remove_style_all(stage);
     lv_obj_set_size(stage, ui_screen_w, ui_screen_h - UI_HEADER_H);
     lv_obj_set_pos(stage, 0, UI_HEADER_H);
-    lv_obj_set_style_bg_color(stage, lv_color_hex(0x101010), 0);
+    lv_obj_set_style_bg_color(stage, lv_color_hex(0x0E1116), 0);
     lv_obj_set_style_bg_opa(stage, LV_OPA_COVER, 0);
     lv_obj_clear_flag(stage, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    s_preview = lv_image_create(ui_root);
+    /* Parent preview and review inside stage so scaled fill+R90 frames clip below the header. */
+    s_preview = lv_image_create(stage);
     lv_obj_add_flag(s_preview, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(s_preview, LV_OBJ_FLAG_CLICKABLE);
     memset(&s_preview_dsc, 0, sizeof(s_preview_dsc));
 
-    s_review_img = lv_image_create(ui_root);
+    s_review_img = lv_image_create(stage);
     lv_obj_add_flag(s_review_img, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(s_review_img, LV_OBJ_FLAG_CLICKABLE);
     if (s_review_buf && s_review_w > 0 && s_review_h > 0) {
@@ -424,38 +392,27 @@ void ui_create_camera(void)
         memset(&s_review_dsc, 0, sizeof(s_review_dsc));
     }
 
-    s_overlay = ui_label(ui_root, "Camera not ready — check GC0308 (J8)", 14, 0xEEEEEE);
-    lv_obj_set_style_bg_color(s_overlay, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(s_overlay, LV_OPA_60, 0);
-    lv_obj_set_style_pad_hor(s_overlay, 10, 0);
-    lv_obj_set_style_pad_ver(s_overlay, 6, 0);
-    lv_obj_set_style_radius(s_overlay, 4, 0);
+    s_overlay = ui_label(ui_root, "Camera not ready -- check GC0308 (J8)", 14, 0xF1F3F4);
+    ui_pill_overlay(s_overlay, LV_OPA_80, 12, 14, 8);
     lv_obj_set_width(s_overlay, ui_screen_w - 2 * UI_MARGIN);
     lv_label_set_long_mode(s_overlay, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_overlay, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_overlay, LV_ALIGN_CENTER, 0, 10);
 
-    s_review_hint = ui_label(ui_root, "Review", 14, 0xEEEEEE);
-    lv_obj_set_style_bg_color(s_review_hint, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(s_review_hint, LV_OPA_60, 0);
-    lv_obj_set_style_pad_hor(s_review_hint, 8, 0);
-    lv_obj_set_style_pad_ver(s_review_hint, 4, 0);
-    lv_obj_set_style_radius(s_review_hint, 4, 0);
-    lv_obj_align(s_review_hint, LV_ALIGN_TOP_MID, 0, UI_HEADER_H + 8);
+    s_review_hint = ui_label(ui_root, "Review", 12, 0xF1F3F4);
+    ui_pill_overlay(s_review_hint, LV_OPA_80, LV_RADIUS_CIRCLE, 12, 4);
+    lv_obj_align(s_review_hint, LV_ALIGN_TOP_MID, 0, UI_HEADER_H + 36);
     lv_obj_add_flag(s_review_hint, LV_OBJ_FLAG_HIDDEN);
 
-    s_shot_label = ui_label(ui_root, "", 14, 0xEEEEEE);
-    lv_obj_set_style_bg_color(s_shot_label, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(s_shot_label, LV_OPA_50, 0);
-    lv_obj_set_style_pad_hor(s_shot_label, 6, 0);
-    lv_obj_set_style_pad_ver(s_shot_label, 2, 0);
-    lv_obj_set_style_radius(s_shot_label, 4, 0);
+    s_shot_label = ui_label(ui_root, "", 12, 0xF1F3F4);
+    ui_pill_overlay(s_shot_label, LV_OPA_80, LV_RADIUS_CIRCLE, 12, 4);
     lv_obj_align(s_shot_label, LV_ALIGN_BOTTOM_MID, 0, -8);
     refresh_shot_label();
 
     /* Compact tappable orientation row under the header (top-right). */
-    s_btn_rotate = make_toggle_btn("R90", -4, ui_camera_toggle_rotate);
-    s_btn_flip = make_toggle_btn("Flip", -52, ui_camera_toggle_flip);
-    s_btn_mirror = make_toggle_btn("Mir", -100, ui_camera_toggle_mirror);
+    s_btn_rotate = make_toggle_btn("R90", -8, ui_camera_toggle_rotate);
+    s_btn_flip = make_toggle_btn("Flip", -56, ui_camera_toggle_flip);
+    s_btn_mirror = make_toggle_btn("Mir", -104, ui_camera_toggle_mirror);
     refresh_toggle_btn(s_btn_mirror, s_mirror);
     refresh_toggle_btn(s_btn_flip, s_flip);
     refresh_toggle_btn(s_btn_rotate, s_rotate);
@@ -481,18 +438,12 @@ void ui_camera_release_resources(void)
 {
     lv_image_cache_drop(&s_preview_dsc);
     lv_image_cache_drop(&s_review_dsc);
-    free(s_frame_copy); s_frame_copy = NULL;
-    free(s_xform_buf); s_xform_buf = NULL; s_xform_cap = 0;
-    free(s_review_buf); s_review_buf = NULL;
+    heap_caps_free(s_frame_copy); s_frame_copy = NULL;
+    heap_caps_free(s_xform_buf); s_xform_buf = NULL; s_xform_cap = 0;
+    heap_caps_free(s_review_buf); s_review_buf = NULL;
     s_review_w = s_review_h = 0;
     s_have_held = s_review_on = false;
     memset(&s_held, 0, sizeof(s_held));
     memset(&s_preview_dsc, 0, sizeof(s_preview_dsc));
     memset(&s_review_dsc, 0, sizeof(s_review_dsc));
-}
-
-unsigned ui_camera_remote_flags(void)
-{
-    return (s_mirror ? 1u : 0u) | (s_flip ? 2u : 0u) | (s_rotate ? 4u : 0u) |
-           (s_fill_mode ? 8u : 0u) | (s_review_on ? 16u : 0u);
 }
