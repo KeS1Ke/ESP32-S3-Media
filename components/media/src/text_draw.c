@@ -150,7 +150,7 @@ static void jp_init(void)
     jp_count = glyphs;
     jp_ok = true;
     jp_fail_us = 0;
-    ESP_LOGI("box3_font", "JP16 %u glyphs", (unsigned)jp_count);
+    ESP_LOGI("s3media_font", "JP16 %u glyphs", (unsigned)jp_count);
 }
 
 static const uint8_t *jp_glyph(uint32_t code)
@@ -281,7 +281,7 @@ static void ensure_fonts(void)
             gbk_fail_us = now;
             if (!gbk_missing_logged) {
                 gbk_missing_logged = true;
-                ESP_LOGE("box3_font", "%s missing: every CJK glyph falls back to '?'", GBK_FONT_PATH);
+                ESP_LOGE("s3media_font", "%s missing: every CJK glyph falls back to '?'", GBK_FONT_PATH);
             }
         }
     }
@@ -292,7 +292,7 @@ static void ensure_fonts(void)
         unigbk_fail_us = now;
         if (!unigbk_missing_logged) {
             unigbk_missing_logged = true;
-            ESP_LOGE("box3_font", "%s missing: no Unicode to GBK mapping, UTF-8 CJK falls back to '?'",
+            ESP_LOGE("s3media_font", "%s missing: no Unicode to GBK mapping, UTF-8 CJK falls back to '?'",
                      UNIGBK_FONT_PATH);
         }
         return;
@@ -685,14 +685,14 @@ static void title_jp_init(void)
     }
     if (!ok) {
         title_jp_state = -1;
-        ESP_LOGE("box3_font", "embedded JP16 rejected");
+        ESP_LOGE("s3media_font", "embedded JP16 rejected");
         return;
     }
     title_jp_codes = (const uint32_t *)(buf + cursor);
     title_jp_bits = buf + cursor + (size_t)glyphs * 4u;
     title_jp_count = glyphs;
     title_jp_state = 1;
-    ESP_LOGI("box3_font", "embedded JP16 %u glyphs", (unsigned)glyphs);
+    ESP_LOGI("s3media_font", "embedded JP16 %u glyphs", (unsigned)glyphs);
 }
 
 static const uint8_t *title_jp_glyph(uint32_t code)

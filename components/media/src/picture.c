@@ -10,7 +10,7 @@
 #include "tjpgd.h"
 #include "pngle.h"
 
-static const char *TAG = "box3_pic";
+static const char *TAG = "s3media_pic";
 static const uint16_t BACK = (uint16_t)(((0x0C & 0xF8) << 8) | ((0x17 & 0xFC) << 3) | (0x29 >> 3));
 
 /* Round each channel to its 5/6/5 field instead of masking the low bits off:

@@ -4,7 +4,7 @@ import tempfile
 from host_build import ROOT, run
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="box3-camera-") as directory:
+    with tempfile.TemporaryDirectory(prefix="s3media-camera-") as directory:
         component = ROOT / "components/camera"
         run(Path(directory), "camera", [
             ROOT / "tests/test_camera_dvp.cpp",

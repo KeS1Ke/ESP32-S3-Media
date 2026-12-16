@@ -13,7 +13,7 @@
 #include "freertos/task.h"
 #include "settings_store.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 
 #if defined(__has_include) && __has_include("camera.h")
 #include "camera.h"

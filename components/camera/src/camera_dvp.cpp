@@ -14,7 +14,7 @@
 #include "freertos/task.h"
 
 /*
- * DVP backend: onboard GC0308 on J8 of the ATK_DNESP32S3B3 via espressif/esp32-camera.
+ * DVP backend: onboard GC0308 on J8 via espressif/esp32-camera.
  *
  * - Pins from the schematic (docs/器件.md, rework doc §1.2). XCLK comes from the
  *   on-board 24 MHz crystal (Y2), so pin_xclk = -1; xclk_freq_hz is still passed

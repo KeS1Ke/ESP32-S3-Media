@@ -6,7 +6,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-static const char *TAG = "box3_video";
+static const char *TAG = "s3media_video";
 
 /* Fullscreen AVI/MJPEG player. The media task decodes frames into its two frame
    buffers and owns the audio track; this page only rebinds the published frame.

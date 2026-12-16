@@ -5,7 +5,7 @@
 #include "nvs_flash.h"
 
 static const char *TAG = "settings_store";
-#define SETTINGS_NAMESPACE "box3_set"
+#define SETTINGS_NAMESPACE "s3media_set"
 static bool s_ready;
 
 esp_err_t settings_control_start(void);

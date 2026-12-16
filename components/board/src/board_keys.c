@@ -8,11 +8,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static const char *TAG = "box3_keys";
+static const char *TAG = "s3media_keys";
 
 /* KEY_K0 = SW2 on GPIO0 (strapping, active-low, board 4.7k pull-up). After boot
    we only ever read it as an input — never drive it, or download/boot mode breaks.
-   ATK_DNESP32S3B3_V1.0 schematic p.5/p.10: SW3/KEY_K1 is P0_0, pulled up
+   Schematic p.5/p.10: SW3/KEY_K1 is P0_0, pulled up
    through R51 and pressed low. SW4/KEY_K2 is P0_1, pulled DOWN through R29
    and pressed HIGH from VBAT_IN through R28. Its power-key circuit has the
    opposite polarity; treating both AW keys as active-low invents a held K2. */

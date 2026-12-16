@@ -3,7 +3,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 
 /* One row per desktop block. The mask is both the settings bit and the switch's
    user data, so this list cannot drift from settings_module_t. */

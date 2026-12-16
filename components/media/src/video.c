@@ -8,7 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static const char *TAG = "box3_video";
+static const char *TAG = "s3media_video";
 
 /* Frame totals of the playback in progress, accumulated across the recursive
    LIST rec walk so one line at the end reports the whole file. Video runs on the

@@ -21,15 +21,15 @@ idf_component_register(SRCS "src/media.c" "src/media_controls.c" "src/media_comm
 # absolute linker-script symbol beats an object-file definition: compiling miniz.c
 # alone changes nothing, it just gets dropped. Rename the colliding symbols, in
 # both translation units, so pngle ends up on the bundled decoder.
-set(BOX3_MINIZ_RENAME
-    tinfl_decompress=box3_tinfl_decompress
-    tinfl_decompress_mem_to_callback=box3_tinfl_decompress_mem_to_callback
-    tinfl_decompress_mem_to_heap=box3_tinfl_decompress_mem_to_heap
-    tinfl_decompress_mem_to_mem=box3_tinfl_decompress_mem_to_mem
-    mz_crc32=box3_mz_crc32
-    mz_adler32=box3_mz_adler32)
+set(S3_MEDIA_MINIZ_RENAME
+    tinfl_decompress=s3media_tinfl_decompress
+    tinfl_decompress_mem_to_callback=s3media_tinfl_decompress_mem_to_callback
+    tinfl_decompress_mem_to_heap=s3media_tinfl_decompress_mem_to_heap
+    tinfl_decompress_mem_to_mem=s3media_tinfl_decompress_mem_to_mem
+    mz_crc32=s3media_mz_crc32
+    mz_adler32=s3media_mz_adler32)
 set_source_files_properties(third_party/pngle/miniz.c third_party/pngle/pngle.c
-                            PROPERTIES COMPILE_DEFINITIONS "${BOX3_MINIZ_RENAME}")
+                            PROPERTIES COMPILE_DEFINITIONS "${S3_MEDIA_MINIZ_RENAME}")
 
 # sdkconfig.defaults already selects -O2. Keep the decoders at -O2 when a
 # developer selects a debug optimization level. Third-party sources use -w

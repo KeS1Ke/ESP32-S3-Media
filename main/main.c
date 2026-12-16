@@ -8,11 +8,11 @@
 #include "remote_control.h"
 #include "wifi.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Starting BOX3 LVGL 9 orientation-aware menu (320x240 initial)");
+    ESP_LOGI(TAG, "Starting S3 Media LVGL 9 orientation-aware menu (320x240 initial)");
     resource_guard_boot_report();
     /* NVS first: settings_store and wifi share the default partition; both
        init paths are idempotent, and the module mask is read before any module

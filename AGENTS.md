@@ -1,6 +1,6 @@
-# ESP32-S3-BOX3 Firmware
+# ESP32-S3 Media Firmware
 
-ALIENTEK ESP32-S3-BOX3 (`ATK_DNESP32S3B3`) firmware on ESP-IDF 5.5.5 + LVGL 9.2.0. The repository root is the ESP-IDF firmware project root.
+ESP32-S3 media firmware on ESP-IDF 5.5.5 + LVGL 9.2.0. The repository root is the ESP-IDF firmware project root.
 
 ## Architecture Boundaries
 

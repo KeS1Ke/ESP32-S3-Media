@@ -1,8 +1,8 @@
-# BOX3 菜单固件
+# ESP32-S3 多媒体固件
 
 [English](README.md) · **中文**
 
-基于 ESP-IDF 5.5.5 与 LVGL 9.2.0 的正点原子 ESP32-S3-BOX3（`ATK_DNESP32S3B3`）固件。主菜单采用六格 Material 3 布局（**Setting、Gallery、Video、Audio、Camera、Modules**），屏幕随 SC7A20H 重力方向在四个姿态间自动切换。
+基于 ESP-IDF 5.5.5 与 LVGL 9.2.0 的ESP32-S3 多媒体固件。主菜单采用六格 Material 3 布局（**Setting、Gallery、Video、Audio、Camera、Modules**），屏幕随 SC7A20H 重力方向在四个姿态间自动切换。
 
 ## 功能概览
 
@@ -17,7 +17,7 @@
 
 ## 启动链
 
-`main/main.c` 按固定 8 步启动：先报告内存与复位信息、读取 NVS 设置与模块掩码，再按掩码条件启动 Wi-Fi、媒体套件与离线语音；手机控制 HTTP 服务与 UI 始终初始化。任一步失败仅告警，不中断后续启动。
+`main/main.c` 按固定 8 步启动：先报告内存与复位信息、读取 NVS 设置与模块掩码，再按掩码条件启动 Wi-Fi、媒体模块与离线语音；手机控制 HTTP 服务与 UI 始终初始化。任一步失败仅告警，不中断后续启动。
 
 ```mermaid
 flowchart LR

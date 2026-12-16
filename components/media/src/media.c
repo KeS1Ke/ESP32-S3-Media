@@ -22,7 +22,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
-static const char *TAG = "box3_media";
+static const char *TAG = "s3media_media";
 #define MEDIA_MAX_ITEMS 40
 /* The Audio title is a single bitmap line at one fixed cell height: the same
    renderer draws Latin, CJK and JP, and a name wider than the box scrolls

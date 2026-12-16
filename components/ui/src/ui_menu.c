@@ -2,7 +2,7 @@
 
 #include "esp_log.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 
 /* Desktop order, followed by the always-present Modules tile. A block whose
    settings bit is clear is hidden here; the boot chain reads the same mask, so
@@ -92,7 +92,7 @@ static void create_top_pill(lv_obj_t *screen)
 
     ui_google_dots(pill, 5, 7, LV_ALIGN_LEFT_MID, 10, 0);
 
-    lv_obj_t *brand = ui_label(pill, "Google BOX3", 12, 0xFFFFFF);
+    lv_obj_t *brand = ui_label(pill, "S3 Media", 12, 0xFFFFFF);
     lv_obj_align(brand, LV_ALIGN_LEFT_MID, 42, 0);
 
     /* ui_wifi_status_icon_create paints light-surface colors (UI_ACCENT/UI_TEXT/muted grey),

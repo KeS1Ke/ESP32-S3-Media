@@ -21,7 +21,7 @@
 #define DR_FLAC_IMPLEMENTATION
 #include "dr_flac.h"
 
-static const char *TAG = "box3_dec";
+static const char *TAG = "s3media_dec";
 
 /* Lookahead kept buffered for the MP3 decoder, so minimp3 can usually check a frame
    against its successor and is not forced to reset its state (MDCT overlap + QMF)

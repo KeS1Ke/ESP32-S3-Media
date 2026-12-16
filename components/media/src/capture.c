@@ -20,7 +20,7 @@
 #include "esp_log.h"
 #include "img_converters.h"
 
-static const char *TAG = "box3_capture";
+static const char *TAG = "s3media_capture";
 
 #define CAPTURE_DIR "/sdcard/DCIM"
 #define CAPTURE_PREFIX "IMG_"

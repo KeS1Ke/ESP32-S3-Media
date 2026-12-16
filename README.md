@@ -1,8 +1,8 @@
-# BOX3 Menu Firmware
+# ESP32-S3 Media
 
 **English** · [中文](README.zh-CN.md)
 
-Firmware for the ALIENTEK ESP32-S3-BOX3 (`ATK_DNESP32S3B3`), built on ESP-IDF 5.5.5 and LVGL 9.2.0. Six Material 3 tiles open **Setting, Gallery, Video, Audio, Camera, and Modules**, with four-way orientation driven by the SC7A20H accelerometer.
+Multimedia firmware for ESP32-S3, built on ESP-IDF 5.5.5 and LVGL 9.2.0. Six Material 3 tiles open **Setting, Gallery, Video, Audio, Camera, and Modules**, with four-way orientation driven by the SC7A20H accelerometer.
 
 ## Features
 

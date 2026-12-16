@@ -22,7 +22,7 @@ esp_err_t nvs_flash_erase(void) { return ESP_OK; }
 esp_err_t nvs_open(const char *space, nvs_open_mode_t, nvs_handle_t *handle)
 {
     assert(!handle_open);
-    assert(std::string_view(space) == "box3_wifi");
+    assert(std::string_view(space) == "s3media_wifi");
     current_handle = force_zero_handle ? 0 : wifi_handle;
     handle_open = true;
     *handle = current_handle;

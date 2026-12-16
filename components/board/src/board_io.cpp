@@ -8,7 +8,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-static const char *TAG = "box3_board";
+static const char *TAG = "s3media_board";
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t aw;

@@ -5,7 +5,7 @@ from host_build import ROOT, run
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="box3-scan-tests-") as directory:
+    with tempfile.TemporaryDirectory(prefix="s3media-scan-tests-") as directory:
         run(Path(directory), "wifi-scan", [ROOT / "tests/test_wifi_scan.c"], [
             "tests/host_stubs", "components/wifi/include",
         ])

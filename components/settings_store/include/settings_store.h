@@ -1,4 +1,4 @@
-/* ESP32-BOX3 settings persistence (NVS namespace "box3_set").
+/* ESP32-S3 settings persistence (NVS namespace "s3media_set").
  * settings_store_init() is idempotent and safe to call before or after
  * wifi_init(): both use the default NVS partition, nvs_flash_init() is
  * refcount-free and returns ESP_OK when already initialised. */

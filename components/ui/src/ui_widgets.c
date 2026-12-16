@@ -4,7 +4,7 @@
 
 #include "esp_log.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 
 const lv_font_t *ui_font(uint32_t size)
 {

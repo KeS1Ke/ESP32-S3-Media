@@ -74,7 +74,7 @@ esp_err_t nvs_flash_erase(void)
 
 esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *handle)
 {
-    assert(std::strcmp(name, "box3_set") == 0 && !open);
+    assert(std::strcmp(name, "s3media_set") == 0 && !open);
     if (mode == NVS_READONLY && !namespace_exists) return ESP_ERR_NVS_NOT_FOUND;
     *handle = nvs_handle;
     staged = stored;

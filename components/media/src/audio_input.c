@@ -10,10 +10,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-/* ATK_DNESP32S3B3 V1.0 schematic p.5/p.7: GPIO41 ASDOUT, MK1 on MIC1.
+/* Schematic p.5/p.7: GPIO41 ASDOUT, MK1 on MIC1.
    Use the maintained codec driver; I2C register transactions use the same lock
    as touch/camera. The shared VDDA rail is never toggled by this module. */
-static const char *TAG = "box3_audio_in";
+static const char *TAG = "s3media_audio_in";
 
 static i2s_chan_handle_t rx;
 static i2c_master_dev_handle_t adc_device;

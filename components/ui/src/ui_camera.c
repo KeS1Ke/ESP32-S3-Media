@@ -12,7 +12,7 @@
    in the removed simulator. The GNU weak fallbacks that used to
    live here shadowed those implementations at archive-link time, so they are gone. */
 
-static const char *TAG = "box3_camera";
+static const char *TAG = "s3media_camera";
 
 #define UI_CAMERA_REFRESH_MS 33
 #define UI_CAMERA_FLASH_MS 150

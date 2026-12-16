@@ -1,4 +1,4 @@
-/* ESP32-BOX3 Wi-Fi HAL: asynchronous on-device setup. */
+/* ESP32-S3 Wi-Fi HAL: asynchronous on-device setup. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

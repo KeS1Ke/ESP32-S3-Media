@@ -1,4 +1,4 @@
-/* ESP32-BOX3 Wi-Fi STA HAL: event-driven state machine with exponential
+/* ESP32-S3 Wi-Fi STA HAL: event-driven state machine with exponential
  * back-off reconnect. UI polls wifi_get_status()/wifi_status_seq(); no
  * callbacks into LVGL. Passwords are never logged. */
 #include <string.h>

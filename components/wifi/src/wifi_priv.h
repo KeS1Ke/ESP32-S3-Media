@@ -23,7 +23,7 @@ static inline void wifi_secure_zero(void *p, size_t n)
 extern "C" {
 #endif
 
-/* NVS namespace "box3_wifi". */
+/* NVS namespace "s3media_wifi". */
 esp_err_t wifi_store_load(char ssid[WIFI_SSID_MAX + 1], char pass[WIFI_PASS_MAX + 1]);
 esp_err_t wifi_store_save(const char *ssid, const char *pass);
 esp_err_t wifi_store_erase(void);

@@ -1,6 +1,6 @@
-# ESP32-S3-BOX3 Firmware Glossary
+# ESP32-S3 Media Firmware Glossary
 
-Shared vocabulary for the BOX3 firmware domain. Defines what each concept is; implementation details live in source code and topic handbooks under `docs/`.
+Shared vocabulary for the S3 Media firmware domain. Defines what each concept is; implementation details live in source code and topic handbooks under `docs/`.
 
 ## Navigation & Modules
 

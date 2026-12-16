@@ -1,10 +1,10 @@
-/* NVS credential storage (namespace "box3_wifi", keys "ssid"/"pass").
+/* NVS credential storage (namespace "s3media_wifi", keys "ssid"/"pass").
  * Credentials live only in NVS (enable NVS encryption for at-rest protection). */
 #include <string.h>
 #include "nvs.h"
 #include "wifi_priv.h"
 
-#define NS "box3_wifi"
+#define NS "s3media_wifi"
 
 namespace {
 class NvsHandle {

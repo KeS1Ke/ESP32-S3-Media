@@ -5,7 +5,7 @@ from host_build import ROOT, run
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='box3-voice-tests-') as directory:
+    with tempfile.TemporaryDirectory(prefix='s3media-voice-tests-') as directory:
         work = Path(directory)
         src = ROOT / 'components/voice_control/src'
         queue = ROOT / 'components/media/src/media_command_queue.c'

@@ -172,10 +172,13 @@ def check_partitions() -> list[str]:
 def check_hygiene(docs: list[Path]) -> list[str]:
     errors: list[str] = []
     personal_path_re = re.compile(r"[A-Za-z]:\\(?:Users|ESP-IDF|Vibe-coding)")
-    stale_tokens = ("CONTEXT.md", "STATE.md", "docs/en/", "docs/notes/", "BOX3.txt", "atk-schematic.txt")
+    stale_tokens = ("CONTEXT.md", "STATE.md", "docs/en/", "docs/notes/")
     for doc in docs:
         text = doc.read_text(encoding="utf-8")
         rel_doc = doc.relative_to(REPO_ROOT)
+        for ref in re.findall(r"\b[\w-]+\.txt\b", text, re.IGNORECASE):
+            if ref != "CMakeLists.txt" and not (doc.parent / ref).is_file():
+                errors.append(f"Unknown text file '{ref}' in {rel_doc}")
         if personal_path_re.search(text):
             errors.append(f"Personal/host absolute path found in {rel_doc}")
         for token in stale_tokens:

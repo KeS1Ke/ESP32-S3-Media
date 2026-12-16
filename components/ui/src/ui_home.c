@@ -9,7 +9,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 static lv_obj_t *voice_switch;
 static lv_obj_t *voice_label;
 static lv_obj_t *remote_switch;
@@ -281,7 +281,7 @@ void ui_create_home(void)
     }
 
     /* 4. Footer */
-    lv_obj_t *device = ui_label(body, "ESP32-S3-BOX-3 • Material 3", 12, UI_TEXT_MUTED);
+    lv_obj_t *device = ui_label(body, "ESP32-S3 • Material 3", 12, UI_TEXT_MUTED);
 
     ui_entrance(t0, 100);
     ui_entrance(auto_switch, 110);

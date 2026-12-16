@@ -4,7 +4,7 @@ import tempfile
 from host_build import ROOT, run
 
 
-with tempfile.TemporaryDirectory(prefix='box3-audio-page-tests-') as directory:
+with tempfile.TemporaryDirectory(prefix='s3media-audio-page-tests-') as directory:
     run(Path(directory), 'audio',
         [ROOT / 'tests/test_audio_policy.c', ROOT / 'components/media/src/media_audio_policy.c'],
         ['components/media/src'])

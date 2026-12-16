@@ -4,7 +4,7 @@ import tempfile
 from host_build import ROOT, run
 
 
-with tempfile.TemporaryDirectory(prefix='box3-video-controls-') as directory:
+with tempfile.TemporaryDirectory(prefix='s3media-video-controls-') as directory:
     media = ROOT / 'components/media/src'
     ui = ROOT / 'components/ui/src'
     run(Path(directory), 'controls',

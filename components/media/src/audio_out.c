@@ -14,7 +14,7 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 
-static const char *TAG = "box3_audio";
+static const char *TAG = "s3media_audio";
 
 #define ES8311_ADDR 0x18
 #define I2S_BCLK GPIO_NUM_38

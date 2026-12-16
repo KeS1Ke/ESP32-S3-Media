@@ -14,7 +14,7 @@ def main():
             raise SystemExit("Set IDF_PATH (or CJSON_SRC) so the tests can compile the cJSON source.")
         cjson_dir = Path(os.environ["IDF_PATH"]) / 'components/json/cJSON'
     cjson_dir = Path(cjson_dir)
-    with tempfile.TemporaryDirectory(prefix='box3-remote-tests-') as directory:
+    with tempfile.TemporaryDirectory(prefix='s3media-remote-tests-') as directory:
         work=Path(directory)
         protocol=ROOT/'components/remote_control/src/remote_protocol.cpp'
         run(work,'protocol',[ROOT/'tests/test_remote_protocol.c',protocol],['components/remote_control/src'])

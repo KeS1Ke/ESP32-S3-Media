@@ -6,7 +6,7 @@
 
 #include "esp_log.h"
 
-static const char *TAG = "box3_accel";
+static const char *TAG = "s3media_accel";
 
 static bool ready;
 static unsigned errors;

@@ -4,7 +4,7 @@ import tempfile
 from host_build import ROOT, run
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='box3-wifi-tests-') as directory:
+    with tempfile.TemporaryDirectory(prefix='s3media-wifi-tests-') as directory:
         work=Path(directory)
         include = ('tests/host_stubs', 'components/wifi/include', 'components/wifi/src')
         run(work, 'wifi-control', [

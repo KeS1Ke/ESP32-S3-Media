@@ -2,7 +2,7 @@
 
 #include "esp_log.h"
 
-static const char *TAG = "box3_menu";
+static const char *TAG = "s3media_menu";
 
 /* Fullscreen gallery: image fills the screen. K0 short returns, K0 long asks
    to delete; K1/K2 step, and a long press toggles zoom. No touch transport bar. */

@@ -1,4 +1,4 @@
-menu "BOX3 Wi-Fi"
+menu "S3 Media Wi-Fi"
 
 config WIFI_MAX_SCAN
     int "Max scan results kept"
@@ -25,6 +25,6 @@ config WIFI_BACKOFF_MAX_MS
 
 config WIFI_HOSTNAME
     string "DHCP hostname"
-    default "esp32-box3"
+    default "esp32-s3-media"
 
 endmenu
